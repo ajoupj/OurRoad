@@ -1,0 +1,142 @@
+import groovy.json.JsonSlurper
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.ourroadvision'
+version = '0.1.0'
+
+def engineRoot = providers.gradleProperty('ourroadVisionEngineRoot').getOrElse(
+  new File(projectDir, '../../../../../engines/ourroad-native').canonicalPath
+)
+def opencvSource = System.getenv('OURROAD_OPENCV_SOURCE')
+def hardwareAcceleration = providers.gradleProperty('ourroadHardwareAcceleration').getOrElse('false') == 'true'
+def onnxRuntimeDirectory = layout.buildDirectory.dir('ourroad-onnxruntime')
+def onnxRuntimeHeaders = onnxRuntimeDirectory.map { it.dir('headers') }
+if (hardwareAcceleration) {
+  // Use only the native runtime and version-matched headers from the Android AAR.
+  def onnxRuntimeArchive = configurations.create('ourroadOnnxRuntimeArchive') {
+    canBeConsumed = false
+    transitive = false
+  }
+  dependencies.add(onnxRuntimeArchive.name, 'com.microsoft.onnxruntime:onnxruntime-android:1.29.0@aar')
+  def extractOnnxRuntime = tasks.register('extractOurRoadOnnxRuntime', Sync) {
+    inputs.files(onnxRuntimeArchive)
+    from({ project.zipTree(onnxRuntimeArchive.singleFile) }) {
+      include 'headers/**', 'jni/*/libonnxruntime.so'
+    }
+    into onnxRuntimeDirectory
+  }
+  tasks.configureEach {
+    if (name.startsWith('configureCMake') || name.startsWith('buildCMake') || name.endsWith('JniLibFolders')) {
+      dependsOn(extractOnnxRuntime)
+    }
+  }
+}
+def qaMode = System.getenv('OURROAD_ANDROID_QA')
+def qaDebug = qaMode == '1'
+def qaRelease = qaMode == 'release'
+def qaAssets
+def qaHeader
+if (qaDebug || qaRelease) {
+  def pointer = file('.qa-models/active-pack.txt')
+  def packId = pointer.isFile() ? pointer.getText('UTF-8').trim() : ''
+  if (!(packId ==~ /[a-f0-9]{64}/)) {
+    throw new GradleException('Stage an offline Android QA model pack with infra/scripts/android-vision-qa.mjs.')
+  }
+  def packDirectory = file(".qa-models/${packId}")
+  qaAssets = new File(packDirectory, 'assets')
+  qaHeader = new File(packDirectory, 'OurRoadOfflineModelKeys.hpp')
+  def packRoles = ['detector', 'recognizer', 'landcover']
+  def packFiles = ['pack.json'] + packRoles.collectMany { role ->
+    ["${role}.json", "${role}.model"]
+  }
+  def modelAssets = new File(qaAssets, 'ourroad-vision')
+  def stagedFiles = modelAssets.listFiles()
+  if (!stagedFiles || stagedFiles.any { !it.isFile() } ||
+      stagedFiles.collect { it.name }.toSet() != packFiles.collect { it.toString() }.toSet() || !qaHeader.isFile()) {
+    throw new GradleException('The staged offline QA pack must contain exactly the three required models. Stage it again.')
+  }
+  def manifest = new JsonSlurper().parse(new File(modelAssets, 'pack.json'))
+  if (manifest.packId != packId || manifest.keyDelivery != 'offline-native' ||
+      !qaHeader.getText('UTF-8').contains("packId = \"${packId}\";")) {
+    throw new GradleException('The staged model pack and native key header identities differ.')
+  }
+  if (!(manifest.roles instanceof Map) || manifest.roles.keySet() != packRoles.toSet()) {
+    throw new GradleException('The staged model pack must describe the three required roles.')
+  }
+}
+def nativeAbis = providers.gradleProperty('reactNativeArchitectures').getOrElse('arm64-v8a')
+  .split(',').collect { it.trim() }.findAll { it }
+if (!nativeAbis || nativeAbis.any { !['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'].contains(it) }) {
+  throw new GradleException('reactNativeArchitectures must contain supported Android ABI names.')
+}
+
+android {
+  namespace 'expo.modules.ourroadvision'
+  ndkVersion rootProject.ext.ndkVersion
+  buildFeatures { buildConfig true }
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    consumerProguardFiles 'consumer-rules.pro'
+    ndk {
+      abiFilters.clear()
+      abiFilters.addAll(nativeAbis)
+    }
+    externalNativeBuild {
+      cmake {
+        arguments '-DANDROID_STL=c++_shared', "-DOURROAD_VISION_ENGINE_ROOT=${engineRoot}"
+        if (opencvSource) arguments "-DFETCHCONTENT_SOURCE_DIR_OPENCV=${opencvSource}"
+        arguments "-DOURROADENGINE_ANDROID_ACCELERATOR=${hardwareAcceleration ? 'ON' : 'OFF'}"
+        if (hardwareAcceleration) arguments "-DOURROAD_ORT_HEADERS=${onnxRuntimeHeaders.get().asFile.canonicalPath}"
+        cppFlags '-std=c++20'
+      }
+    }
+  }
+  buildTypes {
+    debug {
+      buildConfigField 'boolean', 'QA_OFFLINE_PACK_ENABLED', qaDebug.toString()
+      if (qaDebug) externalNativeBuild.cmake.arguments "-DOURROAD_OFFLINE_KEY_HEADER=${qaHeader.canonicalPath}"
+    }
+    release {
+      buildConfigField 'boolean', 'QA_OFFLINE_PACK_ENABLED', qaRelease.toString()
+      if (qaRelease) externalNativeBuild.cmake.arguments "-DOURROAD_OFFLINE_KEY_HEADER=${qaHeader.canonicalPath}"
+    }
+  }
+  // Keep local QA files out of the standard variants, including legacy debug staging.
+  sourceSets.debug.assets.setSrcDirs(qaDebug ? [qaAssets] : [])
+  if (qaRelease) sourceSets.release.assets.srcDir(qaAssets)
+  // Builds without the local model pack retain the still-photo bus OCR fallback.
+  sourceSets.debug.java.srcDir(qaDebug ? 'src/packed/java' : 'src/packless/java')
+  sourceSets.release.java.srcDir(qaRelease ? 'src/packed/java' : 'src/packless/java')
+  if (hardwareAcceleration) {
+    sourceSets.main.jniLibs.srcDir(onnxRuntimeDirectory.get().dir('jni').asFile)
+    sourceSets.main.assets.srcDir('src/accelerated/assets')
+  }
+  externalNativeBuild {
+    cmake {
+      path 'src/main/cpp/CMakeLists.txt'
+      version '4.1.2'
+    }
+  }
+}
+
+configurations.configureEach {
+  // Match expo-camera: CameraX uses ListenableFuture in its public API.
+  resolutionStrategy.force 'com.google.guava:listenablefuture:1.0'
+}
+
+dependencies {
+  def cameraXVersion = '1.6.0'
+  implementation "androidx.camera:camera-core:${cameraXVersion}"
+  implementation "androidx.camera:camera-camera2:${cameraXVersion}"
+  implementation "androidx.camera:camera-lifecycle:${cameraXVersion}"
+  implementation "androidx.camera:camera-view:${cameraXVersion}"
+  def koreanOcr = 'com.google.mlkit:text-recognition-korean:16.0.1'
+  if (!qaDebug) debugImplementation koreanOcr
+  if (!qaRelease) releaseImplementation koreanOcr
+  testImplementation 'junit:junit:4.13.2'
+}

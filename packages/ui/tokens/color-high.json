@@ -1,0 +1,26 @@
+{
+  "colorHigh": {
+    "ink.500": "#3D4450",
+    "ink.600": "#262C35",
+    "ink.900": "#05080C",
+    "surface.bg": "#FFFFFF",
+    "surface.sunken": "#E3E7EC",
+    "surface.chip": "#E3E7EC",
+    "surface.selected": "#DCE7FB",
+    "line.default": "#5C6470",
+    "line.card": "#5C6470",
+    "line.divider": "#8A929D",
+    "line.control": "#3D4450",
+    "line.grabber": "#5C6470",
+    "brand.route": "#0A44A8",
+    "brand.route-ink": "#08378A",
+    "brand.teal": "#065A4E",
+    "brand.coral": "#B13A16",
+    "brand.coral-deep": "#93300B",
+    "status.danger": "#8C1A11",
+    "status.info-ink": "#0F1A2B",
+    "route.verified": "#0A44A8",
+    "route.alt": "#4E5968",
+    "focus.ring": "#05080C"
+  }
+}

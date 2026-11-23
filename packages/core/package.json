@@ -1,0 +1,16 @@
+{
+  "name": "@modu/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "순수 TS 안전 판정 — 프레임워크·I/O 없음",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@modu/contracts": "workspace:*"
+  }
+}

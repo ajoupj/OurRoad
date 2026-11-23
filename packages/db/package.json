@@ -1,0 +1,27 @@
+{
+  "name": "@modu/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Drizzle 스키마·drizzle-kit 마이그레이션(PostGIS·pgRouting)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "db:migrate-check": "tsx src/drift-cli.ts"
+  },
+  "dependencies": {
+    "@modu/contracts": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11"
+  }
+}

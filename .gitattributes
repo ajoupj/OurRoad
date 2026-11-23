@@ -1,0 +1,18 @@
+* text=auto eol=lf
+*.png binary
+*.webp binary
+*.jpg binary
+*.pdf binary
+*.zip binary
+*.pmtiles binary
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.otf binary
+*.ttf binary
+*.woff2 binary
+*.onnx binary
+*.ps1 text eol=crlf
+*.model binary
+engines/ourroad-native/CMakeLists.txt -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+engines/models/*/model.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+engines/models/*/sample_result.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

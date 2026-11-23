@@ -1,0 +1,44 @@
+{
+  "haptics": {
+    "HAP-TURN-R": {
+      "pattern": [0, 80, 170, 80, 170, 80, 170, 80, 170, 80, 170, 80],
+      "repeat": 1
+    },
+    "HAP-TURN-L": {
+      "pattern": [0, 80, 100, 80, 400, 80, 100, 80, 400, 80, 100, 80],
+      "repeat": 1
+    },
+    "HAP-DONE": {
+      "pattern": [0, 80, 120, 80, 120, 600],
+      "repeat": 1
+    },
+    "HAP-WARN": {
+      "pattern": [0, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 200],
+      "repeat": 3
+    },
+    "HAP-CROSSING": {
+      "pattern": [0, 600],
+      "repeat": 1
+    },
+    "HAP-BUS": {
+      "pattern": [0, 80, 150, 500],
+      "repeat": 1
+    },
+    "HAP-ALIGHT": {
+      "pattern": [0, 400, 200, 400, 200, 400],
+      "repeat": 1
+    },
+    "HAP-NEAR-50": {
+      "pattern": [0, 60, 600, 60],
+      "repeat": 1
+    },
+    "HAP-NEAR-30": {
+      "pattern": [0, 60, 300, 60, 300, 60],
+      "repeat": 1
+    },
+    "HAP-NEAR-10": {
+      "pattern": [0, 60, 120, 60, 120, 60, 120, 60],
+      "repeat": 1
+    }
+  }
+}

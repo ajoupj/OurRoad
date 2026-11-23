@@ -1,0 +1,76 @@
+name: modu-road
+
+services:
+  db:
+    image: pgrouting/pgrouting:17-3.5-4.0.1
+    environment:
+      POSTGRES_DB: modu
+      POSTGRES_USER: modu
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:?.env가 없습니다. pnpm run bootstrap을 먼저 실행하세요}
+    ports:
+      - '127.0.0.1:${LOCAL_DB_PORT:-5432}:5432'
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U modu -d modu']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  objectstore:
+    image: rustfs/rustfs:1.0.5
+    environment:
+      RUSTFS_ACCESS_KEY: ${OBJECT_STORE_ACCESS_KEY:?.env가 없습니다}
+      RUSTFS_SECRET_KEY: ${OBJECT_STORE_SECRET_KEY:?.env가 없습니다}
+      RUSTFS_CONSOLE_ENABLE: 'true'
+      RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: 'http://127.0.0.1:9001'
+    ports:
+      - '127.0.0.1:9000:9000'
+      - '127.0.0.1:9001:9001'
+    volumes:
+      - objdata:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -fsS http://127.0.0.1:9000/health >/dev/null || wget -qO- http://127.0.0.1:9000/health >/dev/null',
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  gbis-mock:
+    image: node:24.22.3-alpine
+    working_dir: /mocks
+    command: ['node', 'gbis/server.ts']
+    environment:
+      MOCK_PORT: '8091'
+    volumes:
+      - ../workers/mocks:/mocks:ro
+    ports:
+      - '127.0.0.1:8091:8091'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8091/healthz']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  poi-mock:
+    image: node:24.22.3-alpine
+    working_dir: /mocks
+    command: ['node', 'poi/server.ts']
+    environment:
+      MOCK_PORT: '8092'
+    volumes:
+      - ../workers/mocks:/mocks:ro
+    ports:
+      - '127.0.0.1:8092:8092'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8092/healthz']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  dbdata:
+  objdata:

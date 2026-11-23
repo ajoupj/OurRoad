@@ -1,0 +1,41 @@
+{
+  "edge_group_id": "eg_01KA2Q0C3E7QZ8W9X4N5M6P7RA",
+  "name": "시청로 보도",
+  "attributes": [
+    {
+      "attribute": "STAIRS",
+      "value": "NONE",
+      "status": "CONFIRMED_OK",
+      "reason": null,
+      "source_type": "FIELD_SURVEY",
+      "observed_at": "2026-11-03",
+      "verified_at": "2026-11-03",
+      "valid_until": "2027-11-03",
+      "confidence": "HIGH"
+    },
+    {
+      "attribute": "SLOPE",
+      "value": 4.2,
+      "status": "CONFIRMED_OK",
+      "reason": null,
+      "source_type": "FIELD_SURVEY",
+      "observed_at": "2026-11-03",
+      "verified_at": "2026-11-03",
+      "valid_until": "2027-11-03",
+      "confidence": "HIGH"
+    },
+    {
+      "attribute": "PASSABLE",
+      "value": null,
+      "status": "UNKNOWN",
+      "reason": "EXPIRED",
+      "source_type": "PUBLIC_DATA",
+      "observed_at": "2025-06-01",
+      "verified_at": null,
+      "valid_until": "2026-06-01",
+      "confidence": "MEDIUM"
+    }
+  ],
+  "open_issue_count": 1,
+  "unverified_report_nearby": true
+}

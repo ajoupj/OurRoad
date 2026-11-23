@@ -1,0 +1,4700 @@
+{
+  "id": "7eb9ece0-e1b4-47b1-b1b3-4e667e3fb1ff",
+  "prevId": "0f95d857-3422-490d-a024-e23a5d41e9c3",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "core.admin_session": {
+      "name": "admin_session",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "admin_session_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idle_expires_at": {
+          "name": "idle_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ip_hash": {
+          "name": "ip_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "admin_session_user_id_ix": {
+          "name": "admin_session_user_id_ix",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "admin_session_expires_at_ix": {
+          "name": "admin_session_expires_at_ix",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "admin_session_user_id_admin_user_id_fk": {
+          "name": "admin_session_user_id_admin_user_id_fk",
+          "tableFrom": "admin_session",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "admin_user",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "admin_session_token_hash_uq": {
+          "name": "admin_session_token_hash_uq",
+          "columns": [
+            "token_hash"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "core.admin_user": {
+      "name": "admin_user",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "admin_user_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "citext",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "totp_secret_enc": {
+          "name": "totp_secret_enc",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "failed_logins": {
+          "name": "failed_logins",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "locked_until": {
+          "name": "locked_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_login_at": {
+          "name": "last_login_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "row_version": {
+          "name": "row_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "admin_user_organization_id_organization_id_fk": {
+          "name": "admin_user_organization_id_organization_id_fk",
+          "tableFrom": "admin_user",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "tableTo": "organization",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "admin_user_public_id_uq": {
+          "name": "admin_user_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "admin_user_email_uq": {
+          "name": "admin_user_email_uq",
+          "columns": [
+            "email"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "admin_user_public_id_ck": {
+          "name": "admin_user_public_id_ck",
+          "value": "\"public_id\" ~ '^[a-z]{2}_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "admin_user_role_ck": {
+          "name": "admin_user_role_ck",
+          "value": "\"role\" IN ('OPERATOR', 'MUNI_ADMIN', 'MUNI_OFFICER', 'FIELD_SURVEYOR', 'MUNI_VIEWER')"
+        },
+        "admin_user_failed_logins_ck": {
+          "name": "admin_user_failed_logins_ck",
+          "value": "\"failed_logins\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.bus_route": {
+      "name": "bus_route",
+      "schema": "core",
+      "columns": {
+        "route_id": {
+          "name": "route_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "route_no": {
+          "name": "route_no",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "route_type": {
+          "name": "route_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_station_id": {
+          "name": "start_station_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_station_id": {
+          "name": "end_station_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "synced_at": {
+          "name": "synced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "bus_route_route_no_ix": {
+          "name": "bus_route_route_no_ix",
+          "columns": [
+            {
+              "expression": "route_no",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "core.bus_route_station": {
+      "name": "bus_route_station",
+      "schema": "core",
+      "columns": {
+        "route_id": {
+          "name": "route_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "station_id": {
+          "name": "station_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "turn_point": {
+          "name": "turn_point",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "synced_at": {
+          "name": "synced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "bus_route_station_station_id_ix": {
+          "name": "bus_route_station_station_id_ix",
+          "columns": [
+            {
+              "expression": "station_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "bus_route_station_route_id_bus_route_route_id_fk": {
+          "name": "bus_route_station_route_id_bus_route_route_id_fk",
+          "tableFrom": "bus_route_station",
+          "columnsFrom": [
+            "route_id"
+          ],
+          "tableTo": "bus_route",
+          "schemaTo": "core",
+          "columnsTo": [
+            "route_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "bus_route_station_station_id_bus_station_station_id_fk": {
+          "name": "bus_route_station_station_id_bus_station_station_id_fk",
+          "tableFrom": "bus_route_station",
+          "columnsFrom": [
+            "station_id"
+          ],
+          "tableTo": "bus_station",
+          "schemaTo": "core",
+          "columnsTo": [
+            "station_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bus_route_station_pk": {
+          "name": "bus_route_station_pk",
+          "columns": [
+            "route_id",
+            "seq"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "bus_route_station_seq_ck": {
+          "name": "bus_route_station_seq_ck",
+          "value": "\"seq\" >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.bus_station": {
+      "name": "bus_station",
+      "schema": "core",
+      "columns": {
+        "station_id": {
+          "name": "station_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mobile_no": {
+          "name": "mobile_no",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "synced_at": {
+          "name": "synced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "bus_station_geom_gix": {
+          "name": "bus_station_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "bus_station_region_id_ix": {
+          "name": "bus_station_region_id_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "bus_station_region_id_region_id_fk": {
+          "name": "bus_station_region_id_region_id_fk",
+          "tableFrom": "bus_station",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "core.device": {
+      "name": "device",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "device_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "app_version": {
+          "name": "app_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "abuse_score": {
+          "name": "abuse_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "blocked_at": {
+          "name": "blocked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_seen_date": {
+          "name": "last_seen_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "CURRENT_DATE"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "device_token_hash_uq": {
+          "name": "device_token_hash_uq",
+          "columns": [
+            "token_hash"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "device_platform_ck": {
+          "name": "device_platform_ck",
+          "value": "\"platform\" IN ('ios', 'android')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.edge_attribute_evidence": {
+      "name": "edge_attribute_evidence",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "edge_attribute_evidence_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "edge_id": {
+          "name": "edge_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attribute": {
+          "name": "attribute",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value_num": {
+          "name": "value_num",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "value_text": {
+          "name": "value_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_type": {
+          "name": "source_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_ref": {
+          "name": "source_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "valid_until": {
+          "name": "valid_until",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "superseded_by": {
+          "name": "superseded_by",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "policy_version": {
+          "name": "policy_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "edge_attribute_evidence_edge_attr_ix": {
+          "name": "edge_attribute_evidence_edge_attr_ix",
+          "columns": [
+            {
+              "expression": "edge_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "attribute",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "edge_attribute_evidence_valid_until_ix": {
+          "name": "edge_attribute_evidence_valid_until_ix",
+          "columns": [
+            {
+              "expression": "valid_until",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "edge_attribute_evidence_edge_id_ped_edge_id_fk": {
+          "name": "edge_attribute_evidence_edge_id_ped_edge_id_fk",
+          "tableFrom": "edge_attribute_evidence",
+          "columnsFrom": [
+            "edge_id"
+          ],
+          "tableTo": "ped_edge",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "edge_attribute_evidence_superseded_by_fk": {
+          "name": "edge_attribute_evidence_superseded_by_fk",
+          "tableFrom": "edge_attribute_evidence",
+          "columnsFrom": [
+            "superseded_by"
+          ],
+          "tableTo": "edge_attribute_evidence",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "edge_attribute_evidence_attribute_ck": {
+          "name": "edge_attribute_evidence_attribute_ck",
+          "value": "\"attribute\" IN ('STAIRS', 'SLOPE', 'KERB', 'WIDTH', 'DISCONTINUITY', 'CONSTRUCTION', 'PASSABLE', 'SURFACE', 'TACTILE')"
+        },
+        "edge_attribute_evidence_status_ck": {
+          "name": "edge_attribute_evidence_status_ck",
+          "value": "\"status\" IN ('CONFIRMED_OK', 'CONFIRMED_VIOLATION', 'UNKNOWN')"
+        },
+        "edge_attribute_evidence_source_type_ck": {
+          "name": "edge_attribute_evidence_source_type_ck",
+          "value": "\"source_type\" IN ('FIELD_SURVEY', 'PUBLIC_DATA', 'OSM', 'VERIFIED_REPORT', 'INSPECTION', 'SATELLITE_DERIVED')"
+        },
+        "edge_attribute_evidence_confidence_ck": {
+          "name": "edge_attribute_evidence_confidence_ck",
+          "value": "\"confidence\" IN ('HIGH', 'MEDIUM', 'LOW')"
+        },
+        "edge_attribute_evidence_satellite_ck": {
+          "name": "edge_attribute_evidence_satellite_ck",
+          "value": "NOT (\"source_type\" = 'SATELLITE_DERIVED' AND \"attribute\" IN ('PASSABLE', 'STAIRS', 'SLOPE', 'KERB', 'WIDTH', 'DISCONTINUITY', 'CONSTRUCTION'))"
+        },
+        "edge_attribute_evidence_osm_ck": {
+          "name": "edge_attribute_evidence_osm_ck",
+          "value": "NOT (\"source_type\" = 'OSM' AND \"status\" = 'CONFIRMED_OK')"
+        },
+        "edge_attribute_evidence_superseded_ck": {
+          "name": "edge_attribute_evidence_superseded_ck",
+          "value": "\"superseded_by\" IS NULL OR \"superseded_by\" <> \"id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.edge_env_metric": {
+      "name": "edge_env_metric",
+      "schema": "core",
+      "columns": {
+        "edge_id": {
+          "name": "edge_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "metric": {
+          "name": "metric",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "percentile": {
+          "name": "percentile",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scene_ids": {
+          "name": "scene_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "observed_date_from": {
+          "name": "observed_date_from",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_date_to": {
+          "name": "observed_date_to",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "method_version": {
+          "name": "method_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "edge_env_metric_metric_ix": {
+          "name": "edge_env_metric_metric_ix",
+          "columns": [
+            {
+              "expression": "metric",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "edge_env_metric_edge_id_ped_edge_id_fk": {
+          "name": "edge_env_metric_edge_id_ped_edge_id_fk",
+          "tableFrom": "edge_env_metric",
+          "columnsFrom": [
+            "edge_id"
+          ],
+          "tableTo": "ped_edge",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "edge_env_metric_pk": {
+          "name": "edge_env_metric_pk",
+          "columns": [
+            "edge_id",
+            "metric",
+            "method_version"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "edge_env_metric_metric_ck": {
+          "name": "edge_env_metric_metric_ck",
+          "value": "\"metric\" IN ('LST_C', 'NDVI', 'DEM_SLOPE_PCT')"
+        },
+        "edge_env_metric_percentile_ck": {
+          "name": "edge_env_metric_percentile_ck",
+          "value": "\"percentile\" IS NULL OR (\"percentile\" >= 0 AND \"percentile\" <= 1)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.edge_group": {
+      "name": "edge_group",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "edge_group_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(MultiLineString,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "length_m": {
+          "name": "length_m",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "edge_group_geom_gix": {
+          "name": "edge_group_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "edge_group_region_id_ix": {
+          "name": "edge_group_region_id_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "edge_group_region_id_region_id_fk": {
+          "name": "edge_group_region_id_region_id_fk",
+          "tableFrom": "edge_group",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "edge_group_public_id_uq": {
+          "name": "edge_group_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "edge_group_public_id_ck": {
+          "name": "edge_group_public_id_ck",
+          "value": "\"public_id\" ~ '^eg_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "edge_group_length_m_ck": {
+          "name": "edge_group_length_m_ck",
+          "value": "\"length_m\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.facility": {
+      "name": "facility",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "facility_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entrance_geom": {
+          "name": "entrance_geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accessibility": {
+          "name": "accessibility",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "source_type": {
+          "name": "source_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_ref": {
+          "name": "source_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'UNKNOWN'"
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "facility_geom_gix": {
+          "name": "facility_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "facility_entrance_geom_gix": {
+          "name": "facility_entrance_geom_gix",
+          "columns": [
+            {
+              "expression": "entrance_geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "facility_region_type_ix": {
+          "name": "facility_region_type_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "facility_region_id_region_id_fk": {
+          "name": "facility_region_id_region_id_fk",
+          "tableFrom": "facility",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "facility_public_id_uq": {
+          "name": "facility_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "facility_public_id_ck": {
+          "name": "facility_public_id_ck",
+          "value": "\"public_id\" ~ '^fc_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "facility_type_ck": {
+          "name": "facility_type_ck",
+          "value": "\"type\" IN ('REST_AREA', 'SHELTER', 'TOILET_ACCESSIBLE', 'TOILET_PUBLIC', 'ELEVATOR', 'RAMP', 'ACCESSIBLE_ENTRANCE', 'OTHER')"
+        },
+        "facility_source_type_ck": {
+          "name": "facility_source_type_ck",
+          "value": "\"source_type\" IN ('FIELD_SURVEY', 'PUBLIC_DATA', 'OSM', 'VERIFIED_REPORT', 'INSPECTION', 'SATELLITE_DERIVED')"
+        },
+        "facility_status_ck": {
+          "name": "facility_status_ck",
+          "value": "\"status\" IN ('ACTIVE', 'INACTIVE', 'UNKNOWN')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.field_survey_record": {
+      "name": "field_survey_record",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "field_survey_record_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "import_id": {
+          "name": "import_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "record_id": {
+          "name": "record_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "surveyor_code": {
+          "name": "surveyor_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "surveyed_at": {
+          "name": "surveyed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_geom": {
+          "name": "end_geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "matched_edge_id": {
+          "name": "matched_edge_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "match_distance_m": {
+          "name": "match_distance_m",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "passable": {
+          "name": "passable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stairs_present": {
+          "name": "stairs_present",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "step_count": {
+          "name": "step_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kerb_height_cm": {
+          "name": "kerb_height_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slope_pct": {
+          "name": "slope_pct",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "effective_width_m": {
+          "name": "effective_width_m",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tactile_paving": {
+          "name": "tactile_paving",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "surface": {
+          "name": "surface",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stop_facility": {
+          "name": "stop_facility",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "photo_keys": {
+          "name": "photo_keys",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "validation_errors": {
+          "name": "validation_errors",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "field_survey_record_geom_gix": {
+          "name": "field_survey_record_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "field_survey_record_end_geom_gix": {
+          "name": "field_survey_record_end_geom_gix",
+          "columns": [
+            {
+              "expression": "end_geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "field_survey_record_import_ix": {
+          "name": "field_survey_record_import_ix",
+          "columns": [
+            {
+              "expression": "import_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "field_survey_record_region_id_region_id_fk": {
+          "name": "field_survey_record_region_id_region_id_fk",
+          "tableFrom": "field_survey_record",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "field_survey_record_matched_edge_id_ped_edge_id_fk": {
+          "name": "field_survey_record_matched_edge_id_ped_edge_id_fk",
+          "tableFrom": "field_survey_record",
+          "columnsFrom": [
+            "matched_edge_id"
+          ],
+          "tableTo": "ped_edge",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "field_survey_record_slope_pct_ck": {
+          "name": "field_survey_record_slope_pct_ck",
+          "value": "\"slope_pct\" IS NULL OR \"slope_pct\" BETWEEN -30 AND 30"
+        },
+        "field_survey_record_kerb_height_cm_ck": {
+          "name": "field_survey_record_kerb_height_cm_ck",
+          "value": "\"kerb_height_cm\" IS NULL OR \"kerb_height_cm\" BETWEEN 0 AND 50"
+        },
+        "field_survey_record_effective_width_m_ck": {
+          "name": "field_survey_record_effective_width_m_ck",
+          "value": "\"effective_width_m\" IS NULL OR \"effective_width_m\" BETWEEN 0 AND 10"
+        },
+        "field_survey_record_step_count_ck": {
+          "name": "field_survey_record_step_count_ck",
+          "value": "\"step_count\" IS NULL OR \"step_count\" >= 0"
+        },
+        "field_survey_record_tactile_paving_ck": {
+          "name": "field_survey_record_tactile_paving_ck",
+          "value": "\"tactile_paving\" IS NULL OR \"tactile_paving\" IN ('PRESENT', 'ABSENT', 'DAMAGED')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.improvement_action": {
+      "name": "improvement_action",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "improvement_action_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action_type": {
+          "name": "action_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "planned_at": {
+          "name": "planned_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "done_at": {
+          "name": "done_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recheck_due_at": {
+          "name": "recheck_due_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recheck_at": {
+          "name": "recheck_at",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recheck_result": {
+          "name": "recheck_result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "row_version": {
+          "name": "row_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "improvement_action_recheck_due_ix": {
+          "name": "improvement_action_recheck_due_ix",
+          "columns": [
+            {
+              "expression": "recheck_due_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "recheck_at IS NULL",
+          "concurrently": false
+        },
+        "improvement_action_issue_id_ix": {
+          "name": "improvement_action_issue_id_ix",
+          "columns": [
+            {
+              "expression": "issue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "improvement_action_issue_id_segment_issue_id_fk": {
+          "name": "improvement_action_issue_id_segment_issue_id_fk",
+          "tableFrom": "improvement_action",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "tableTo": "segment_issue",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "improvement_action_actor_id_admin_user_id_fk": {
+          "name": "improvement_action_actor_id_admin_user_id_fk",
+          "tableFrom": "improvement_action",
+          "columnsFrom": [
+            "actor_id"
+          ],
+          "tableTo": "admin_user",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "improvement_action_public_id_uq": {
+          "name": "improvement_action_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "improvement_action_public_id_ck": {
+          "name": "improvement_action_public_id_ck",
+          "value": "\"public_id\" ~ '^[a-z]{2}_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "improvement_action_action_type_ck": {
+          "name": "improvement_action_action_type_ck",
+          "value": "\"action_type\" IN ('REPAIR', 'TEMP_SIGNAGE', 'DETOUR_GUIDE', 'FACILITY_INSTALL', 'OTHER')"
+        },
+        "improvement_action_recheck_result_ck": {
+          "name": "improvement_action_recheck_result_ck",
+          "value": "\"recheck_result\" IS NULL OR \"recheck_result\" IN ('PASSED', 'FAILED')"
+        },
+        "improvement_action_recheck_due_ck": {
+          "name": "improvement_action_recheck_due_ck",
+          "value": "\"recheck_due_at\" >= \"planned_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.inspection": {
+      "name": "inspection",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "inspection_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "inspector_id": {
+          "name": "inspector_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "inspected_at": {
+          "name": "inspected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result": {
+          "name": "result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "defect_category": {
+          "name": "defect_category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "severity": {
+          "name": "severity",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "measurements": {
+          "name": "measurements",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "photo_keys": {
+          "name": "photo_keys",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "inspection_issue_inspected_ix": {
+          "name": "inspection_issue_inspected_ix",
+          "columns": [
+            {
+              "expression": "issue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "inspected_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "inspection_issue_id_segment_issue_id_fk": {
+          "name": "inspection_issue_id_segment_issue_id_fk",
+          "tableFrom": "inspection",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "tableTo": "segment_issue",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "inspection_inspector_id_admin_user_id_fk": {
+          "name": "inspection_inspector_id_admin_user_id_fk",
+          "tableFrom": "inspection",
+          "columnsFrom": [
+            "inspector_id"
+          ],
+          "tableTo": "admin_user",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "inspection_result_ck": {
+          "name": "inspection_result_ck",
+          "value": "\"result\" IN ('DEFECT_CONFIRMED', 'NO_DEFECT', 'NEEDS_RECHECK')"
+        },
+        "inspection_defect_category_ck": {
+          "name": "inspection_defect_category_ck",
+          "value": "\"defect_category\" IS NULL OR \"defect_category\" IN ('STAIRS_STEP', 'STEEP_SLOPE', 'KERB_GAP', 'SIDEWALK_DAMAGE', 'SIDEWALK_DISCONTINUITY', 'CONSTRUCTION', 'OBSTRUCTION', 'TACTILE_PAVING', 'RAMP_ELEVATOR_FAULT', 'CROSSING_SIGNAL', 'REST_FACILITY', 'OTHER')"
+        },
+        "inspection_severity_ck": {
+          "name": "inspection_severity_ck",
+          "value": "\"severity\" IS NULL OR \"severity\" IN (1, 2, 3)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.organization": {
+      "name": "organization",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "organization_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "organization_region_id_region_id_fk": {
+          "name": "organization_region_id_region_id_fk",
+          "tableFrom": "organization",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "organization_region_name_uq": {
+          "name": "organization_region_name_uq",
+          "columns": [
+            "region_id",
+            "name"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "organization_kind_ck": {
+          "name": "organization_kind_ck",
+          "value": "\"kind\" IN ('MUNICIPALITY', 'PUBLIC_AGENCY', 'OPERATOR_TEAM')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.ped_edge": {
+      "name": "ped_edge",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "ped_edge_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge_group_id": {
+          "name": "edge_group_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(LineString,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "length_m": {
+          "name": "length_m",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cost": {
+          "name": "cost",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reverse_cost": {
+          "name": "reverse_cost",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "highway": {
+          "name": "highway",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_steps": {
+          "name": "is_steps",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_crossing": {
+          "name": "is_crossing",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "osm_way_id": {
+          "name": "osm_way_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "network_version": {
+          "name": "network_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ped_edge_geom_gix": {
+          "name": "ped_edge_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "ped_edge_source_ix": {
+          "name": "ped_edge_source_ix",
+          "columns": [
+            {
+              "expression": "source",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "ped_edge_target_ix": {
+          "name": "ped_edge_target_ix",
+          "columns": [
+            {
+              "expression": "target",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "ped_edge_edge_group_id_ix": {
+          "name": "ped_edge_edge_group_id_ix",
+          "columns": [
+            {
+              "expression": "edge_group_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "ped_edge_region_network_ix": {
+          "name": "ped_edge_region_network_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "network_version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "ped_edge_region_id_region_id_fk": {
+          "name": "ped_edge_region_id_region_id_fk",
+          "tableFrom": "ped_edge",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "ped_edge_source_ped_node_id_fk": {
+          "name": "ped_edge_source_ped_node_id_fk",
+          "tableFrom": "ped_edge",
+          "columnsFrom": [
+            "source"
+          ],
+          "tableTo": "ped_node",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "ped_edge_target_ped_node_id_fk": {
+          "name": "ped_edge_target_ped_node_id_fk",
+          "tableFrom": "ped_edge",
+          "columnsFrom": [
+            "target"
+          ],
+          "tableTo": "ped_node",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "ped_edge_edge_group_id_edge_group_id_fk": {
+          "name": "ped_edge_edge_group_id_edge_group_id_fk",
+          "tableFrom": "ped_edge",
+          "columnsFrom": [
+            "edge_group_id"
+          ],
+          "tableTo": "edge_group",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ped_edge_length_m_ck": {
+          "name": "ped_edge_length_m_ck",
+          "value": "\"length_m\" > 0"
+        },
+        "ped_edge_cost_ck": {
+          "name": "ped_edge_cost_ck",
+          "value": "\"cost\" > 0 OR \"cost\" = -1"
+        },
+        "ped_edge_reverse_cost_ck": {
+          "name": "ped_edge_reverse_cost_ck",
+          "value": "\"reverse_cost\" > 0 OR \"reverse_cost\" = -1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.ped_node": {
+      "name": "ped_node",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "ped_node_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "node_kind": {
+          "name": "node_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PLAIN'"
+        },
+        "osm_node_id": {
+          "name": "osm_node_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "crossing_signal": {
+          "name": "crossing_signal",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "has_audio_signal": {
+          "name": "has_audio_signal",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ped_node_geom_gix": {
+          "name": "ped_node_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "ped_node_osm_node_id_ix": {
+          "name": "ped_node_osm_node_id_ix",
+          "columns": [
+            {
+              "expression": "osm_node_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "ped_node_region_id_ix": {
+          "name": "ped_node_region_id_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "ped_node_region_id_region_id_fk": {
+          "name": "ped_node_region_id_region_id_fk",
+          "tableFrom": "ped_node",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ped_node_node_kind_ck": {
+          "name": "ped_node_node_kind_ck",
+          "value": "\"node_kind\" IN ('PLAIN', 'CROSSING', 'KERB', 'ELEVATOR', 'ENTRANCE', 'BUS_STOP_ACCESS')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.priority_snapshot": {
+      "name": "priority_snapshot",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "priority_snapshot_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge_group_id": {
+          "name": "edge_group_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "policy_version": {
+          "name": "policy_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "computed_at": {
+          "name": "computed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "score": {
+          "name": "score",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vulnerability_level": {
+          "name": "vulnerability_level",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "priority_category": {
+          "name": "priority_category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "score_breakdown": {
+          "name": "score_breakdown",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_latest": {
+          "name": "is_latest",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "priority_snapshot_latest_uq": {
+          "name": "priority_snapshot_latest_uq",
+          "columns": [
+            {
+              "expression": "edge_group_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "is_latest",
+          "concurrently": false
+        },
+        "priority_snapshot_region_ix": {
+          "name": "priority_snapshot_region_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "computed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "priority_snapshot_region_id_region_id_fk": {
+          "name": "priority_snapshot_region_id_region_id_fk",
+          "tableFrom": "priority_snapshot",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "priority_snapshot_edge_group_id_edge_group_id_fk": {
+          "name": "priority_snapshot_edge_group_id_edge_group_id_fk",
+          "tableFrom": "priority_snapshot",
+          "columnsFrom": [
+            "edge_group_id"
+          ],
+          "tableTo": "edge_group",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "priority_snapshot_score_ck": {
+          "name": "priority_snapshot_score_ck",
+          "value": "\"score\" >= 0 AND \"score\" <= 100"
+        },
+        "priority_snapshot_vulnerability_ck": {
+          "name": "priority_snapshot_vulnerability_ck",
+          "value": "\"vulnerability_level\" IN ('VERY_HIGH', 'HIGH', 'CAUTION', 'GOOD', 'NO_DATA')"
+        },
+        "priority_snapshot_category_ck": {
+          "name": "priority_snapshot_category_ck",
+          "value": "\"priority_category\" IS NULL OR \"priority_category\" IN ('STAIRS_SLOPE', 'DAMAGE_DISCONTINUITY', 'HEAT_SHELTER')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.region": {
+      "name": "region",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "region_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "boundary": {
+          "name": "boundary",
+          "type": "geometry(MultiPolygon,4326)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "service_buffer_m": {
+          "name": "service_buffer_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 2000
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "region_boundary_gix": {
+          "name": "region_boundary_gix",
+          "columns": [
+            {
+              "expression": "boundary",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "region_code_uq": {
+          "name": "region_code_uq",
+          "columns": [
+            "code"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "region_code_ck": {
+          "name": "region_code_ck",
+          "value": "\"code\" ~ '^[a-z][a-z0-9-]{1,30}$'"
+        },
+        "region_service_buffer_m_ck": {
+          "name": "region_service_buffer_m_ck",
+          "value": "\"service_buffer_m\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.report": {
+      "name": "report",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "report_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_code": {
+          "name": "public_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_report_id": {
+          "name": "client_report_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "geom": {
+          "name": "geom",
+          "type": "geometry(Point,4326)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accuracy_m": {
+          "name": "accuracy_m",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "location_source": {
+          "name": "location_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge_group_id": {
+          "name": "edge_group_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_status": {
+          "name": "ai_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "ai_category": {
+          "name": "ai_category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_confidence": {
+          "name": "ai_confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_rationale_ko": {
+          "name": "ai_rationale_ko",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_model": {
+          "name": "ai_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ai_classified_at": {
+          "name": "ai_classified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_type": {
+          "name": "final_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'RECEIVED'"
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duplicate_of": {
+          "name": "duplicate_of",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duplicate_candidate_ids": {
+          "name": "duplicate_candidate_ids",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::bigint[]"
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "row_version": {
+          "name": "row_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "report_geom_gix": {
+          "name": "report_geom_gix",
+          "columns": [
+            {
+              "expression": "geom",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gist",
+          "concurrently": false
+        },
+        "report_region_status_created_ix": {
+          "name": "report_region_status_created_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "report_review_queue_ix": {
+          "name": "report_review_queue_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ai_status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "ai_status IN ('UNCERTAIN', 'FAILED')",
+          "concurrently": false
+        },
+        "report_issue_id_ix": {
+          "name": "report_issue_id_ix",
+          "columns": [
+            {
+              "expression": "issue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "report_region_id_region_id_fk": {
+          "name": "report_region_id_region_id_fk",
+          "tableFrom": "report",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "report_device_id_device_id_fk": {
+          "name": "report_device_id_device_id_fk",
+          "tableFrom": "report",
+          "columnsFrom": [
+            "device_id"
+          ],
+          "tableTo": "device",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        },
+        "report_edge_group_id_edge_group_id_fk": {
+          "name": "report_edge_group_id_edge_group_id_fk",
+          "tableFrom": "report",
+          "columnsFrom": [
+            "edge_group_id"
+          ],
+          "tableTo": "edge_group",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        },
+        "report_issue_id_segment_issue_id_fk": {
+          "name": "report_issue_id_segment_issue_id_fk",
+          "tableFrom": "report",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "tableTo": "segment_issue",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        },
+        "report_duplicate_of_report_id_fk": {
+          "name": "report_duplicate_of_report_id_fk",
+          "tableFrom": "report",
+          "columnsFrom": [
+            "duplicate_of"
+          ],
+          "tableTo": "report",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "report_public_id_uq": {
+          "name": "report_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "report_public_code_uq": {
+          "name": "report_public_code_uq",
+          "columns": [
+            "public_code"
+          ],
+          "nullsNotDistinct": false
+        },
+        "report_device_client_uq": {
+          "name": "report_device_client_uq",
+          "columns": [
+            "device_id",
+            "client_report_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "report_public_id_ck": {
+          "name": "report_public_id_ck",
+          "value": "\"public_id\" ~ '^rp_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "report_public_code_ck": {
+          "name": "report_public_code_ck",
+          "value": "\"public_code\" ~ '^R-[0-9A-Z]{4}-[0-9A-Z]{2}$'"
+        },
+        "report_location_source_ck": {
+          "name": "report_location_source_ck",
+          "value": "\"location_source\" IN ('GNSS', 'MAP_PICK')"
+        },
+        "report_ai_status_ck": {
+          "name": "report_ai_status_ck",
+          "value": "\"ai_status\" IN ('PENDING', 'CLASSIFIED', 'UNCERTAIN', 'FAILED')"
+        },
+        "report_ai_category_ck": {
+          "name": "report_ai_category_ck",
+          "value": "\"ai_category\" IS NULL OR \"ai_category\" IN ('STAIRS_STEP', 'STEEP_SLOPE', 'KERB_GAP', 'SIDEWALK_DAMAGE', 'SIDEWALK_DISCONTINUITY', 'CONSTRUCTION', 'OBSTRUCTION', 'TACTILE_PAVING', 'RAMP_ELEVATOR_FAULT', 'CROSSING_SIGNAL', 'REST_FACILITY', 'OTHER')"
+        },
+        "report_final_type_ck": {
+          "name": "report_final_type_ck",
+          "value": "\"final_type\" IS NULL OR \"final_type\" IN ('STAIRS_STEP', 'STEEP_SLOPE', 'KERB_GAP', 'SIDEWALK_DAMAGE', 'SIDEWALK_DISCONTINUITY', 'CONSTRUCTION', 'OBSTRUCTION', 'TACTILE_PAVING', 'RAMP_ELEVATOR_FAULT', 'CROSSING_SIGNAL', 'REST_FACILITY', 'OTHER')"
+        },
+        "report_status_ck": {
+          "name": "report_status_ck",
+          "value": "\"status\" IN ('RECEIVED', 'IN_REVIEW', 'LINKED', 'REJECTED', 'DUPLICATE')"
+        },
+        "report_linked_issue_ck": {
+          "name": "report_linked_issue_ck",
+          "value": "\"status\" <> 'LINKED' OR \"issue_id\" IS NOT NULL"
+        },
+        "report_duplicate_of_ck": {
+          "name": "report_duplicate_of_ck",
+          "value": "\"status\" <> 'DUPLICATE' OR \"duplicate_of\" IS NOT NULL"
+        },
+        "report_classified_ck": {
+          "name": "report_classified_ck",
+          "value": "\"ai_status\" <> 'CLASSIFIED' OR (\"ai_category\" IS NOT NULL AND \"ai_confidence\" IS NOT NULL)"
+        },
+        "report_ai_confidence_ck": {
+          "name": "report_ai_confidence_ck",
+          "value": "\"ai_confidence\" IS NULL OR (\"ai_confidence\" >= 0 AND \"ai_confidence\" <= 1)"
+        },
+        "report_note_len_ck": {
+          "name": "report_note_len_ck",
+          "value": "\"note\" IS NULL OR char_length(\"note\") <= 300"
+        },
+        "report_ai_rationale_len_ck": {
+          "name": "report_ai_rationale_len_ck",
+          "value": "\"ai_rationale_ko\" IS NULL OR char_length(\"ai_rationale_ko\") <= 80"
+        },
+        "report_accuracy_m_ck": {
+          "name": "report_accuracy_m_ck",
+          "value": "\"accuracy_m\" IS NULL OR \"accuracy_m\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.report_photo": {
+      "name": "report_photo",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "report_photo_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "report_id": {
+          "name": "report_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quarantine_key": {
+          "name": "quarantine_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "object_key": {
+          "name": "object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blur_status": {
+          "name": "blur_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "faces_blurred": {
+          "name": "faces_blurred",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plates_blurred": {
+          "name": "plates_blurred",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exif_stripped": {
+          "name": "exif_stripped",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "width": {
+          "name": "width",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "height": {
+          "name": "height",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "review_state": {
+          "name": "review_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "report_photo_report_id_report_id_fk": {
+          "name": "report_photo_report_id_report_id_fk",
+          "tableFrom": "report_photo",
+          "columnsFrom": [
+            "report_id"
+          ],
+          "tableTo": "report",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "report_photo_public_id_uq": {
+          "name": "report_photo_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "report_photo_report_id_uq": {
+          "name": "report_photo_report_id_uq",
+          "columns": [
+            "report_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "report_photo_public_id_ck": {
+          "name": "report_photo_public_id_ck",
+          "value": "\"public_id\" ~ '^ph_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "report_photo_blur_status_ck": {
+          "name": "report_photo_blur_status_ck",
+          "value": "\"blur_status\" IN ('PENDING', 'BLURRED', 'FAILED')"
+        },
+        "report_photo_review_state_ck": {
+          "name": "report_photo_review_state_ck",
+          "value": "\"review_state\" IN ('PENDING', 'OK', 'HIDDEN')"
+        },
+        "report_photo_blurred_ck": {
+          "name": "report_photo_blurred_ck",
+          "value": "\"blur_status\" <> 'BLURRED' OR (\"object_key\" IS NOT NULL AND \"exif_stripped\")"
+        },
+        "report_photo_failed_ck": {
+          "name": "report_photo_failed_ck",
+          "value": "\"blur_status\" <> 'FAILED' OR \"object_key\" IS NULL"
+        },
+        "report_photo_size_ck": {
+          "name": "report_photo_size_ck",
+          "value": "\"bytes\" > 0 AND \"width\" > 0 AND \"height\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.report_transition": {
+      "name": "report_transition",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "report_transition_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "report_id": {
+          "name": "report_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_status": {
+          "name": "from_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "to_status": {
+          "name": "to_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor_type": {
+          "name": "actor_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "report_transition_report_at_ix": {
+          "name": "report_transition_report_at_ix",
+          "columns": [
+            {
+              "expression": "report_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "report_transition_report_id_report_id_fk": {
+          "name": "report_transition_report_id_report_id_fk",
+          "tableFrom": "report_transition",
+          "columnsFrom": [
+            "report_id"
+          ],
+          "tableTo": "report",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "report_transition_from_status_ck": {
+          "name": "report_transition_from_status_ck",
+          "value": "\"from_status\" IS NULL OR \"from_status\" IN ('RECEIVED', 'IN_REVIEW', 'LINKED', 'REJECTED', 'DUPLICATE')"
+        },
+        "report_transition_to_status_ck": {
+          "name": "report_transition_to_status_ck",
+          "value": "\"to_status\" IN ('RECEIVED', 'IN_REVIEW', 'LINKED', 'REJECTED', 'DUPLICATE')"
+        },
+        "report_transition_actor_type_ck": {
+          "name": "report_transition_actor_type_ck",
+          "value": "\"actor_type\" IN ('DEVICE', 'ADMIN', 'SYSTEM')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.satellite_scene": {
+      "name": "satellite_scene",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "satellite_scene_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "collection": {
+          "name": "collection",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scene_id": {
+          "name": "scene_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "acquired_at": {
+          "name": "acquired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cloud_cover": {
+          "name": "cloud_cover",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "aoi_region_id": {
+          "name": "aoi_region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "license": {
+          "name": "license",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "processing_version": {
+          "name": "processing_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stac_href": {
+          "name": "stac_href",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tile_prefix": {
+          "name": "tile_prefix",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tiles_active": {
+          "name": "tiles_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "satellite_scene_aoi_region_id_region_id_fk": {
+          "name": "satellite_scene_aoi_region_id_region_id_fk",
+          "tableFrom": "satellite_scene",
+          "columnsFrom": [
+            "aoi_region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "satellite_scene_collection_scene_version_uq": {
+          "name": "satellite_scene_collection_scene_version_uq",
+          "columns": [
+            "collection",
+            "scene_id",
+            "processing_version"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "satellite_scene_collection_ck": {
+          "name": "satellite_scene_collection_ck",
+          "value": "\"collection\" IN ('LANDSAT_C2_L2_ST', 'SENTINEL2_L2A', 'COP_DEM_GLO30')"
+        },
+        "satellite_scene_cloud_cover_ck": {
+          "name": "satellite_scene_cloud_cover_ck",
+          "value": "\"cloud_cover\" IS NULL OR (\"cloud_cover\" >= 0 AND \"cloud_cover\" <= 100)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.segment_issue": {
+      "name": "segment_issue",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "segment_issue_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "core",
+            "type": "always"
+          }
+        },
+        "public_id": {
+          "name": "public_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region_id": {
+          "name": "region_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge_group_id": {
+          "name": "edge_group_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'OPEN'"
+        },
+        "report_count": {
+          "name": "report_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "verified": {
+          "name": "verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "opened_at": {
+          "name": "opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "row_version": {
+          "name": "row_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "is_demo": {
+          "name": "is_demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "segment_issue_open_uq": {
+          "name": "segment_issue_open_uq",
+          "columns": [
+            {
+              "expression": "edge_group_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "category",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "status NOT IN ('RESOLVED', 'NOT_CONFIRMED')",
+          "concurrently": false
+        },
+        "segment_issue_region_status_ix": {
+          "name": "segment_issue_region_status_ix",
+          "columns": [
+            {
+              "expression": "region_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "segment_issue_region_id_region_id_fk": {
+          "name": "segment_issue_region_id_region_id_fk",
+          "tableFrom": "segment_issue",
+          "columnsFrom": [
+            "region_id"
+          ],
+          "tableTo": "region",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "segment_issue_edge_group_id_edge_group_id_fk": {
+          "name": "segment_issue_edge_group_id_edge_group_id_fk",
+          "tableFrom": "segment_issue",
+          "columnsFrom": [
+            "edge_group_id"
+          ],
+          "tableTo": "edge_group",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "segment_issue_public_id_uq": {
+          "name": "segment_issue_public_id_uq",
+          "columns": [
+            "public_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "segment_issue_public_id_ck": {
+          "name": "segment_issue_public_id_ck",
+          "value": "\"public_id\" ~ '^is_[0-9A-HJKMNP-TV-Z]{26}$'"
+        },
+        "segment_issue_category_ck": {
+          "name": "segment_issue_category_ck",
+          "value": "\"category\" IN ('STAIRS_STEP', 'STEEP_SLOPE', 'KERB_GAP', 'SIDEWALK_DAMAGE', 'SIDEWALK_DISCONTINUITY', 'CONSTRUCTION', 'OBSTRUCTION', 'TACTILE_PAVING', 'RAMP_ELEVATOR_FAULT', 'CROSSING_SIGNAL', 'REST_FACILITY', 'OTHER')"
+        },
+        "segment_issue_status_ck": {
+          "name": "segment_issue_status_ck",
+          "value": "\"status\" IN ('OPEN', 'INSPECTION_PENDING', 'CONFIRMED', 'NOT_CONFIRMED', 'ACTION_PLANNED', 'ACTION_DONE', 'RECHECK_PENDING', 'RESOLVED', 'REOPENED')"
+        },
+        "segment_issue_report_count_ck": {
+          "name": "segment_issue_report_count_ck",
+          "value": "\"report_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "core.usage_daily_edge": {
+      "name": "usage_daily_edge",
+      "schema": "core",
+      "columns": {
+        "day": {
+          "name": "day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge_id": {
+          "name": "edge_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_count": {
+          "name": "request_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "usage_daily_edge_day_brin": {
+          "name": "usage_daily_edge_day_brin",
+          "columns": [
+            {
+              "expression": "day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "brin",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "usage_daily_edge_edge_id_ped_edge_id_fk": {
+          "name": "usage_daily_edge_edge_id_ped_edge_id_fk",
+          "tableFrom": "usage_daily_edge",
+          "columnsFrom": [
+            "edge_id"
+          ],
+          "tableTo": "ped_edge",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "usage_daily_edge_pk": {
+          "name": "usage_daily_edge_pk",
+          "columns": [
+            "day",
+            "edge_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "usage_daily_edge_request_count_ck": {
+          "name": "usage_daily_edge_request_count_ck",
+          "value": "\"request_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ops.audit_log": {
+      "name": "audit_log",
+      "schema": "ops",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "audit_log_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "ops",
+            "type": "always"
+          }
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actor_role": {
+          "name": "actor_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_type": {
+          "name": "target_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ip_hash": {
+          "name": "ip_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "audit_log_at_brin": {
+          "name": "audit_log_at_brin",
+          "columns": [
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "brin",
+          "concurrently": false
+        },
+        "audit_log_target_ix": {
+          "name": "audit_log_target_ix",
+          "columns": [
+            {
+              "expression": "target_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "audit_log_actor_id_admin_user_id_fk": {
+          "name": "audit_log_actor_id_admin_user_id_fk",
+          "tableFrom": "audit_log",
+          "columnsFrom": [
+            "actor_id"
+          ],
+          "tableTo": "admin_user",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_log_actor_role_ck": {
+          "name": "audit_log_actor_role_ck",
+          "value": "\"actor_role\" IS NULL OR \"actor_role\" IN ('OPERATOR', 'MUNI_ADMIN', 'MUNI_OFFICER', 'FIELD_SURVEYOR', 'MUNI_VIEWER')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ops.data_source": {
+      "name": "data_source",
+      "schema": "ops",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "data_source_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "ops",
+            "type": "always"
+          }
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "license": {
+          "name": "license",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "url": {
+          "name": "url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_policy": {
+          "name": "refresh_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_for_ok": {
+          "name": "accepted_for_ok",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "data_source_key_uq": {
+          "name": "data_source_key_uq",
+          "columns": [
+            "key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "data_source_key_ck": {
+          "name": "data_source_key_ck",
+          "value": "\"key\" ~ '^[a-z][a-z0-9_]{1,40}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ops.idempotency_key": {
+      "name": "idempotency_key",
+      "schema": "ops",
+      "columns": {
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response_status": {
+          "name": "response_status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response_body": {
+          "name": "response_body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idempotency_key_created_at_ix": {
+          "name": "idempotency_key_created_at_ix",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "idempotency_key_pk": {
+          "name": "idempotency_key_pk",
+          "columns": [
+            "scope",
+            "key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ops.ingest_run": {
+      "name": "ingest_run",
+      "schema": "ops",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "ingest_run_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "ops",
+            "type": "always"
+          }
+        },
+        "data_source_id": {
+          "name": "data_source_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_name": {
+          "name": "job_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'RUNNING'"
+        },
+        "input_checksum": {
+          "name": "input_checksum",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "record_count": {
+          "name": "record_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stats": {
+          "name": "stats",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "ingest_run_success_checksum_uq": {
+          "name": "ingest_run_success_checksum_uq",
+          "columns": [
+            {
+              "expression": "data_source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "input_checksum",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "status = 'SUCCEEDED'",
+          "concurrently": false
+        },
+        "ingest_run_source_started_ix": {
+          "name": "ingest_run_source_started_ix",
+          "columns": [
+            {
+              "expression": "data_source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "ingest_run_data_source_id_data_source_id_fk": {
+          "name": "ingest_run_data_source_id_data_source_id_fk",
+          "tableFrom": "ingest_run",
+          "columnsFrom": [
+            "data_source_id"
+          ],
+          "tableTo": "data_source",
+          "schemaTo": "ops",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ingest_run_status_ck": {
+          "name": "ingest_run_status_ck",
+          "value": "\"status\" IN ('RUNNING', 'SUCCEEDED', 'FAILED', 'SKIPPED_DUPLICATE')"
+        },
+        "ingest_run_record_count_ck": {
+          "name": "ingest_run_record_count_ck",
+          "value": "\"record_count\" IS NULL OR \"record_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ops.policy_version": {
+      "name": "policy_version",
+      "schema": "ops",
+      "columns": {
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "based_on": {
+          "name": "based_on",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "values": {
+          "name": "values",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {
+        "policy_version_active_uq": {
+          "name": "policy_version_active_uq",
+          "columns": [
+            {
+              "expression": "is_active",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "is_active",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "policy_version_based_on_policy_version_version_fk": {
+          "name": "policy_version_based_on_policy_version_version_fk",
+          "tableFrom": "policy_version",
+          "columnsFrom": [
+            "based_on"
+          ],
+          "tableTo": "policy_version",
+          "schemaTo": "ops",
+          "columnsTo": [
+            "version"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "policy_version_created_by_admin_user_id_fk": {
+          "name": "policy_version_created_by_admin_user_id_fk",
+          "tableFrom": "policy_version",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "tableTo": "admin_user",
+          "schemaTo": "core",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "policy_version_version_ck": {
+          "name": "policy_version_version_ck",
+          "value": "\"version\" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[.][0-9]+$'"
+        },
+        "policy_version_values_ck": {
+          "name": "policy_version_values_ck",
+          "value": "jsonb_typeof(\"values\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ops.rate_limit_counter": {
+      "name": "rate_limit_counter",
+      "schema": "ops",
+      "columns": {
+        "bucket": {
+          "name": "bucket",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "rate_limit_counter_pk": {
+          "name": "rate_limit_counter_pk",
+          "columns": [
+            "bucket",
+            "window_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "rate_limit_counter_count_ck": {
+          "name": "rate_limit_counter_count_ck",
+          "value": "\"count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ops.transit_arrival_cache": {
+      "name": "transit_arrival_cache",
+      "schema": "ops",
+      "columns": {
+        "station_id": {
+          "name": "station_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "route_id": {
+          "name": "route_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fetched_at": {
+          "name": "fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_success_at": {
+          "name": "last_success_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "history": {
+          "name": "history",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "fail_count": {
+          "name": "fail_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "transit_arrival_cache_pk": {
+          "name": "transit_arrival_cache_pk",
+          "columns": [
+            "station_id",
+            "route_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "transit_arrival_cache_fail_count_ck": {
+          "name": "transit_arrival_cache_fail_count_ck",
+          "value": "\"fail_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {
+    "core": "core",
+    "ops": "ops",
+    "staging": "staging"
+  },
+  "views": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

@@ -1,0 +1,866 @@
+import type { ManeuverType, RouteLevel } from '@modu/contracts';
+import { t, tSpeech, type CopyKey } from '@modu/copy';
+import { colorAt, elevation, radius, space } from '@modu/ui';
+import type { LatLng, MapMarker, MapScene } from '@modu/ui/map';
+import { AppText, Button, ButtonRow, SwitchRow } from '@modu/ui/native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { MapView } from '../../src/features/map/MapView.tsx';
+import { distanceM } from '../../src/features/map/geo.ts';
+import { useHeading } from '../../src/features/navigate/heading.ts';
+import { navScene } from '../../src/features/navigate/map-scene.ts';
+import { routeCache } from '../../src/features/navigate/route-cache.ts';
+import { cautionText, nearbyCaution } from '../../src/features/navigate/unverified.ts';
+import {
+  navSession,
+  remainingText,
+  rerouteNoneKey,
+  reroutingKey,
+  useNavSession,
+  type NavBanner,
+} from '../../src/features/navigate/session.ts';
+import { routeSession } from '../../src/features/routes/session.ts';
+import { routeCautionSpans } from '../../src/features/routes/present.ts';
+import { tripStore } from '../../src/features/search/stores.ts';
+import { useEarphoneReplay } from '../../src/features/device/useEarphoneReplay.ts';
+import { VoiceButton } from '../../src/features/device/VoiceButton.tsx';
+import type { VoiceCommand } from '../../src/features/device/voice-commands.ts';
+import { displayOf, useSettings } from '../../src/features/settings/index.ts';
+import { voiceAvailable } from '../../src/platform/voice.ts';
+import { maneuverText } from '../../src/features/navigate/direction.ts';
+import { guidanceOutput } from '../../src/guidance-output/index.ts';
+import { isOfflineRouteId } from '../../src/features/offline/solver.ts';
+import { GuidanceModal, MAP_FILL, Tag } from '../../src/ui/Guidance.tsx';
+import { Icon } from '../../src/ui/Icon.tsx';
+import { MapSheetScreen, type MapInset } from '../../src/ui/MapSheetScreen.tsx';
+import { openCard } from '../../src/ui/show-card.ts';
+
+const ARROW: Record<ManeuverType, string> = {
+  DEPART: '↑',
+  STRAIGHT: '↑',
+  SLIGHT_LEFT: '↖',
+  LEFT: '←',
+  SHARP_LEFT: '↙',
+  SLIGHT_RIGHT: '↗',
+  RIGHT: '→',
+  SHARP_RIGHT: '↘',
+  CROSSING: '↑',
+  ELEVATOR: '↕',
+  ARRIVE: '◎',
+};
+
+const SAME_DESTINATION_M = 10;
+const ROUTE_DRAW_STEP_M = 5;
+
+function GuidanceMap({
+  points,
+  trackedMarker,
+  scene,
+  overview,
+  heading,
+  summary,
+  inset,
+}: {
+  points: LatLng[];
+  trackedMarker: MapMarker | null;
+  scene: MapScene | undefined;
+  overview: boolean;
+  heading: number | null;
+  summary: string;
+  inset: MapInset;
+}) {
+  const { top, bottom } = inset;
+  const fit = useMemo(
+    () =>
+      overview
+        ? {
+            points,
+            padding: { top: top + 24, right: 48, bottom: bottom + 56, left: 48 },
+          }
+        : undefined,
+    [overview, points, top, bottom],
+  );
+  const start = points[0];
+  if (!start) return null;
+
+  return (
+    <MapView
+      scene={scene}
+      fit={fit}
+      center={overview ? start : (trackedMarker?.position ?? start)}
+      trackedMarker={trackedMarker}
+      followGuidance={!overview}
+      heading={heading}
+      summary={summary}
+      style={MAP_FILL}
+      overlayInsetTop={top}
+      overlayInsetBottom={bottom}
+    />
+  );
+}
+
+function PracticeTag() {
+  return (
+    <View
+      testID="nav-practice"
+      accessible
+      accessibilityLabel={tSpeech('nav.practice.tag')}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: space['2'],
+        backgroundColor: colorAt('brand.navy'),
+        paddingVertical: space['2'],
+        paddingHorizontal: space['3'],
+        borderRadius: radius.pill,
+        alignSelf: 'flex-start',
+      }}
+    >
+      <Icon name="school-outline" size={18} tone="ink.inverse" />
+      <AppText tone="ink.inverse" variant="label" weight={700}>
+        {t('nav.practice.tag')}
+      </AppText>
+    </View>
+  );
+}
+
+function BannerBox({
+  banner,
+  accuracyM,
+  level,
+}: {
+  banner: NonNullable<NavBanner>;
+  accuracyM: number | null;
+  level: RouteLevel | null;
+}) {
+  const box = {
+    backgroundColor: colorAt('surface.card'),
+    borderWidth: 2,
+    borderColor: colorAt('brand.coral'),
+    borderRadius: radius.card,
+    padding: space['4'],
+    gap: space['3'],
+  } as const;
+  switch (banner.kind) {
+    case 'uncertain': {
+      const m = accuracyM === null ? null : Math.round(accuracyM);
+      if (!banner.crossing && m === null) return null;
+      return (
+        <View
+          style={box}
+          testID="nav-banner-uncertain"
+          accessible
+          accessibilityLabel={
+            banner.crossing
+              ? tSpeech('nav.uncertain_crossing')
+              : tSpeech('nav.uncertain_accuracy', { m: m! })
+          }
+        >
+          <AppText variant="headline">
+            {banner.crossing ? t('nav.uncertain_crossing') : t('nav.uncertain_accuracy', { m: m! })}
+          </AppText>
+        </View>
+      );
+    }
+    case 'off_route':
+      return (
+        <View style={box} testID="nav-banner-off-route">
+          <AppText variant="headline" accessibilityLabel={tSpeech('nav.off_route')}>
+            {t('nav.off_route')}
+          </AppText>
+          <Button
+            testID="nav-reroute"
+            label={t('nav.reroute')}
+            onPress={() => void navSession.reroute()}
+          />
+          <Button
+            testID="nav-continue"
+            variant="secondary"
+            label={t('nav.continue')}
+            onPress={() => navSession.dismissBanner()}
+          />
+        </View>
+      );
+    case 'rerouting':
+      return (
+        <View style={box} testID="nav-banner-rerouting">
+          <AppText variant="headline" accessibilityLabel={tSpeech(reroutingKey(level))}>
+            {t(reroutingKey(level))}
+          </AppText>
+        </View>
+      );
+    case 'reroute_no_verified':
+      return (
+        <View style={box} testID="nav-banner-no-verified">
+          <AppText variant="headline">{t(rerouteNoneKey(level))}</AppText>
+          <AppText>{t('nav.reroute_no_verified_hint')}</AppText>
+          <Button
+            testID="nav-show-original"
+            label={t('nav.reroute_show_original')}
+            onPress={() => navSession.dismissBanner()}
+          />
+          <Button
+            testID="nav-reroute-end"
+            variant="secondary"
+            label={t('nav.reroute_end')}
+            onPress={() => void navSession.end()}
+          />
+        </View>
+      );
+    case 'reroute_failed':
+      return (
+        <View style={box} testID="nav-banner-reroute-failed">
+          <AppText variant="headline" accessibilityLabel={tSpeech('nav.reroute_failed')}>
+            {t('nav.reroute_failed')}
+          </AppText>
+          <Button
+            testID="nav-continue"
+            variant="secondary"
+            label={t('nav.continue')}
+            onPress={() => navSession.dismissBanner()}
+          />
+        </View>
+      );
+  }
+}
+
+export default function Navigate() {
+  const view = useNavSession();
+  const localRoute = isOfflineRouteId(view.route?.route_id ?? '');
+  const offlineLabel = localRoute ? 'nav.offline_local' : 'nav.offline';
+  const { practice: practiceParam } = useLocalSearchParams<{ practice?: string }>();
+  const [dim, setDim] = useState(false);
+  const [endOpen, setEndOpen] = useState(false);
+  const [speechUnavailable, setSpeechUnavailable] = useState(false);
+  const { settings } = useSettings();
+  const voice = view.voiceOverride ?? settings?.accessibility.voice ?? false;
+  const haptic = view.hapticOverride ?? settings?.accessibility.haptic ?? false;
+  const [missing, setMissing] = useState(false);
+  const [bigOverride, setBigOverride] = useState<boolean | null>(null);
+  const [showOverview, setShowOverview] = useState(false);
+  const big = bigOverride ?? displayOf(settings).big_guide;
+  const cardRef = useRef<ComponentRef<typeof View>>(null);
+  const route = view.route;
+  const cautionSpans = useMemo(() => (route ? routeCautionSpans(route) : []), [route]);
+  const along = Math.floor((view.snapshot?.along ?? 0) / ROUTE_DRAW_STEP_M) * ROUTE_DRAW_STEP_M;
+  const nextSeq = view.snapshot?.next?.seq ?? null;
+  const meLat = view.cameraPosition?.lat ?? null;
+  const meLng = view.cameraPosition?.lng ?? null;
+  const showStart = meLat === null || meLng === null;
+  const trackedMarker = useMemo<MapMarker | null>(
+    () =>
+      meLat !== null && meLng !== null
+        ? { id: 'me', kind: 'ME', position: { lat: meLat, lng: meLng }, label: t('map.me') }
+        : null,
+    [meLat, meLng],
+  );
+  const scene = useMemo(
+    () =>
+      route
+        ? navScene({
+            route,
+            alongM: along,
+            nextSeq,
+            showStart,
+          })
+        : undefined,
+    [route, along, nextSeq, showStart],
+  );
+  const heading = useHeading(route !== null && route !== undefined);
+  const routePoints = useMemo(
+    () => route?.geometry.coordinates.map(([lng, lat]) => ({ lat, lng })) ?? [],
+    [route],
+  );
+
+  useEffect(() => {
+    if (cardRef.current) AccessibilityInfo.sendAccessibilityEvent(cardRef.current, 'focus');
+    const phase = navSession.getState().phase;
+    if (phase === 'active' || phase === 'starting') return;
+    let active = true;
+    void (async () => {
+      const trip = tripStore.getState().destination;
+      const requested =
+        trip?.lat !== undefined && trip.lng !== undefined ? { lat: trip.lat, lng: trip.lng } : null;
+      const matches = (point: LatLng | null) =>
+        requested === null || (point !== null && distanceM(requested, point) <= SAME_DESTINATION_M);
+      const selection = routeSession.getState();
+      let route = matches(selection.destination) ? routeSession.selected() : null;
+      let level = route ? (selection.response?.level ?? null) : null;
+      let destination = route ? (selection.destination ?? requested) : requested;
+      if (!route && practiceParam !== '1') {
+        const rec = await routeCache.load();
+        if (!active) return;
+        if (rec && matches(rec.destination)) {
+          route = rec.route;
+          destination = rec.destination;
+          level = rec.level ?? null;
+        }
+      }
+      if (!route) {
+        setMissing(true);
+        return;
+      }
+      const end = route.geometry.coordinates.at(-1)!;
+      await navSession.start(route, destination ?? { lat: end[1], lng: end[0] }, {
+        practice: practiceParam === '1',
+        level,
+      });
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (view.phase === 'arrived' || view.phase === 'ended') {
+      router.replace({
+        pathname: '/navigate/arrived',
+        params: { kind: view.phase, ...(view.practice ? { practice: '1' } : {}) },
+      });
+    }
+  }, [view.phase, view.practice]);
+
+  const confirmEnd = useCallback(() => setEndOpen(true), []);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return undefined;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        const { phase } = navSession.getState();
+        if (phase !== 'active' && phase !== 'starting') return false;
+        confirmEnd();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [confirmEnd]),
+  );
+  const closeEnd = () => setEndOpen(false);
+  const endDialog = endOpen ? (
+    <GuidanceModal
+      visible
+      testID="nav-end-confirm"
+      tone="alert"
+      icon="stop-circle-outline"
+      title={t('nav.end_confirm')}
+      primary={{ testID: 'nav-end-cancel', label: t('nav.end_no'), onPress: closeEnd }}
+      secondary={{
+        testID: 'nav-end-accept',
+        label: t('nav.end_yes'),
+        onPress: () => {
+          closeEnd();
+          void navSession.end();
+        },
+      }}
+      onRequestClose={closeEnd}
+    />
+  ) : null;
+
+  const device = displayOf(settings);
+  useEarphoneReplay(
+    view.phase === 'active' && !view.practice && device.earphone_replay === true,
+    () => guidanceOutput.replay(),
+  );
+  const voiceOn = device.voice_command === true && voiceAvailable();
+  const onVoice = (c: VoiceCommand) => {
+    if (c === 'REPEAT') repeatGuidance();
+    else if (c === 'STOP') confirmEnd();
+    else if (c === 'REMAINING') {
+      const r = remainingText(navSession.getState());
+      if (r) guidanceOutput.previewVoice(r);
+    } else {
+      const words = t('voice.bus_only');
+      guidanceOutput.previewVoice({ screen: words, speech: words });
+    }
+  };
+
+  if (missing || view.phase === 'denied') {
+    const key: CopyKey = view.phase === 'denied' ? 'nav.location_denied' : 'nav.no_session';
+    return (
+      <SafeAreaView
+        edges={['top', 'bottom']}
+        style={{
+          flex: 1,
+          backgroundColor: colorAt('surface.bg'),
+          padding: space['5'],
+          gap: space['4'],
+        }}
+      >
+        <View accessible accessibilityRole="header" testID="nav-unavailable">
+          <AppText variant="title">{t(key)}</AppText>
+        </View>
+        <Button
+          testID="nav-back-to-routes"
+          label={t('nav.back_to_routes')}
+          onPress={() => {
+            navSession.reset();
+            if (router.canGoBack()) router.back();
+            else router.replace('/map');
+          }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const next = view.snapshot?.next ?? null;
+  const uncertain = view.banner?.kind === 'uncertain';
+  const waiting = view.phase !== 'active' || !view.hasFix;
+  let cardScreen: string;
+  let cardSpeech: string;
+  let arrow = '';
+  if (waiting) {
+    cardScreen = t('nav.waiting_fix');
+    cardSpeech = tSpeech('nav.waiting_fix');
+  } else if (uncertain) {
+    cardScreen = t('nav.uncertain');
+    cardSpeech = tSpeech('nav.uncertain');
+    arrow = next ? ARROW[next.maneuver] : '';
+  } else if (next) {
+    const words = maneuverText(
+      next.maneuver,
+      next.instructionKey,
+      next.distanceM,
+      displayOf(settings).clock_direction === true,
+    );
+    cardScreen = words.screen;
+    cardSpeech = words.speech;
+    arrow = ARROW[next.maneuver];
+  } else {
+    cardScreen = cardSpeech = t('nav.arrived');
+  }
+  const rest = remainingText(view);
+  const partly = (route?.unverified_spans.length ?? 0) > 0;
+  const progress = view.snapshot?.along ?? 0;
+  const caution =
+    view.phase === 'active' && view.hasFix && !view.banner
+      ? nearbyCaution(cautionSpans, progress)
+      : undefined;
+  const cautionWords = caution ? cautionText(caution, progress) : null;
+  const cautionNotice = cautionWords ? (
+    <View
+      testID="nav-caution"
+      accessible
+      accessibilityLabel={cautionWords.speech}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: space['2'],
+        alignSelf: 'flex-start',
+        paddingHorizontal: space['3'],
+        paddingVertical: space['2'],
+        borderRadius: radius.control,
+        backgroundColor: colorAt('status.danger-bg'),
+      }}
+    >
+      <Icon name="alert-outline" size={18} tone="status.danger" />
+      <AppText variant="label" tone="status.danger" weight={700} style={{ flexShrink: 1 }}>
+        {cautionWords.screen}
+      </AppText>
+    </View>
+  ) : null;
+  const repeatGuidance = () => {
+    const result = guidanceOutput.previewVoice({ screen: cardScreen, speech: cardSpeech });
+    setSpeechUnavailable(result === 'unavailable');
+  };
+  const speechNotice = speechUnavailable ? (
+    <AppText testID="nav-speech-unavailable" accessibilityLiveRegion="polite">
+      {t('error.tts_unavailable')}
+    </AppText>
+  ) : null;
+
+  const steps = route ? route.maneuvers.filter((m) => m.type !== 'DEPART') : [];
+  const stepNow = next ? steps.findIndex((m) => m.seq === next.seq) + 1 : 0;
+
+  if (dim) {
+    return (
+      <SafeAreaView
+        testID="nav-dim"
+        edges={['top', 'bottom']}
+        style={{
+          flex: 1,
+          backgroundColor: colorAt('ink.900'),
+          paddingHorizontal: space['5'],
+          paddingVertical: space['4'],
+          gap: space['4'],
+        }}
+      >
+        {view.practice ? <PracticeTag /> : null}
+        {cautionNotice}
+        <View
+          ref={cardRef}
+          testID="nav-card"
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={cardSpeech}
+          style={{ flex: 1, justifyContent: 'center', gap: space['4'] }}
+        >
+          <AppText testID="nav-card-text" variant="tab-title" tone="ink.inverse">
+            {`${arrow ? `${arrow} ` : ''}${cardScreen}`}
+          </AppText>
+          {rest ? (
+            <AppText variant="headline" tone="ink.inverse">
+              {rest.screen}
+            </AppText>
+          ) : null}
+        </View>
+        <Button
+          testID="nav-dim-off"
+          variant="secondary"
+          label={t('nav.dim.off')}
+          onPress={() => setDim(false)}
+        />
+        <Button testID="nav-end" label={t('nav.end')} onPress={confirmEnd} />
+        {endDialog}
+      </SafeAreaView>
+    );
+  }
+
+  if (big) {
+    return (
+      <SafeAreaView
+        testID="nav-big"
+        edges={['top', 'bottom']}
+        style={{
+          flex: 1,
+          backgroundColor: colorAt('surface.card'),
+          paddingHorizontal: space['5'],
+          paddingVertical: space['4'],
+          gap: space['4'],
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['3'] }}>
+          <View accessible accessibilityRole="header" style={{ flex: 1 }}>
+            <AppText variant="sheet-title">{t('nav.title')}</AppText>
+          </View>
+          <Pressable
+            testID="nav-big-map"
+            accessibilityRole="button"
+            accessibilityLabel={t('nav.big.map')}
+            onPress={() => setBigOverride(false)}
+            style={({ pressed }) => ({
+              minHeight: 48,
+              paddingHorizontal: space['4'],
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: space['2'],
+              borderRadius: radius.pill,
+              borderWidth: 1.5,
+              borderColor: colorAt('line.control'),
+              backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
+            })}
+          >
+            <Icon name="map-outline" size={20} />
+            <AppText variant="label" weight={700}>
+              {t('nav.big.map')}
+            </AppText>
+          </Pressable>
+        </View>
+        {view.practice ? <PracticeTag /> : null}
+        {cautionNotice}
+        {view.offline || localRoute ? (
+          <View testID="nav-offline" accessible accessibilityLabel={tSpeech(offlineLabel)}>
+            <Tag icon="wifi-off">{t(offlineLabel)}</Tag>
+          </View>
+        ) : null}
+        {view.banner ? (
+          <BannerBox
+            banner={view.banner}
+            accuracyM={view.position?.accuracyM ?? null}
+            level={view.level}
+          />
+        ) : null}
+        <View
+          ref={cardRef}
+          testID="nav-card"
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={cardSpeech}
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: space['5'] }}
+        >
+          {arrow ? (
+            <View
+              style={{
+                width: 200,
+                height: 200,
+                borderRadius: 48,
+                backgroundColor: colorAt(uncertain ? 'surface.sunken' : 'brand.route'),
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text
+                testID="nav-arrow"
+                accessible={false}
+                allowFontScaling={false}
+                style={{
+                  fontSize: 132,
+                  lineHeight: 160,
+                  fontWeight: '700',
+                  color: colorAt(uncertain ? 'ink.500' : 'ink.inverse'),
+                }}
+              >
+                {arrow}
+              </Text>
+            </View>
+          ) : null}
+          <AppText testID="nav-card-text" variant="tab-title" style={{ textAlign: 'center' }}>
+            {cardScreen}
+          </AppText>
+        </View>
+        {stepNow > 0 && steps.length > 1 ? (
+          <View
+            testID="nav-big-step"
+            accessible
+            accessibilityLabel={tSpeech('nav.big.step', { i: stepNow, n: steps.length })}
+            style={{ alignItems: 'center', gap: space['2'] }}
+          >
+            <View style={{ flexDirection: 'row', gap: space['1'] }}>
+              {steps.map((m, i) => (
+                <View
+                  key={m.seq}
+                  style={{
+                    width: i + 1 === stepNow ? 24 : 10,
+                    height: 10,
+                    borderRadius: 5,
+                    backgroundColor: colorAt(
+                      i + 1 < stepNow
+                        ? 'brand.teal'
+                        : i + 1 === stepNow
+                          ? 'brand.route'
+                          : 'line.control',
+                    ),
+                  }}
+                />
+              ))}
+            </View>
+            <AppText variant="label" weight={700} tone="ink.600">
+              {t('nav.big.step', { i: stepNow, n: steps.length })}
+            </AppText>
+          </View>
+        ) : null}
+        {rest ? (
+          <View testID="nav-remaining" accessible accessibilityLabel={rest.speech}>
+            <AppText variant="headline" tone="ink.600" style={{ textAlign: 'center' }}>
+              {rest.screen}
+            </AppText>
+          </View>
+        ) : null}
+        {voiceOn ? <VoiceButton testID="nav-voice-command" onCommand={onVoice} /> : null}
+        <ButtonRow>
+          <Button
+            testID="nav-big-repeat"
+            variant="secondary"
+            label={t('nav.big.repeat')}
+            onPress={repeatGuidance}
+          />
+          <Button testID="nav-end" label={t('nav.end')} onPress={confirmEnd} />
+        </ButtonRow>
+        {speechNotice}
+        {endDialog}
+      </SafeAreaView>
+    );
+  }
+
+  const card = (
+    <View
+      ref={cardRef}
+      testID="nav-card"
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={cardSpeech}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: space['4'],
+        backgroundColor: colorAt('surface.card'),
+        borderColor: colorAt('line.card'),
+        borderWidth: 1,
+        borderRadius: radius.card,
+        padding: space['3'],
+        boxShadow: elevation['map-float'],
+      }}
+    >
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        aria-hidden
+        style={{
+          width: 56,
+          height: 56,
+          borderRadius: radius.control,
+          backgroundColor: arrow
+            ? colorAt(uncertain ? 'surface.sunken' : 'brand.route')
+            : 'transparent',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {arrow ? (
+          <AppText
+            testID="nav-arrow"
+            variant="title"
+            style={{ color: colorAt(uncertain ? 'ink.500' : 'ink.inverse') }}
+          >
+            {arrow}
+          </AppText>
+        ) : null}
+      </View>
+      <AppText
+        testID="nav-card-text"
+        variant="title"
+        style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}
+      >
+        {cardScreen}
+      </AppText>
+    </View>
+  );
+
+  const mapView = (
+    <MapSheetScreen
+      testID="nav"
+      title={t('nav.title')}
+      backTo="/routes"
+      onBack={confirmEnd}
+      head={card}
+      expandForScreenReader={false}
+      map={(inset) => (
+        <GuidanceMap
+          points={routePoints}
+          trackedMarker={trackedMarker}
+          scene={scene}
+          overview={showOverview}
+          heading={heading}
+          summary={t(partly ? 'nav.map.a11y_partly' : 'nav.map.a11y')}
+          inset={inset}
+        />
+      )}
+      top={
+        view.offline || localRoute || view.banner || view.practice || cautionNotice ? (
+          <>
+            {view.practice ? <PracticeTag /> : null}
+            {cautionNotice}
+            {view.offline || localRoute ? (
+              <View
+                testID="nav-offline"
+                accessible
+                accessibilityLabel={tSpeech(offlineLabel)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: space['2'],
+                  backgroundColor: colorAt('ink.900'),
+                  paddingVertical: space['2'],
+                  paddingHorizontal: space['3'],
+                  borderRadius: radius.pill,
+                  alignSelf: 'flex-start',
+                }}
+              >
+                <Icon name="wifi-off" size={18} tone="ink.inverse" />
+                <AppText tone="ink.inverse" variant="label" weight={700}>
+                  {t(offlineLabel)}
+                </AppText>
+              </View>
+            ) : null}
+            {view.banner ? (
+              <BannerBox
+                banner={view.banner}
+                accuracyM={view.position?.accuracyM ?? null}
+                level={view.level}
+              />
+            ) : null}
+          </>
+        ) : undefined
+      }
+      sheetTitle={t('nav.sheet')}
+      peek={
+        <View
+          testID={rest ? 'nav-remaining' : undefined}
+          accessible={!!rest}
+          accessibilityLabel={rest?.speech}
+          accessibilityElementsHidden={!rest}
+          importantForAccessibility={rest ? 'auto' : 'no-hide-descendants'}
+          aria-hidden={!rest}
+        >
+          <AppText variant="headline" style={{ fontVariant: ['tabular-nums'] }}>
+            {rest?.screen ?? '\u00a0'}
+          </AppText>
+        </View>
+      }
+      footer={
+        <View style={{ flexDirection: 'row', gap: space['2'] }}>
+          <View style={{ flex: 2 }}>
+            <Button
+              testID="nav-map-mode"
+              label={t(showOverview ? 'nav.map.follow' : 'nav.map.overview')}
+              onPress={() => setShowOverview((value) => !value)}
+              variant="secondary"
+              disabled={!route}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button testID="nav-end" label={t('nav.end')} onPress={confirmEnd} />
+          </View>
+        </View>
+      }
+    >
+      {view.tracking === 'foreground' && !view.practice ? (
+        <View accessible accessibilityLabel={tSpeech('nav.background_denied')}>
+          <Tag testID="nav-background-denied" icon="cellphone-screenshot">
+            {t('nav.background_denied')}
+          </Tag>
+        </View>
+      ) : null}
+      <View>
+        <SwitchRow
+          testID="nav-voice"
+          label={t('nav.voice')}
+          value={voice}
+          onValueChange={(on) => navSession.setVoice(on)}
+          description={t('nav.toggle_hint')}
+        />
+        <SwitchRow
+          testID="nav-haptic"
+          label={t('nav.haptic')}
+          value={haptic}
+          onValueChange={(on) => navSession.setHaptic(on)}
+          description={t('nav.toggle_hint')}
+        />
+      </View>
+      <Button
+        testID="nav-listen-all"
+        variant="secondary"
+        label={t('nav.listen_all')}
+        disabled={!view.route}
+        onPress={() => setSpeechUnavailable(navSession.listenAll() === 'unavailable')}
+      />
+      {speechNotice}
+      {voiceOn ? <VoiceButton testID="nav-voice-command" onCommand={onVoice} /> : null}
+      <Button
+        testID="nav-big-on"
+        variant="secondary"
+        label={t('nav.big.on')}
+        onPress={() => setBigOverride(true)}
+      />
+      <Button
+        testID="nav-dim-on"
+        variant="secondary"
+        label={t('nav.dim.on')}
+        labelSuffix={tSpeech('nav.dim.on_detail')}
+        onPress={() => setDim(true)}
+      />
+      <Button
+        testID="nav-help-card"
+        variant="secondary"
+        label={t('card.help.open')}
+        onPress={() => openCard({ kind: 'help', place: tripStore.getState().destination?.name })}
+      />
+    </MapSheetScreen>
+  );
+  return (
+    <>
+      {mapView}
+      {endDialog}
+    </>
+  );
+}

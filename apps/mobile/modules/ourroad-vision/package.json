@@ -1,0 +1,12 @@
+{
+  "name": "@modu/ourroad-vision",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android Expo adapter for the shared OurRoad C++ inference engine",
+  "main": "index.ts",
+  "types": "index.ts",
+  "peerDependencies": {
+    "expo": "*",
+    "react-native": "*"
+  }
+}

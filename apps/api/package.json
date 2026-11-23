@@ -1,0 +1,40 @@
+{
+  "name": "@modu/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fastify(TypeScript) 시민·관리자 API",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:boss": "tsx --env-file-if-exists=../../.env src/boss-cli.ts",
+    "jobs": "tsx --env-file-if-exists=../../.env src/jobs-main.ts",
+    "admin:seed-local": "tsx --env-file-if-exists=../../.env src/admin/seed-local.ts",
+    "e2e:seed": "tsx --env-file-if-exists=../../.env src/dev/e2e-seed.ts",
+    "e2e:cross-seed": "tsx --env-file-if-exists=../../.env src/dev/cross-seed.ts",
+    "ai:sync": "tsx --env-file-if-exists=../../.env src/ai/sync-cli.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@fastify/cors": "11.4.3",
+    "@fastify/multipart": "10.1.6",
+    "@modu/ai": "workspace:*",
+    "@modu/contracts": "workspace:*",
+    "@modu/core": "workspace:*",
+    "@modu/db": "workspace:*",
+    "@modu/nav-core": "workspace:*",
+    "@modu/vision-engine": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "pg": "8.23.1",
+    "pg-boss": "12.38.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "source": "국가철도공단 전국도시철도역사정보표준데이터",
+  "source_url": "https://www.data.go.kr/data/15013205/standard.do",
+  "source_release": "2026-06-30",
+  "items": [
+    {
+      "id": "rail:kric:D018",
+      "name": "광교중앙역",
+      "lat": 37.287738,
+      "lng": 127.052625,
+      "address": "경기도 수원시 영통구 도청로 지하45",
+      "lines": ["신분당선"],
+      "aliases": ["광교중앙", "Gwanggyo Jungang", "광교중앙(아주대)", "아주대"]
+    },
+    {
+      "id": "rail:kric:D019",
+      "name": "광교역",
+      "lat": 37.301735,
+      "lng": 127.044856,
+      "address": "경기도 수원시 영통구 대학로 55 신분당선 광교역",
+      "lines": ["신분당선"],
+      "aliases": ["광교", "Gwanggyo (Kyonggi Univ.)", "광교(경기대)", "경기대"]
+    },
+    {
+      "id": "rail:kric:1711",
+      "name": "성균관대역",
+      "lat": 37.300344,
+      "lng": 126.970861,
+      "address": "경기도 수원시 장안구 서부로 2149",
+      "lines": ["1호선"],
+      "aliases": ["성균관대", "Sungkyunkwan Univ."]
+    },
+    {
+      "id": "rail:kric:1712",
+      "name": "화서역",
+      "lat": 37.28399,
+      "lng": 126.989581,
+      "address": "경기도 수원시 팔달구 덕영대로 692",
+      "lines": ["1호선"],
+      "aliases": ["화서", "Hwaseo"]
+    },
+    {
+      "id": "rail:kric:1713",
+      "name": "수원역",
+      "lat": 37.266162,
+      "lng": 126.999821,
+      "address": "경기도 수원시 팔달구 덕영대로 924",
+      "lines": ["1호선", "수인분당선"],
+      "aliases": ["수원", "Suwon", "수원역(분당)", "분당"]
+    },
+    {
+      "id": "rail:kric:1715",
+      "name": "세류역",
+      "lat": 37.244102,
+      "lng": 127.013772,
+      "address": "경기도 수원시 권선구 정조로 393-1",
+      "lines": ["1호선"],
+      "aliases": ["세류", "Seryu"]
+    },
+    {
+      "id": "rail:kric:1867",
+      "name": "청명역",
+      "lat": 37.259485,
+      "lng": 127.078945,
+      "address": "경기도 수원시 영통구 봉영로 지하 1670",
+      "lines": ["수인분당선"],
+      "aliases": ["청명", "Cheongmyeong"]
+    },
+    {
+      "id": "rail:kric:1868",
+      "name": "영통역",
+      "lat": 37.251521,
+      "lng": 127.071341,
+      "address": "경기도 수원시 영통구 봉영로 지하 1560",
+      "lines": ["수인분당선"],
+      "aliases": ["영통", "Yeongtong"]
+    },
+    {
+      "id": "rail:kric:1869",
+      "name": "망포역",
+      "lat": 37.245793,
+      "lng": 127.057367,
+      "address": "경기도 수원시 영통구 봉영로 지하 1520",
+      "lines": ["수인분당선"],
+      "aliases": ["망포", "Mangpo"]
+    },
+    {
+      "id": "rail:kric:1870",
+      "name": "매탄권선역",
+      "lat": 37.252458,
+      "lng": 127.040824,
+      "address": "경기도 수원시 영통구 권선로 841",
+      "lines": ["수인분당선"],
+      "aliases": ["매탄권선", "Maetan Gwonseon"]
+    },
+    {
+      "id": "rail:kric:1871",
+      "name": "수원시청역",
+      "lat": 37.261941,
+      "lng": 127.030736,
+      "address": "경기도 수원시 권선구 효원로 270",
+      "lines": ["수인분당선"],
+      "aliases": ["수원시청", "Suwon City Hall"]
+    },
+    {
+      "id": "rail:kric:1872",
+      "name": "매교역",
+      "lat": 37.265502,
+      "lng": 127.015657,
+      "address": "경기도 수원시 팔달구 효원로 126",
+      "lines": ["수인분당선"],
+      "aliases": ["매교", "Maegyo"]
+    },
+    {
+      "id": "rail:kric:1873",
+      "name": "고색역",
+      "lat": 37.249829,
+      "lng": 126.98059,
+      "address": "경기도 수원시 권선구 매송고색로 지하690(고색동)",
+      "lines": ["수인분당선"],
+      "aliases": ["고색", "Gosaek"]
+    },
+    {
+      "id": "rail:kric:1874",
+      "name": "오목천역",
+      "lat": 37.243011,
+      "lng": 126.963635,
+      "address": "경기도 수원시 권선구 삼천병마로 1576(오목천동)",
+      "lines": ["수인분당선"],
+      "aliases": ["오목천", "Omokcheon"]
+    }
+  ]
+}

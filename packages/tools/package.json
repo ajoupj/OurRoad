@@ -1,0 +1,18 @@
+{
+  "name": "@modu/tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "실증 대조·알림 정확도 분석 CLI",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "audit-routes": "node src/audit-routes.ts"
+  },
+  "dependencies": {
+    "@modu/contracts": "workspace:*",
+    "@modu/core": "workspace:*"
+  }
+}

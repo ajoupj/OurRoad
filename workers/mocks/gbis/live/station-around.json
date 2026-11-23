@@ -1,0 +1,84 @@
+{
+  "response": {
+    "comMsgHeader": "",
+    "msgHeader": {
+      "queryTime": "2026-11-16 22:34:07.340",
+      "resultCode": 0,
+      "resultMessage": "정상적으로 처리되었습니다."
+    },
+    "msgBody": {
+      "busStationAroundList": [
+        {
+          "centerYn": "N",
+          "mobileNo": " 03104",
+          "regionName": "수원",
+          "stationId": 202000018,
+          "stationName": "현대힐스테이트.인계삼성아파트",
+          "x": 127.0356333,
+          "y": 37.27095,
+          "distance": 274
+        },
+        {
+          "centerYn": "N",
+          "mobileNo": " 03103",
+          "regionName": "수원",
+          "stationId": 202000012,
+          "stationName": "인계삼성아파트.현대힐스테이트",
+          "x": 127.0353333,
+          "y": 37.2710833,
+          "distance": 303
+        },
+        {
+          "centerYn": "N",
+          "mobileNo": " 04009",
+          "regionName": "수원",
+          "stationId": 203000159,
+          "stationName": "매탄주공4단지.매탄1동주민센터",
+          "x": 127.0416667,
+          "y": 37.2688167,
+          "distance": 333
+        },
+        {
+          "centerYn": "N",
+          "mobileNo": " 04012",
+          "regionName": "수원",
+          "stationId": 203000160,
+          "stationName": "삼성2차아파트",
+          "x": 127.0425667,
+          "y": 37.2694667,
+          "distance": 355
+        },
+        {
+          "centerYn": "N",
+          "mobileNo": " 03169",
+          "regionName": "수원",
+          "stationId": 202000086,
+          "stationName": "인계래미안노블클래스",
+          "x": 127.0348333,
+          "y": 37.2687667,
+          "distance": 391
+        },
+        {
+          "centerYn": "N",
+          "mobileNo": " 03170",
+          "regionName": "수원",
+          "stationId": 202000085,
+          "stationName": "인계래미안노블클래스",
+          "x": 127.0344667,
+          "y": 37.2687833,
+          "distance": 419
+        },
+        {
+          "centerYn": "N",
+          "mobileNo": " 03109",
+          "regionName": "수원",
+          "stationId": 202000013,
+          "stationName": "청소년문화센터",
+          "x": 127.0367167,
+          "y": 37.2746167,
+          "distance": 488
+        }
+      ]
+    }
+  }
+}

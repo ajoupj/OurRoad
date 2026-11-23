@@ -1,0 +1,35 @@
+{
+  "name": "@modu/workers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "pg-boss 배치(JOB-01~05·09~12)와 GBIS·POI mock 서버",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "mock:gbis": "node mocks/gbis/server.ts",
+    "mock:poi": "node mocks/poi/server.ts",
+    "start": "node --env-file-if-exists=../.env src/main.ts",
+    "gbis:sync": "node --env-file-if-exists=../.env src/gbis-sync-cli.ts",
+    "facilities:import": "node --env-file-if-exists=../.env src/facilities-import-cli.ts",
+    "field-survey:import": "node --env-file-if-exists=../.env src/field-survey-import-cli.ts",
+    "osm:import": "node --env-file-if-exists=../.env src/network-import-cli.ts osm",
+    "crossings:import": "node --env-file-if-exists=../.env src/network-import-cli.ts crossings",
+    "signals:import": "node --env-file-if-exists=../.env src/network-import-cli.ts signals",
+    "sidewalk:import": "node --env-file-if-exists=../.env src/sidewalk-import-cli.ts",
+    "overpass:evidence": "node --env-file-if-exists=../.env src/overpass-evidence-cli.ts",
+    "structure:evidence": "node --env-file-if-exists=../.env src/structure-evidence-cli.ts",
+    "stations:import": "node --env-file-if-exists=../.env src/stations-import-cli.ts",
+    "reference-areas:import": "node --env-file-if-exists=../.env src/reference-areas-import-cli.ts",
+    "juso:extract": "node src/juso-extract-cli.ts"
+  },
+  "dependencies": {
+    "@modu/contracts": "workspace:*",
+    "@modu/core": "workspace:*",
+    "@modu/db": "workspace:*",
+    "pg": "8.23.1",
+    "pg-boss": "12.38.2"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

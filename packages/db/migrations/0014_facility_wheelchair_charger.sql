@@ -1,0 +1,2 @@
+ALTER TABLE "core"."facility" DROP CONSTRAINT "facility_type_ck";--> statement-breakpoint
+ALTER TABLE "core"."facility" ADD CONSTRAINT "facility_type_ck" CHECK ("type" IN ('REST_AREA', 'SHELTER', 'TOILET_ACCESSIBLE', 'TOILET_PUBLIC', 'ELEVATOR', 'RAMP', 'ACCESSIBLE_ENTRANCE', 'WHEELCHAIR_CHARGER', 'OTHER'));

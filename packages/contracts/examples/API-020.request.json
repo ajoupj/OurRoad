@@ -1,0 +1,16 @@
+{
+  "route": {
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [
+        [127.0286, 37.2636],
+        [127.0281, 37.2641],
+        [127.0279, 37.2648]
+      ]
+    },
+    "route_id": "rt_01KA2Q0C3E7QZ8W9X4N5M6P7RA"
+  },
+  "interests": ["DISABILITY_FACILITY", "TOILET", "COOLING_SHELTER", "BUS_STOP"],
+  "constraints": ["AVOID_STAIRS"],
+  "client_policy_version": "2026-11-14.1"
+}

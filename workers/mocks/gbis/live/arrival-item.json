@@ -1,0 +1,43 @@
+{
+  "response": {
+    "comMsgHeader": "",
+    "msgHeader": {
+      "queryTime": "2026-11-16 22:34:11.199",
+      "resultCode": 0,
+      "resultMessage": "정상적으로 처리되었습니다."
+    },
+    "msgBody": {
+      "busArrivalItem": {
+        "crowded1": 1,
+        "crowded2": 1,
+        "flag": "PASS",
+        "locationNo1": 3,
+        "locationNo2": 7,
+        "lowPlate1": 1,
+        "lowPlate2": 1,
+        "plateNo1": "경기70가0005",
+        "plateNo2": "경기70가0006",
+        "predictTime1": 2,
+        "predictTime2": 7,
+        "remainSeatCnt1": 0,
+        "remainSeatCnt2": 0,
+        "routeDestId": 203000069,
+        "routeDestName": "KT동수원지사",
+        "routeId": 223000100,
+        "routeName": 202,
+        "routeTypeCd": 13,
+        "staOrder": 51,
+        "stationId": 202000018,
+        "stationNm1": "수원시청역9번출구.국민연금공",
+        "stationNm2": "삼익아파트",
+        "taglessCd1": 0,
+        "taglessCd2": 0,
+        "turnSeq": 59,
+        "vehId1": 100000006,
+        "vehId2": 100000006,
+        "predictTimeSec1": 148,
+        "predictTimeSec2": 395
+      }
+    }
+  }
+}

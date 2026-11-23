@@ -1,0 +1,19 @@
+{
+  "name": "@modu/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "zod 계약(요청·응답·enum) 단일 원천",
+  "exports": {
+    ".": "./src/index.ts",
+    "./openapi.json": "./openapi/openapi.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "openapi": "node scripts/gen-openapi.ts",
+    "field-survey-schema": "node scripts/gen-field-survey-schema.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

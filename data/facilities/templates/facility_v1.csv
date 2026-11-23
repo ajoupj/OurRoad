@@ -1,0 +1,2 @@
+source_id,type,name,lat,lng,entrance_lat,entrance_lng,ramp,elevator,accessible_toilet,entrance_kerb_cm,operating_start,operating_end,opening_hours,observed_at,verified_at,source_type
+예시-1,장애인 화장실,○○ 민원실 장애인 화장실,37.2636,127.0286,37.26355,127.02855,Y,N,Y,0,,,평일 09:00~18:00,2026-11-01,2026-11-01,FIELD_SURVEY

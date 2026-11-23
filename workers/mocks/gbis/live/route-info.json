@@ -1,0 +1,60 @@
+{
+  "response": {
+    "comMsgHeader": "",
+    "msgHeader": {
+      "queryTime": "2026-11-16 22:34:31.801",
+      "resultCode": 0,
+      "resultMessage": "정상적으로 처리되었습니다."
+    },
+    "msgBody": {
+      "busRouteInfoItem": {
+        "adminName": "경기도 오산시",
+        "companyId": 4107400,
+        "companyName": "오산교통",
+        "companyTel": "031-000-0000",
+        "districtCd": 2,
+        "downFirstTime": "06:30",
+        "downLastTime": "23:35",
+        "endMobileNo": 4056,
+        "endStationId": 203000069,
+        "endStationName": "KT동수원지사",
+        "garageName": "오산교통본사",
+        "garageTel": "031-000-0000",
+        "multiFlag": "N",
+        "peekAlloc": 11,
+        "regionName": "수원,오산,화성",
+        "routeId": 223000100,
+        "routeName": 202,
+        "routeTypeCd": 13,
+        "routeTypeName": "일반형시내버스",
+        "satDownFirstTime": "06:30",
+        "satDownLastTime": "23:35",
+        "satNPeekAlloc": 14,
+        "satPeekAlloc": 12,
+        "satUpFirstTime": "05:00",
+        "satUpLastTime": "22:15",
+        "startMobileNo": 24378,
+        "startStationId": 223000407,
+        "startStationName": "오산교통차고지",
+        "sunDownFirstTime": "06:30",
+        "sunDownLastTime": "23:35",
+        "sunNPeekAlloc": 14,
+        "sunPeekAlloc": 12,
+        "sunUpFirstTime": "05:00",
+        "sunUpLastTime": "22:15",
+        "turnStID": 203000069,
+        "turnStNm": "KT동수원지사",
+        "upFirstTime": "05:00",
+        "upLastTime": "22:15",
+        "weDownFirstTime": "06:30",
+        "weDownLastTime": "23:35",
+        "weNPeekAlloc": 14,
+        "wePeekAlloc": 12,
+        "weUpFirstTime": "05:00",
+        "weUpLastTime": "22:15",
+        "nPeekAlloc": 13,
+        "nightAlloc": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - packages/*
+  - workers
+minimumReleaseAge: 1440
+
+onlyBuiltDependencies:
+  - esbuild
+  - sharp
+  - unrs-resolver

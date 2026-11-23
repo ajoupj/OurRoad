@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "id": "yolox-tiny-bus-route",
+  "kind": "yolox",
+  "model": "model.onnx",
+  "input_name": "images",
+  "input_size": [
+    256,
+    416
+  ],
+  "output_names": [
+    "output"
+  ],
+  "labels": [
+    "route_number"
+  ],
+  "precision": "INT8_WEIGHTS_FP32_COMPUTE",
+  "source_checkpoint": "D:\\space\\mobility-ai\\models\\onnx\\yolox-tiny-bus-route\\last_model.pth",
+  "source_sha256": "f2711e55bec797cc26787fe7770920fd2c9f2d05d89cbb7861966bee52eee12d",
+  "model_sha256": "f91e1848658d5ca55d94f17fe89fb55cedda895a8d76561a48d7388a7faad1d0",
+  "source_commit": "6ddff4824372906469a7fae2dc3206c7aa4bbaee",
+  "training_executed": true,
+  "trained_epoch": 60,
+  "training_config": {
+    "architecture": "YOLOX-Tiny",
+    "depth": 0.33,
+    "width": 0.375,
+    "num_classes": 1,
+    "class_names": [
+      "route_number"
+    ],
+    "input_size": [
+      416,
+      256
+    ],
+    "landscape_input_size": [
+      288,
+      416
+    ],
+    "aspect_aware": true,
+    "epochs": 60,
+    "batch_size": 4,
+    "device": "cpu",
+    "seed": 42,
+    "source_commit": "6ddff4824372906469a7fae2dc3206c7aa4bbaee",
+    "optimizer": "AdamW",
+    "backbone_lr": 1e-05,
+    "head_lr": 0.0001,
+    "day_training_repeat_per_epoch": 4,
+    "selection_metric": "mean of old-video AP and six-photo daytime-holdout AP"
+  },
+  "checkpoint_metrics": {
+    "old_validation": {
+      "AP": 0.4830006957938197,
+      "AP50": 0.8248222183157237,
+      "AP75": 0.5586646283892417,
+      "detections": 297
+    },
+    "day_validation": {
+      "AP": 0.508019801980198,
+      "AP50": 1.0,
+      "AP75": 0.2524752475247525,
+      "detections": 16
+    },
+    "balanced_AP": 0.4955102488870089
+  },
+  "checkpoint_metrics_verification": "Recorded by the supplied training checkpoint; not independently re-evaluated here.",
+  "preprocessing": {
+    "layout": "NCHW",
+    "dtype": "float32",
+    "color_order": "BGR",
+    "scale": 1.0,
+    "padding": 114,
+    "placement": "top-left",
+    "resize": "INTER_LINEAR"
+  },
+  "output_format": "decoded_cxcywh_objectness_class_probabilities",
+  "output_shape": [
+    1,
+    2184,
+    6
+  ],
+  "postprocessing": {
+    "nms_iou_convention": "continuous",
+    "nms_iou_threshold": 0.65
+  },
+  "opset": 13,
+  "scope": "Trained one-class bus route-number-region detector. Recognition uses a separate CTC model. Deployment accuracy unverified. INT8 stored weights with FP32 activations/compute; accuracy not independently re-evaluated after quantization.",
+  "validation": {
+    "onnx_checker": "passed",
+    "cpu_shape_and_finite_smoke": "passed",
+    "reference_images_are_not_calibration": true,
+    "independent_accuracy_evaluated": false,
+    "report": "quantization-report.json"
+  },
+  "sample": {
+    "path": "D:\\space\\mobility-ai\\data\\raw\\bus_route\\commons\\images\\commons_196564207.jpg",
+    "sha256": "fc8d19a746ec14a678684a81a590805bcc9569b3974a7a1c74af990904c4d4ed",
+    "width": 4392,
+    "height": 2928,
+    "purpose": "conversion parity and engine inference smoke; not an accuracy evaluation"
+  },
+  "provided_training_script_sha256": "39695537f6cbb73bd253f878857b1f369721114dc79ad5a3d9262ad23fd8b58a",
+  "quantization": {
+    "type": "weight-only",
+    "weight_type": "int8",
+    "activation_type": "float32",
+    "compute_type": "float32",
+    "op_types": [
+      "Conv"
+    ],
+    "per_channel": true,
+    "calibration_required": false,
+    "calibration_images": 0,
+    "source_model_sha256": "991b4a69fcc57668fc0436400183ead82307fc662fc8c174254572246bf45024",
+    "source_manifest_sha256": "d7c7a3e108202d7d916c42d6f99fcc19cf40e91535d21ddba6963cb51d902766",
+    "source_opset": 11,
+    "opset_conversion": "onnx.version_converter",
+    "opset_conversion_verified": true,
+    "opset_conversion_maximum_absolute_error": 0.0,
+    "quality_dataset_validated": false,
+    "quality_note": "Inference smoke only. No independent detection/recognition dataset accuracy evaluation; explicit reference images never calibrate this weight-only model.",
+    "quantized_weight_tensors": 77,
+    "quantized_weight_values": 5014944,
+    "excluded_conv_nodes": [
+      "/head/cls_preds.0/Conv",
+      "/head/cls_preds.1/Conv",
+      "/head/cls_preds.2/Conv",
+      "/head/obj_preds.0/Conv",
+      "/head/obj_preds.1/Conv",
+      "/head/obj_preds.2/Conv"
+    ],
+    "retained_fp32_convs": [
+      {
+        "node": "/head/cls_preds.0/Conv",
+        "weight": "head.cls_preds.0.weight",
+        "shape": [
+          1,
+          96,
+          1,
+          1
+        ],
+        "precision": "FP32",
+        "explicitly_requested": true,
+        "reason": "explicit exclusion"
+      },
+      {
+        "node": "/head/obj_preds.0/Conv",
+        "weight": "head.obj_preds.0.weight",
+        "shape": [
+          1,
+          96,
+          1,
+          1
+        ],
+        "precision": "FP32",
+        "explicitly_requested": true,
+        "reason": "explicit exclusion"
+      },
+      {
+        "node": "/head/cls_preds.1/Conv",
+        "weight": "head.cls_preds.1.weight",
+        "shape": [
+          1,
+          96,
+          1,
+          1
+        ],
+        "precision": "FP32",
+        "explicitly_requested": true,
+        "reason": "explicit exclusion"
+      },
+      {
+        "node": "/head/obj_preds.1/Conv",
+        "weight": "head.obj_preds.1.weight",
+        "shape": [
+          1,
+          96,
+          1,
+          1
+        ],
+        "precision": "FP32",
+        "explicitly_requested": true,
+        "reason": "explicit exclusion"
+      },
+      {
+        "node": "/head/cls_preds.2/Conv",
+        "weight": "head.cls_preds.2.weight",
+        "shape": [
+          1,
+          96,
+          1,
+          1
+        ],
+        "precision": "FP32",
+        "explicitly_requested": true,
+        "reason": "explicit exclusion"
+      },
+      {
+        "node": "/head/obj_preds.2/Conv",
+        "weight": "head.obj_preds.2.weight",
+        "shape": [
+          1,
+          96,
+          1,
+          1
+        ],
+        "precision": "FP32",
+        "explicitly_requested": true,
+        "reason": "explicit exclusion"
+      }
+    ]
+  },
+  "source_validation": {
+    "onnx_checker": "passed",
+    "torch_ort_allclose": "passed",
+    "rtol": 0.001,
+    "atol": 0.002,
+    "input_seed": 20261118,
+    "cases": [
+      {
+        "name": "deterministic_bgr_0_255",
+        "passed": true,
+        "max_absolute_error": 0.012939453125,
+        "mean_absolute_error": 0.00010954425331420351
+      },
+      {
+        "name": "real_bus_image_bgr_top_left_letterbox",
+        "passed": true,
+        "max_absolute_error": 2.91015625,
+        "mean_absolute_error": 0.0064471014847149385
+      }
+    ],
+    "torch_version": "2.7.1+cu126",
+    "onnx_version": "1.23.2",
+    "onnxruntime_version": "1.31.1"
+  }
+}

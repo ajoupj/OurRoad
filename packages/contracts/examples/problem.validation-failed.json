@@ -1,0 +1,8 @@
+{
+  "type": "https://modu-road.example/problems/validation-failed",
+  "title": "Validation failed",
+  "status": 422,
+  "instance": "req_01JCZ8Q6W3S2N4V7K9B1D5F0GH",
+  "title_key": "error.validation",
+  "errors": [{ "path": "mobility_type", "code": "unrecognized_keys", "message": "Unknown field" }]
+}

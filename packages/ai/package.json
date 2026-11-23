@@ -1,0 +1,22 @@
+{
+  "name": "@modu/ai",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "신고 사진 흐림·분류 포트(rules·anthropic 어댑터)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts",
+    "./sniff": "./src/privacy/sniff.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.4.0",
+    "@modu/contracts": "workspace:*",
+    "@modu/core": "workspace:*",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
+  }
+}

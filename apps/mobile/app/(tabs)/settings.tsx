@@ -1,0 +1,175 @@
+import { t, tSpeech } from '@modu/copy';
+import { space } from '@modu/ui';
+import { AppText } from '@modu/ui/native';
+import { router } from 'expo-router';
+import { Alert, View } from 'react-native';
+import { AccessibilityForm, conditionsSummary } from '../../src/features/onboarding/forms.tsx';
+import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
+import { tripStore } from '../../src/features/search/stores.ts';
+import {
+  addToday,
+  DisplayForm,
+  localDay,
+  removeToday,
+  routeLevelOf,
+  setTired,
+  settingsStore,
+  tiredActive,
+  todayActive,
+  TODAY_CONSTRAINTS,
+  useSettings,
+} from '../../src/features/settings/index.ts';
+import { announce } from '../../src/platform/a11y.ts';
+import { useScreenReaderEnabled } from '../../src/platform/a11y.ts';
+import { LinkRow, SectionCard, ToggleRow } from '../../src/ui/ListRow.tsx';
+
+export default function SettingsTab() {
+  const { settings } = useSettings();
+  const screenReaderOn = useScreenReaderEnabled() ?? false;
+  if (!settings) return null;
+  const day = localDay(new Date());
+  const todayOn = todayActive(settings, day);
+  const todayUseful = todayOn || TODAY_CONSTRAINTS.some((c) => !settings.constraints.includes(c));
+  const tiredOn = tiredActive(settings, day);
+
+  const resetAll = () =>
+    Alert.alert(t('settings.reset.confirm_title'), t('settings.reset.confirm_body'), [
+      { text: t('settings.cancel'), style: 'cancel' },
+      {
+        text: t('settings.reset.confirm'),
+        style: 'destructive',
+        onPress: () => {
+          void settingsStore.reset().then(() => {
+            tripStore.reset();
+            router.replace('/');
+          });
+        },
+      },
+    ]);
+
+  return (
+    <Scaffold title={t('settings.title')} surface="card">
+      <SectionCard title={t('settings.group.route')}>
+        <LinkRow
+          testID="edit-conditions"
+          icon="wheelchair-accessibility"
+          title={t('settings.section.conditions')}
+          speech={conditionsSummary({
+            constraints: settings.constraints,
+            preferences: settings.preferences,
+            route_level: routeLevelOf(settings),
+          })}
+          onPress={() => router.push('/onboarding/conditions?mode=edit')}
+        />
+        {todayUseful ? (
+          <ToggleRow
+            testID="toggle-today"
+            icon="calendar-today"
+            iconTone="coral"
+            quiet
+            title={t('today.title')}
+            detail={t('today.detail')}
+            value={todayOn}
+            onChange={(on) => {
+              const next = settingsStore.update((s) => (on ? addToday(s, day) : removeToday(s)));
+              void settingsStore.persist(next);
+              announce(t(on ? 'today.on' : 'today.off'));
+            }}
+          />
+        ) : null}
+        <ToggleRow
+          testID="toggle-tired"
+          icon="battery-low"
+          iconTone="coral"
+          quiet
+          title={t('tired.title')}
+          detail={t('tired.detail')}
+          value={tiredOn}
+          onChange={(on) => {
+            const next = settingsStore.update((s) => setTired(s, day, on));
+            void settingsStore.persist(next);
+            announce(t(on ? 'tired.on' : 'tired.off'));
+          }}
+        />
+        <LinkRow
+          testID="edit-facilities"
+          icon="map-marker-star-outline"
+          iconTone="teal"
+          title={t('settings.section.facilities')}
+          speech={t('settings.facilities.summary', { n: settings.facility_interests.length })}
+          onPress={() => router.push('/onboarding/facilities?mode=edit')}
+        />
+      </SectionCard>
+      <View style={{ gap: space['2'] }}>
+        <AppText variant="label" tone="ink.600" accessibilityRole="header">
+          {t('settings.group.guide')}
+        </AppText>
+        <AccessibilityForm
+          value={settings.accessibility}
+          onChange={(accessibility) => {
+            const next = settingsStore.update((s) => ({ ...s, accessibility }));
+            void settingsStore.persist(next);
+          }}
+          screenReaderOn={screenReaderOn}
+          autoVoiced={false}
+          scaleAnnounceKey="settings.text_scale.saved"
+          compact
+        />
+      </View>
+      <View style={{ gap: space['2'] }}>
+        <AppText variant="label" tone="ink.600" accessibilityRole="header">
+          {t('settings.group.view')}
+        </AppText>
+        <DisplayForm
+          compact
+          settings={settings}
+          onChange={(display) => {
+            const next = settingsStore.update((s) => ({ ...s, display }));
+            void settingsStore.persist(next);
+          }}
+        />
+      </View>
+      <SectionCard title={t('settings.group.records')}>
+        <LinkRow
+          testID="open-favorites"
+          icon="star-outline"
+          iconTone="coral"
+          title={t('settings.favorites')}
+          speech={tSpeech('fav.device_only')}
+          onPress={() => router.navigate('/(tabs)/favorites')}
+        />
+        <LinkRow
+          testID="open-my-reports"
+          icon="camera-outline"
+          iconTone="teal"
+          title={t('settings.my_reports')}
+          speech={tSpeech('report.mine.device_note')}
+          onPress={() => router.push('/settings/my-reports')}
+        />
+      </SectionCard>
+      <SectionCard title={t('settings.group.info')}>
+        <LinkRow
+          testID="open-about"
+          icon="map-marker-path"
+          iconTone="blue"
+          title={t('landing.about')}
+          onPress={() => router.push('/about')}
+        />
+        <LinkRow
+          testID="open-data-sources"
+          icon="information-outline"
+          iconTone="neutral"
+          title={t('settings.sources')}
+          onPress={() => router.push('/settings/data-sources')}
+        />
+        <LinkRow
+          testID="reset"
+          icon="restore"
+          iconTone="danger"
+          title={t('settings.reset')}
+          onPress={resetAll}
+        />
+      </SectionCard>
+    </Scaffold>
+  );
+}

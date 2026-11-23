@@ -1,0 +1,6 @@
+{
+  "center": { "type": "Point", "coordinates": [127.0286, 37.2636] },
+  "radius_m": 300,
+  "interests": ["DISABILITY_FACILITY", "TOILET", "COOLING_SHELTER", "BUS_STOP"],
+  "constraints": ["AVOID_STAIRS"]
+}

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "profile": "general",
+  "modelId": "suwon-citywide-handoff-bootstrap-20261121-v1",
+  "modelSha256": "8c4fff9af7da56819363491d979b9f0ef487bfa995f55f9810a4ba8d521526ff",
+  "trainingMode": "rule_bootstrap",
+  "provisional": true,
+  "observedRatingCount": 0,
+  "sourceEdgesSha256": "df5cb9747440b489ed0a479c4331863d258fa2c3c2fca09de42ada0135eb8dae",
+  "graphSha256": "e470d1ab19c2fd8815e55d14e09e99654c9c27a9ad79153df6a1e9d91a6644ec",
+  "directedEdges": 145658,
+  "scoreScale": 1000,
+  "asset": {
+    "name": "suwon-general-burden.walkpack",
+    "bytes": 291360,
+    "sha256": "1aa3585e726bd3d84cd1b6c11c92c8e11f5504ff497c9464fe8016bea85dfe5d"
+  }
+}

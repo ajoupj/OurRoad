@@ -1,0 +1,42 @@
+{
+  "layers": [
+    {
+      "metric": "LST",
+      "available": true,
+      "observed_date": "2026-08-12",
+      "composite_period": null,
+      "collection": "LANDSAT_C2_L2_ST",
+      "scene_id": "LC09_L2SP_116034_20260811",
+      "tile_version": "lst-2026-08-12-v1",
+      "tile_url_template": "/v1/env-tiles/LST/{z}/{x}/{y}.png?v=lst-2026-08-12-v1",
+      "min_zoom": 12,
+      "max_zoom": 17,
+      "legend": {
+        "classes": 5,
+        "encoding": "COLOR_FILL",
+        "labels_key": "env.legend.lst"
+      },
+      "realtime": false,
+      "note_key": "env.reference_only"
+    },
+    {
+      "metric": "NDVI",
+      "available": false,
+      "observed_date": null,
+      "composite_period": null,
+      "collection": "SENTINEL2_L2A",
+      "scene_id": null,
+      "tile_version": null,
+      "tile_url_template": null,
+      "min_zoom": 12,
+      "max_zoom": 17,
+      "legend": {
+        "classes": 5,
+        "encoding": "DOT_PATTERN",
+        "labels_key": "env.legend.ndvi"
+      },
+      "realtime": false,
+      "note_key": "env.reference_only"
+    }
+  ]
+}

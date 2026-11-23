@@ -1,0 +1,60 @@
+# Suwon offline walking data
+
+The graph and search index use the November 21, 2026 OpenStreetMap snapshot for Suwon. The graph preserves directed connectivity, segment length, and the original known or unknown state of each accessibility attribute. The date identifies the data snapshot. It does not certify an individual segment or a place entrance.
+
+## Build
+
+Run the following from the repository root. These examples use a `mobility-ai` directory beside the OurRoad checkout.
+
+```powershell
+python infra/scripts/build-offline-walking.py --snapshot ../mobility-ai/data/prepared/walking/suwon-citywide-20261121
+```
+
+The generator writes the binary graph, the place index, and `suwon-offline-manifest.json` with source attribution, snapshot metadata, and SHA-256 hashes. The place index retains OSM point coordinates or an original point on an OSM way. Entries are limited to the service boundary and approximately 50 metres from a walking segment. Optional `facilityType` entries use explicit OSM facility tags. Public toilets require an explicit public access tag. Generic OSM shelters are not labelled as designated cooling shelters.
+
+Use the mobility-ai walking Python environment to regenerate the optional burden scores for this exact graph.
+
+```powershell
+& ../mobility-ai/.venv-walking/Scripts/python.exe infra/scripts/build-offline-walking-burden.py --mobility-ai ../mobility-ai
+```
+
+The burden asset contains ordered scores from the fitted LightGBM model's `general` profile. Its model was trained on rule-generated targets with zero observed ratings. Offline searches apply these scores to the cost of eligible edges and cap the cost increase at 20%. Verification requirements and reported distances and times use the graph's existing data. Missing or incompatible score assets leave the graph usable with distance costs.
+
+The optional route environment asset stores display estimates for individual walking edges. It is generated with the satellite shade worker using the mobility-ai MRT Python environment.
+
+```powershell
+& ../mobility-ai/.venv-mrt/Scripts/python.exe infra/scripts/build-offline-route-environment.py --canopy <CHMv2 GeoTIFF> --buildings <VWorld GeoJSON with height estimates> --height-profile <shade-height-scenarios.json> --landcover <landcover inference manifest.json>
+```
+
+Greenery samples the road and both sides 8 m away. ESA WorldCover maps tree cover, shrubland, grassland, herbaceous wetland, and mangroves. Where the supplied aerial inference covers the whole route, the app displays the model's street trees and forest instead and identifies the aerial source. The shade estimate uses the existing worker's projection for July 15, 2026 at 10:00, 12:00, 14:00, and 16:00 KST with building heights and CHMv2 canopy estimates. The app weights estimates by the length travelled on each edge. Missing edge coverage prevents a route-level estimate for that metric. The short unverified connectors to route endpoints are excluded. These estimates are reference information and do not affect routing, passability, or accessibility warnings.
+
+## Binary format
+
+All integers are little-endian. Coordinates have six decimal places before integer encoding.
+
+| Section           | Layout                                                                                                                                                                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header            | 8 ASCII bytes `ORWALK01`, `u32` node count, `u32` directed edge count, `u32` boundary JSON byte length                                                                                                                                  |
+| Node              | `i32` longitude scaled by 1,000,000 and `i32` latitude scaled by 1,000,000                                                                                                                                                              |
+| Directed edge     | `u32` start node index, `u32` end node index, `u16` length in decimetres, `i16` slope in hundredths of a percent, `u16` width in centimetres, `u16` kerb height in millimetres, `u16` flags, `u32` edge reference days since 1970-01-01 |
+| Coverage boundary | UTF-8 GeoJSON Polygon or MultiPolygon geometry                                                                                                                                                                                          |
+
+Slope `-32768`, width and kerb `65535`, and reference day `0` encode unknown values. Edge flags use two bits each for steps, wheelchair access, crossing, signal, and tactile paving, beginning at bits 0, 2, 4, 6, and 8 respectively. Flag values `0`, `1`, and `2` mean unknown, explicitly false, and explicitly true. The original edges are straight segments between their recorded nodes.
+
+The burden asset starts with 8 ASCII bytes `ORWBUR01`, a `u32` directed edge count, and the 32-byte SHA-256 digest of the matching graph. Each edge has one `u16` score scaled by 1,000. The companion manifest records the model and source hashes.
+
+The environment asset starts with 8 ASCII bytes `ORWENV01`, a `u32` directed edge count, and the 32-byte SHA-256 digest of the matching graph. Three `u8` columns per edge store ESA vegetation, summer shade, and local land-cover model vegetation percentages. Values from 0 through 100 are percentages. Value 255 means missing.
+
+## Data credits
+
+The graph and place index are derived from © OpenStreetMap contributors, with a regional extract from Geofabrik, under the [Open Data Commons Open Database License (ODbL 1.0)](https://opendatacommons.org/licenses/odbl/1-0/). [OpenStreetMap data and attribution](https://www.openstreetmap.org/copyright)
+
+The service boundary is derived from Statistics Korea SGIS administrative boundaries (KOGL Type 1) via `vuski/admdongkor` (CC BY 4.0). The prepared snapshot dissolved Suwon district boundaries into one service coverage geometry. [Boundary source and data license](https://github.com/vuski/admdongkor/blob/078ef4ac13b8bfeb215d2eabace49f4fdea71d5e/LICENSE-DATA)
+
+The greenery estimates modify and summarize © ESA WorldCover project 2021, containing modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium. Shade estimates use VWorld building data from the Ministry of Land, Infrastructure and Transport and above-ground canopy height estimates from Meta and World Resources Institute (CHMv2, CC BY 4.0). [WorldCover data access and license](https://esa-worldcover.org/en/data-access)
+
+The bus-stop index uses [Gyeonggi Bus Information System (GBIS)](https://gbis.go.kr/) stop, route, and stop-sequence files fetched on November 21, 2026. It keeps the stops in the prepared snapshot's Suwon-area bounding box and uses each GBIS stop ID to join the route numbers. It supports nearby stop lookup and lists recorded serving routes. Live arrivals and vehicle types come from the separate [GBIS arrival API](https://www.data.go.kr/data/15080346/openapi.do).
+
+```powershell
+node infra/scripts/build-offline-bus-stops.mjs ../mobility-ai/data/prepared/transit/suwon-gbis-20261121/network.json apps/mobile/assets/offline/suwon-gbis-bus-stops.json
+```

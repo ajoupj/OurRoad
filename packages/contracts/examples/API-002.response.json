@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "place_id": "poi:mock:suwon-station",
+      "name": "수원역",
+      "address": "경기 수원시 팔달구 덕영대로 924",
+      "lat": 37.2659,
+      "lng": 127.0001,
+      "category": "TRANSIT",
+      "in_service_area": true,
+      "distance_m": 2537
+    }
+  ],
+  "provider": "mock",
+  "cached": false
+}

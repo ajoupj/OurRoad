@@ -1,0 +1,35 @@
+{
+  "radius_m": 300,
+  "policy_version": "2026-11-14.1",
+  "items": [
+    {
+      "facility_id": "fc_01KA2Q0C3E7QZ8W9X4N5M6P7RB",
+      "interest": "TOILET",
+      "type": "TOILET_ACCESSIBLE",
+      "name": "수원시청 민원실 장애인 화장실",
+      "lat": 37.2641,
+      "lng": 127.0279,
+      "access_status": "VERIFIED",
+      "access_walk_m": 40,
+      "access_info": {
+        "ramp": "PRESENT",
+        "elevator": "ABSENT",
+        "accessible_toilet": "PRESENT",
+        "entrance_kerb_cm": null,
+        "verified_at": "2026-10-30"
+      },
+      "source_label_key": "fac.source.public_data",
+      "verified_at": "2026-10-30",
+      "is_demo": false,
+      "distance_m": 120
+    }
+  ],
+  "unverified_count": 3,
+  "unverified_count_by_interest": {
+    "TOILET": 1,
+    "COOLING_SHELTER": 2
+  },
+  "counts_by_interest": {
+    "TOILET": 1
+  }
+}

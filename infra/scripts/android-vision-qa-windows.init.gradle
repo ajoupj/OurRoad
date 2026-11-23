@@ -1,0 +1,28 @@
+def stagingPath = System.getenv('OURROAD_ANDROID_CXX_ROOT')
+if (!stagingPath || !new File(stagingPath).isAbsolute()) {
+  throw new GradleException('Set OURROAD_ANDROID_CXX_ROOT to a short absolute Windows path.')
+}
+def stagingRoot = new File(stagingPath)
+
+// The default Ninja in the Android SDK cannot stat long pnpm codegen paths on Windows.
+gradle.beforeProject { project ->
+  ['com.android.application', 'com.android.library'].each { plugin ->
+    project.pluginManager.withPlugin(plugin) {
+      project.extensions.getByName('androidComponents').finalizeDsl { android ->
+        def cmake = android.externalNativeBuild.cmake
+        cmake.version = '4.1.2'
+        cmake.buildStagingDirectory = new File(stagingRoot, project.name)
+        def arguments = android.defaultConfig.externalNativeBuild.cmake.arguments
+        arguments.add('-DCMAKE_OBJECT_PATH_MAX=240')
+        if (plugin == 'com.android.application') {
+          // Native codegen runs in Ninja, independently of the Gradle worker limit.
+          arguments.addAll([
+            '-DCMAKE_JOB_POOLS=app_compile=3;app_link=1',
+            '-DCMAKE_JOB_POOL_COMPILE=app_compile',
+            '-DCMAKE_JOB_POOL_LINK=app_link',
+          ])
+        }
+      }
+    }
+  }
+}

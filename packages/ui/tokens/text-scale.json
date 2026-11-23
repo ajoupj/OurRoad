@@ -1,0 +1,15 @@
+{
+  "multipliers": {
+    "DEFAULT": 1,
+    "LARGE": 1.2,
+    "XLARGE": 1.4
+  },
+  "effective_max": {
+    "body": 3,
+    "heading": 2.6,
+    "compact": 2.4
+  },
+  "min_max_font_multiplier": 1.6,
+  "large_layout_threshold": 1.6,
+  "icon_max_scale": 1.5
+}

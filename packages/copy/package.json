@@ -1,0 +1,17 @@
+{
+  "name": "@modu/copy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ko-KR 문구 사전(키 기반)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@modu/contracts": "workspace:*"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "repo": "https://github.com/ajoupj/OurRoadAI",
+  "baseRevision": "b59dd22f8d8a4e1dfdab465c30d4ff812a79a183",
+  "source": "Working tree snapshot with local Android accelerator integration and unused YOLOX removal",
+  "openCv": "5.1.0",
+  "files": [
+    {
+      "path": "CMakeLists.txt",
+      "sha256": "4b8718208c072a006821d5be4df81a4143ccd8b60cd621ee1feeba771785e445"
+    },
+    {
+      "path": "include/ourroad/AndroidOnnxAccelerator.hpp",
+      "sha256": "84bba9c62884dae214296236240b11b3de5f246641d5c681138710f42eb0ec23"
+    },
+    {
+      "path": "include/ourroad/Engine.hpp",
+      "sha256": "3e66bddd79a7457a670f9e1e453c220b0a8e452d89dd99cc269de5800bf423ae"
+    },
+    {
+      "path": "include/ourroad/ImageInput.hpp",
+      "sha256": "22310fae7b7f953ac44d7919b42775721da1cd3ed7e86ce2d40fe462671c2f4a"
+    },
+    {
+      "path": "include/ourroad/OnnxModel.hpp",
+      "sha256": "e1195e66c5fdae7a6dfd1ea0a3f964d46aad062f6541a4d2716455fae2c19627"
+    },
+    {
+      "path": "include/ourroad/SegmentationModel.hpp",
+      "sha256": "32e0ecfca43f5180798c21e6c9c77625122154222f3398268dcb5bfd6384725e"
+    },
+    {
+      "path": "include/ourroad/VisionModel.hpp",
+      "sha256": "bfa02c1ddc7d87aea5d9f0179955bf5497f753f2de2fcb3bdccdcb40413db2da"
+    },
+    {
+      "path": "src/AndroidOnnxAccelerator.cpp",
+      "sha256": "71ebcfcc658991e819d65f7ff783644e6b6e0db940e29be784f5e00ed867e8de"
+    },
+    {
+      "path": "src/Engine.cpp",
+      "sha256": "e8def9e9aad05a23f284172d26dbb8b24f6af08394d651e2dd135b5e8c429560"
+    },
+    {
+      "path": "src/ImageInput.cpp",
+      "sha256": "d0d0c0a98c9b57b75aeed6d6fbcfcc8dec8f22ef125d17cf5f8da7945b81fcf9"
+    },
+    {
+      "path": "src/OnnxModel.cpp",
+      "sha256": "712ad747fc1f8331b78881b9b4f1bff2da94b0b8acfa0870305c52dedd951925"
+    },
+    {
+      "path": "src/SegmentationModel.cpp",
+      "sha256": "c1d5593704d2e53a5b4452931fc82e23312079ddfd93a4ada414c2ff610360f0"
+    },
+    {
+      "path": "src/VisionModel.cpp",
+      "sha256": "78e70cc88eed778773b3ca9ce0697d6a26bd3360f923733fa270746763cb1cdc"
+    },
+    {
+      "path": "third_party/CMakeLists.txt",
+      "sha256": "6583498d4a0045e836033f0254202764c144e382423018773209f0ee76c1a3f7"
+    }
+  ]
+}

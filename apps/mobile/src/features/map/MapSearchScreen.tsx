@@ -1,0 +1,884 @@
+import { PLACE_QUERY_MAX, type Place } from '@modu/contracts';
+import { t, tSpeech } from '@modu/copy';
+import { colorAt, radius, scaledFontSize, size, space, typeRole } from '@modu/ui';
+import {
+  DEFAULT_MAP_CENTER,
+  EMPTY_SCENE,
+  type LatLng,
+  type MapPress,
+  type MapScene,
+} from '@modu/ui/map';
+import { AppText, Button, fontFamilyFor, useTextScale } from '@modu/ui/native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { announce } from '../../platform/a11y.ts';
+import { Chip } from '../../ui/Chip.tsx';
+import { floatSurface, pill } from '../../ui/float.ts';
+import { FloatButton } from '../../ui/FloatButton.tsx';
+import { Icon, type IconName } from '../../ui/Icon.tsx';
+import { searchPillStyle } from '../../ui/SearchPill.tsx';
+import { interestName } from '../facilities/present.ts';
+import { rememberRouteOrigin } from '../routes/request.ts';
+import { distanceParts, SEARCH_DEBOUNCE_MS, searchPlaces, shouldSearch } from '../search/places.ts';
+import { PlaceSearchInput } from '../search/PlaceSearchInput.tsx';
+import { favoritesStore, tripStore, useFavorites } from '../search/stores.ts';
+import { stationSession } from '../stations/stations.ts';
+import { isFacilityOutsideArea, MAX_FACILITY_LOCATION_ERROR_M } from './api.ts';
+import { BusRouteSearch } from './BusRouteSearch.tsx';
+import { busStopsAtTap } from './bus-stop-tap.ts';
+import { distanceM } from './geo.ts';
+import { locateOnce, type HereFix } from './here.ts';
+import { INTEREST_ICON } from './interest-icons.ts';
+import { MapView, type MapFit } from './MapView.tsx';
+import {
+  MAP_FACILITY_INTERESTS,
+  searchMapDiscover,
+  searchMapStops,
+  searchMapSubway,
+  type MapFacilityFilter,
+  type MapSearchResult,
+} from './map-search-results.ts';
+
+const TABS = [
+  { id: 'places', icon: 'map-marker-outline' },
+  { id: 'discover', icon: 'compass-outline' },
+  { id: 'bus', icon: 'bus' },
+  { id: 'stops', icon: 'bus-stop' },
+  { id: 'subway', icon: 'subway-variant' },
+] as const satisfies readonly { id: string; icon: IconName }[];
+
+type Tab = (typeof TABS)[number]['id'];
+type Load<T> = { items: T[]; offline?: boolean } | { error: true; outsideArea?: boolean };
+const FIT_DISTANCE_M = 5_000;
+const NEARBY_STOP_LIST_LIMIT = 12;
+const FACILITY_FILTERS = ['ALL', ...MAP_FACILITY_INTERESTS] as const;
+const EMPTY_RESULTS: MapSearchResult[] = [];
+
+const facilityFilterName = (filter: MapFacilityFilter) => {
+  if (filter === 'ALL') return t('map.list.filter.all');
+  return filter === 'COOLING_SHELTER' ? t('search.map.shelters') : interestName(filter);
+};
+
+const placeResult = (place: Place, showDistance: boolean): MapSearchResult => {
+  const distance = showDistance ? distanceParts(place.distance_m) : null;
+  return {
+    id: place.place_id,
+    name: place.name,
+    detail: [place.address, distance && t(distance.key, distance.params)]
+      .filter(Boolean)
+      .join(' · '),
+    address: place.address,
+    lat: place.lat,
+    lng: place.lng,
+  };
+};
+
+export function MapSearchScreen() {
+  const scale = useTextScale();
+  const params = useLocalSearchParams<{ tab?: string; area?: string }>();
+  const { items: favorites } = useFavorites();
+  const [query, setQuery] = useState('');
+  const [focused, setFocused] = useState(false);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const [mapHeight, setMapHeight] = useState(0);
+  const [tab, setTab] = useState<Tab>(() =>
+    params.tab === 'subway' || params.tab === 'discover' ? params.tab : 'places',
+  );
+  const [browseSuwon, setBrowseSuwon] = useState(params.area === 'suwon');
+  const [facilityFilter, setFacilityFilter] = useState<MapFacilityFilter>('ALL');
+  const [list, setList] = useState(false);
+  const [tapStopIds, setTapStopIds] = useState<string[]>();
+  const [selection, setSelection] = useState<string>();
+  const [here, setHere] = useState<HereFix>();
+  const [locating, setLocating] = useState(false);
+  const [locationMessage, setLocationMessage] = useState<string>();
+  const [camera, setCamera] = useState<{
+    key: number;
+    pinned: boolean;
+    center?: LatLng;
+    fit?: MapFit;
+    framed?: string;
+  }>({
+    key: 0,
+    pinned: false,
+  });
+  const [attempt, setAttempt] = useState(0);
+  const [places, setPlaces] = useState<{ q: string; result: Load<Place> }>();
+  const [nearby, setNearby] = useState<{ key: string; result: Load<MapSearchResult> }>();
+  const keyword = query.trim();
+  const active = shouldSearch(keyword);
+  const subway = tab === 'subway';
+  const searchMapPlaces = tab !== 'bus' && !subway;
+  const baseCenter = useMemo(
+    () => (here ? { lat: here.lat, lng: here.lng } : DEFAULT_MAP_CENTER),
+    [here],
+  );
+
+  useEffect(() => {
+    let current = true;
+    void locateOnce(false, { requestPermission: false }).then((result) => {
+      if (current && result.kind === 'ok') setHere((previous) => previous ?? result);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!active || !searchMapPlaces) return undefined;
+    let current = true;
+    const timer = setTimeout(() => {
+      void searchPlaces(keyword, baseCenter).then(
+        (result) => {
+          if (current) setPlaces({ q: keyword, result });
+        },
+        () => {
+          if (current) setPlaces({ q: keyword, result: { error: true } });
+        },
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [active, attempt, baseCenter, keyword, searchMapPlaces]);
+
+  const placeLoad = active && places?.q === keyword ? places.result : undefined;
+  const matchedPlace = placeLoad && 'items' in placeLoad ? placeLoad.items[0] : undefined;
+  const lookingInSuwon = tab === 'discover' && !keyword && (browseSuwon || !here);
+  const subwayInSuwon =
+    subway &&
+    (browseSuwon ||
+      !here ||
+      (here.accuracyM !== null && here.accuracyM > MAX_FACILITY_LOCATION_ERROR_M));
+  const subwayKeyword = subway ? keyword : undefined;
+  const locationTooUncertain =
+    tab === 'discover' &&
+    !keyword &&
+    !browseSuwon &&
+    here?.accuracyM !== undefined &&
+    here.accuracyM !== null &&
+    here.accuracyM > MAX_FACILITY_LOCATION_ERROR_M;
+  const browseCenter = lookingInSuwon || subwayInSuwon ? DEFAULT_MAP_CENTER : baseCenter;
+  const nearbyCenter =
+    locationTooUncertain || (subway && keyword && !active)
+      ? undefined
+      : keyword && !subway
+        ? matchedPlace
+        : browseCenter;
+  const nearbyScope = `${tab}:${tab === 'discover' ? facilityFilter : ''}:`;
+  const nearbyKey =
+    nearbyCenter && `${nearbyScope}${subwayKeyword ?? ''}:${nearbyCenter.lat}:${nearbyCenter.lng}`;
+
+  useEffect(() => {
+    if (!nearbyCenter || !nearbyKey || tab === 'places' || tab === 'bus') return undefined;
+    const controller = new AbortController();
+    const loadNearby = () => {
+      const request =
+        tab === 'subway'
+          ? searchMapSubway(subwayKeyword ?? '', nearbyCenter, controller.signal)
+          : tab === 'stops'
+            ? searchMapStops(nearbyCenter)
+            : searchMapDiscover(nearbyCenter, facilityFilter);
+      void request.then(
+        (items) => {
+          if (!controller.signal.aborted) setNearby({ key: nearbyKey, result: { items } });
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted)
+            setNearby({
+              key: nearbyKey,
+              result: { error: true, outsideArea: isFacilityOutsideArea(error) },
+            });
+        },
+      );
+    };
+    const timer = subwayKeyword ? setTimeout(loadNearby, SEARCH_DEBOUNCE_MS) : undefined;
+    if (!subwayKeyword) loadNearby();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [attempt, facilityFilter, nearbyCenter, nearbyKey, subwayKeyword, tab]);
+
+  const nearbyLoad = nearby?.key === nearbyKey ? nearby?.result : undefined;
+  const resolveError = placeLoad && 'error' in placeLoad ? placeLoad : undefined;
+  const load = tab === 'places' ? placeLoad : subway || nearbyCenter ? nearbyLoad : resolveError;
+  const lastLoad =
+    tab === 'places'
+      ? places?.result
+      : nearby?.key.startsWith(nearbyScope)
+        ? nearby.result
+        : undefined;
+  // Keep the painted pins through the next search. The list and its actions use only current results.
+  const mapLoad = load ?? (active ? lastLoad : undefined);
+  const mapResults = useMemo(() => {
+    if (tab === 'bus' || !mapLoad || !('items' in mapLoad)) return EMPTY_RESULTS;
+    return mapLoad.items.map((item) => ('place_id' in item ? placeResult(item, !!here) : item));
+  }, [here, mapLoad, tab]);
+  const results = load ? mapResults : EMPTY_RESULTS;
+  const listedResults = useMemo(
+    () => (tab === 'stops' ? results.slice(0, NEARBY_STOP_LIST_LIMIT) : results),
+    [results, tab],
+  );
+  const listResults = tapStopIds
+    ? tapStopIds.flatMap((id) => {
+        const item = results.find((result) => result.id === id);
+        return item ? [item] : [];
+      })
+    : listedResults;
+  const chosen = results.find((item) => item.id === selection);
+  const chosenGuide = chosen?.stationGuide;
+  const chosenSaved =
+    chosen &&
+    favorites.some(
+      (favorite) =>
+        favorite.name === chosen.name && favorite.lat === chosen.lat && favorite.lng === chosen.lng,
+    );
+  const center = camera.center ?? baseCenter;
+  const showingList = list || tab === 'bus';
+
+  const scene = useMemo<MapScene>(() => {
+    const currentLocation = here
+      ? [{ id: 'me', kind: 'ME' as const, position: here, label: t('map.me') }]
+      : [];
+    if (tab === 'stops') return { ...EMPTY_SCENE, markers: currentLocation };
+    return {
+      ...EMPTY_SCENE,
+      markers: [
+        ...mapResults.map((item, index) => ({
+          id: item.id,
+          kind:
+            item.id === selection || (!selection && index === 0)
+              ? ('END' as const)
+              : ('POINT' as const),
+          position: { lat: item.lat, lng: item.lng },
+          label: item.name,
+          interactive: true,
+        })),
+        ...currentLocation,
+      ],
+    };
+  }, [here, mapResults, selection, tab]);
+  const framing = useMemo(() => {
+    const lead = listedResults[0];
+    if (!lead) return undefined;
+    const points = listedResults.filter((item) => distanceM(lead, item) <= FIT_DISTANCE_M);
+    const coordinates = points.map(({ lat, lng }) => `${lat},${lng}`).sort();
+    return { lead, points, key: `${tab}:${coordinates.join(';')}` };
+  }, [listedResults, tab]);
+  // A refresh with the same map extents should also preserve the user's pan and zoom.
+  if (framing && !camera.pinned && camera.framed !== framing.key) {
+    const top = Math.max(46, headerHeight + space['5']);
+    const { key, lead, points } = framing;
+    if (points.length <= 1 || mapHeight >= top + 120) {
+      setCamera({
+        ...camera,
+        framed: key,
+        center: { lat: lead.lat, lng: lead.lng },
+        fit:
+          points.length > 1
+            ? { points, padding: { top, right: 62, bottom: 54, left: 48 } }
+            : undefined,
+      });
+    }
+  }
+
+  const resumeResultCamera = () =>
+    setCamera((prev) => (prev.pinned ? { ...prev, pinned: false } : prev));
+
+  const updateQuery = (value: string) => {
+    if (value === query) return;
+    setQuery(value);
+    setTapStopIds(undefined);
+    setSelection(undefined);
+    setCamera((prev) => ({ ...prev, center: prev.center ?? baseCenter, pinned: false }));
+  };
+  const chooseTab = (next: Tab) => {
+    if (next === tab) return;
+    Keyboard.dismiss();
+    setTab(next);
+    setTapStopIds(undefined);
+    setSelection(undefined);
+    setList(false);
+    resumeResultCamera();
+  };
+  const chooseResult = (item: MapSearchResult, centerOnItem = false) => {
+    Keyboard.dismiss();
+    setTapStopIds(undefined);
+    setSelection(item.id);
+    setList(false);
+    if (centerOnItem) {
+      setCamera((prev) => ({
+        ...prev,
+        key: prev.key + 1,
+        pinned: true,
+        center: { lat: item.lat, lng: item.lng },
+        fit: undefined,
+        framed: undefined,
+      }));
+    }
+    announce(item.name);
+  };
+  const handleMapPress = (press: MapPress) => {
+    if (tab !== 'stops' || showingList) return;
+    const matches = busStopsAtTap(press, results);
+    if (matches.length === 1) {
+      chooseResult(matches[0]!, true);
+    } else if (matches.length > 1) {
+      Keyboard.dismiss();
+      setTapStopIds(matches.map((item) => item.id));
+      setSelection(undefined);
+      setList(true);
+      announce(t('search.results', { n: matches.length }));
+    }
+  };
+  const locate = async () => {
+    setTapStopIds(undefined);
+    setLocating(true);
+    setLocationMessage(t('map.location.locating'));
+    const result = await locateOnce(true);
+    setLocating(false);
+    if (result.kind === 'ok') {
+      setBrowseSuwon(false);
+      setHere(result);
+      setLocationMessage(undefined);
+      setCamera((prev) => ({
+        ...prev,
+        key: prev.key + 1,
+        pinned: true,
+        center: { lat: result.lat, lng: result.lng },
+        fit: undefined,
+        framed: undefined,
+      }));
+      announce(t('home.locate.done'));
+    } else {
+      const message = t(
+        result.kind === 'denied' && Platform.OS === 'web'
+          ? 'map.location.web_denied'
+          : 'search.current_location_failed',
+      );
+      setLocationMessage(message);
+      if (Platform.OS !== 'web') announce(message);
+    }
+  };
+  const directions = (item: MapSearchResult) => {
+    Keyboard.dismiss();
+    const origin = tripStore.getState().origin;
+    if (here && origin?.kind !== 'place') rememberRouteOrigin(here);
+    if (!origin) {
+      tripStore.setField('origin', { kind: 'current', name: t('search.current_location') });
+    }
+    tripStore.setField('destination', {
+      kind: 'place',
+      name: item.name,
+      address: item.address,
+      lat: item.lat,
+      lng: item.lng,
+    });
+    router.navigate('/routes');
+  };
+  const savePlace = async (item: MapSearchResult) => {
+    const saved = await favoritesStore.add({
+      label: 'CUSTOM',
+      name: item.name,
+      address: item.address ?? '',
+      lat: item.lat,
+      lng: item.lng,
+    });
+    announce(t(saved ? 'search.favorite_added' : 'search.favorite_full'));
+  };
+  const retry = () => {
+    if (placeLoad && 'error' in placeLoad) setPlaces(undefined);
+    if (nearbyLoad && 'error' in nearbyLoad) setNearby(undefined);
+    setAttempt((value) => value + 1);
+  };
+  const failed = load && 'error' in load;
+  const outsideArea = !!(load && 'error' in load && load.outsideArea);
+  const showCoverageAction = tab === 'discover' && (outsideArea || locationTooUncertain);
+  const waiting = tab === 'places' ? active : !!nearbyCenter || (!subway && active && !placeLoad);
+  let status = t('search.map.empty_nearby');
+  if (locationTooUncertain) {
+    status = t('map.facilities.location_uncertain');
+  } else if (outsideArea) {
+    status = t('map.facilities.coverage');
+  } else if (failed) {
+    status = t(tab === 'places' || !nearbyCenter ? 'place.search_failed' : 'map.list.failed');
+  } else if (listResults.length) {
+    status = t('search.results', { n: listResults.length });
+  } else if (!load && waiting) {
+    status = t('search.searching');
+  } else if (keyword && !active) {
+    status = t('search.min_chars');
+  } else if (subway) {
+    status = t(keyword ? 'search.map.subway_empty_search' : 'search.map.subway_empty_nearby');
+  } else if (tab === 'places') {
+    if (!active) status = t('search.example');
+    else
+      status = t(
+        load && 'offline' in load && load.offline
+          ? 'search.offline.no_results'
+          : 'search.no_results',
+      );
+  } else if (tab === 'discover' && facilityFilter !== 'ALL' && nearbyCenter) {
+    status = t('search.map.empty_facility', { name: facilityFilterName(facilityFilter) });
+  }
+
+  return (
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={{ flex: 1, backgroundColor: colorAt('surface.card') }}
+    >
+      <View style={{ flex: 1 }}>
+        <View
+          testID="search-map-header"
+          pointerEvents="box-none"
+          onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
+          style={{
+            paddingTop: space['2'],
+            paddingHorizontal: space['4'],
+            paddingBottom: space['2'],
+            gap: space['2'],
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 5,
+            ...(showingList ? { backgroundColor: colorAt('surface.card') } : null),
+          }}
+        >
+          <View
+            pointerEvents="box-none"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}
+          >
+            <SearchIconButton
+              testID="search-map-back"
+              icon="arrow-left"
+              label={t('search.back')}
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/map'))}
+              surface
+            />
+            <View
+              testID="search-map-field"
+              style={{
+                ...searchPillStyle(),
+                paddingRight: query ? space['1'] : space['4'],
+                ...(focused ? { borderColor: colorAt('focus.ring') } : null),
+              }}
+            >
+              <Icon name="magnify" size={26} tone="ink.900" />
+              <PlaceSearchInput
+                testID="search-map-input"
+                autoFocus={params.tab !== 'subway'}
+                value={query}
+                onChangeText={updateQuery}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onSubmitEditing={Keyboard.dismiss}
+                placeholder={t(subway ? 'search.map.subway_placeholder' : 'search.map.placeholder')}
+                placeholderTextColor={colorAt('ink.600')}
+                accessibilityLabel={t('search.map.title')}
+                accessibilityHint={t('search.dictation')}
+                autoCorrect={false}
+                returnKeyType="search"
+                maxLength={PLACE_QUERY_MAX}
+                style={
+                  {
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: size['search-field'] - 4,
+                    color: colorAt('ink.900'),
+                    fontFamily: fontFamilyFor(600),
+                    fontSize: scaledFontSize(typeRole('body').size, scale),
+                    outlineStyle: 'none',
+                  } as object
+                }
+              />
+              {query ? (
+                <SearchIconButton
+                  testID="search-map-clear"
+                  icon="close"
+                  label={t('search.clear_input')}
+                  onPress={() => updateQuery('')}
+                />
+              ) : null}
+            </View>
+          </View>
+          <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: space['1'] }}>
+            {TABS.map(({ id, icon }) => (
+              <Pressable
+                key={id}
+                testID={`search-map-tab-${id}`}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === id }}
+                onPress={() => chooseTab(id)}
+                style={({ pressed }) => ({
+                  ...pill(size['touch-min-android-dp'], false),
+                  flex: 1,
+                  minWidth: 0,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingVertical: space['1'],
+                  backgroundColor: colorAt(
+                    tab === id || pressed ? 'surface.selected' : 'surface.card',
+                  ),
+                  borderColor: colorAt(tab === id ? 'brand.route' : 'line.card'),
+                })}
+              >
+                <Icon name={icon} size={18} tone={tab === id ? 'brand.route' : 'ink.600'} />
+                <AppText
+                  variant="label"
+                  weight={tab === id ? 700 : 500}
+                  tone={tab === id ? 'brand.route-ink' : 'ink.600'}
+                  style={{ textAlign: 'center' }}
+                >
+                  {t(`search.map.${id}`)}
+                </AppText>
+              </Pressable>
+            ))}
+          </View>
+          {tab === 'discover' ? (
+            <View
+              accessibilityRole="tablist"
+              accessibilityLabel={t('fac.chips')}
+              style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['1'] }}
+            >
+              {FACILITY_FILTERS.map((filter) => (
+                <Chip
+                  key={filter}
+                  testID={`search-map-facility-${filter}`}
+                  role="tab"
+                  label={facilityFilterName(filter)}
+                  accessibilityLabel={
+                    filter === 'COOLING_SHELTER'
+                      ? tSpeech('fac.interest.COOLING_SHELTER')
+                      : undefined
+                  }
+                  selected={facilityFilter === filter}
+                  onPress={() => {
+                    if (filter === facilityFilter) return;
+                    Keyboard.dismiss();
+                    setFacilityFilter(filter);
+                    setSelection(undefined);
+                    resumeResultCamera();
+                  }}
+                />
+              ))}
+            </View>
+          ) : null}
+        </View>
+
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            { zIndex: 0, backgroundColor: colorAt('surface.map-base') },
+          ]}
+          onLayout={(event) => setMapHeight(event.nativeEvent.layout.height)}
+        >
+          <View
+            importantForAccessibility={showingList ? 'no-hide-descendants' : 'auto'}
+            accessibilityElementsHidden={showingList}
+            aria-hidden={showingList}
+            style={
+              {
+                flex: 1,
+                ...(Platform.OS === 'web' && showingList ? { visibility: 'hidden' } : {}),
+              } as ViewStyle
+            }
+          >
+            <MapView
+              scene={scene}
+              center={center}
+              fit={camera.fit}
+              recenterKey={camera.key}
+              overlayInsetTop={headerHeight}
+              overlayInsetBottom={tab === 'bus' ? 0 : footerHeight}
+              onlineMapBottomInset={tab === 'bus' ? 0 : footerHeight}
+              keepScreenPositionOnResize
+              summary={t('search.map.title')}
+              onMapPress={handleMapPress}
+              onMarkerPress={
+                tab === 'stops'
+                  ? undefined
+                  : (id) => {
+                      const item = results.find((result) => result.id === id);
+                      if (item) chooseResult(item);
+                    }
+              }
+              style={{ flex: 1 }}
+            />
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: 'absolute',
+                top: headerHeight,
+                left: space['4'],
+                right: space['4'],
+                gap: space['2'],
+                alignItems: 'flex-end',
+              }}
+            >
+              <FloatButton
+                testID="search-map-location"
+                icon="crosshairs-gps"
+                label={t('home.locate')}
+                accessibilityLabel={tSpeech('home.locate')}
+                onPress={() => void locate()}
+                busy={locating}
+              />
+              {locationMessage ? (
+                <AppText
+                  testID="search-map-location-status"
+                  accessibilityLiveRegion="polite"
+                  variant="label"
+                  tone="ink.600"
+                  style={{
+                    padding: space['2'],
+                    borderRadius: radius.inner,
+                    backgroundColor: colorAt('surface.card'),
+                  }}
+                >
+                  {locationMessage}
+                </AppText>
+              ) : null}
+            </View>
+          </View>
+          {showingList ? (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  top: headerHeight,
+                  bottom: tab === 'bus' ? 0 : footerHeight,
+                  backgroundColor: colorAt('surface.card'),
+                },
+              ]}
+            >
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ padding: space['4'] }}
+              >
+                {tab === 'bus' ? (
+                  <BusRouteSearch query={keyword} center={baseCenter} />
+                ) : (
+                  listResults.map((item) => (
+                    <Pressable
+                      key={item.id}
+                      testID={`search-map-result-${item.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={[item.name, item.detail].filter(Boolean).join(', ')}
+                      accessibilityHint={t('search.map.show_map')}
+                      onPress={() => chooseResult(item, true)}
+                      style={({ pressed }) => ({
+                        minHeight: size['touch-min-android-dp'],
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: space['3'],
+                        paddingVertical: space['3'],
+                        borderBottomWidth: 1,
+                        borderColor: colorAt('line.divider'),
+                        backgroundColor: colorAt(pressed ? 'surface.selected' : 'surface.card'),
+                      })}
+                    >
+                      <Icon
+                        name={
+                          subway
+                            ? 'subway-variant'
+                            : item.interest
+                              ? INTEREST_ICON[item.interest]
+                              : 'map-marker-outline'
+                        }
+                        tone="brand.route-ink"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <AppText variant="headline">{item.name}</AppText>
+                        {item.detail ? <AppText tone="ink.600">{item.detail}</AppText> : null}
+                      </View>
+                      <Icon name="chevron-right" tone="ink.600" />
+                    </Pressable>
+                  ))
+                )}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+
+        {tab !== 'bus' ? (
+          <View
+            onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              zIndex: 4,
+              padding: space['3'],
+              gap: space['2'],
+              borderTopWidth: 1,
+              borderColor: colorAt('line.card'),
+              backgroundColor: colorAt('surface.card'),
+            }}
+          >
+            {chosen && !showingList ? (
+              <>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
+                  <View style={{ flex: 1 }}>
+                    <AppText
+                      variant="headline"
+                      accessibilityRole="header"
+                      testID="search-map-selected"
+                    >
+                      {chosen.name}
+                    </AppText>
+                    {chosen.detail ? <AppText tone="ink.600">{chosen.detail}</AppText> : null}
+                  </View>
+                  <SearchIconButton
+                    icon={chosenSaved ? 'star' : 'star-outline'}
+                    label={t(chosenSaved ? 'search.favorite_added' : 'search.add_favorite')}
+                    disabled={chosenSaved}
+                    onPress={() => void savePlace(chosen)}
+                  />
+                  <SearchIconButton
+                    icon="close"
+                    label={t('search.map.close_place')}
+                    onPress={() => setSelection(undefined)}
+                  />
+                </View>
+                <Button
+                  testID="search-map-directions"
+                  label={t('search.map.directions')}
+                  onPress={() => directions(chosen)}
+                />
+                {chosenGuide && (
+                  <Button
+                    testID="search-map-station-guide"
+                    variant="secondary"
+                    label={t('station.guide')}
+                    onPress={() => {
+                      stationSession.put([chosenGuide]);
+                      router.push(`/station/${chosenGuide.station_id}`);
+                    }}
+                  />
+                )}
+              </>
+            ) : null}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
+              <View style={{ flex: 1, gap: space['1'] }}>
+                {matchedPlace && tab !== 'places' && !subway ? (
+                  <AppText variant="label" weight={700}>
+                    {t('search.map.near', { name: matchedPlace.name })}
+                  </AppText>
+                ) : null}
+                {lookingInSuwon || subwayInSuwon ? (
+                  <AppText variant="caption" tone="ink.600">
+                    {t('map.facilities.suwon_center')}
+                  </AppText>
+                ) : null}
+                <AppText
+                  variant="label"
+                  tone="ink.600"
+                  accessibilityLiveRegion="polite"
+                  testID="search-map-status"
+                >
+                  {status}
+                </AppText>
+                {results.length > 0 && load && 'offline' in load && load.offline ? (
+                  <AppText variant="caption" tone="ink.600">
+                    {t('search.offline.results')}
+                  </AppText>
+                ) : null}
+              </View>
+              {showCoverageAction ? (
+                <Button
+                  variant="secondary"
+                  label={t('map.facilities.suwon')}
+                  onPress={() => {
+                    updateQuery('');
+                    setBrowseSuwon(true);
+                  }}
+                />
+              ) : failed ? (
+                <Button variant="secondary" label={t('search.map.try_again')} onPress={retry} />
+              ) : results.length || showingList ? (
+                <Pressable
+                  testID="search-map-toggle-list"
+                  accessibilityRole="button"
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setTapStopIds(undefined);
+                    setList((prev) => !prev);
+                  }}
+                  style={({ pressed }) => ({
+                    ...pill(size['touch-min-android-dp'], false),
+                    paddingHorizontal: space['3'],
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: space['1'],
+                    ...(pressed ? { backgroundColor: colorAt('surface.selected') } : null),
+                  })}
+                >
+                  <Icon
+                    name={showingList ? 'map-outline' : 'format-list-bulleted'}
+                    size={20}
+                    tone="brand.route-ink"
+                  />
+                  <AppText variant="label" weight={700} tone="brand.route-ink">
+                    {t(showingList ? 'search.map.show_map' : 'search.map.show_list')}
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function SearchIconButton({
+  icon,
+  label,
+  onPress,
+  testID,
+  disabled,
+  surface,
+}: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  testID?: string;
+  disabled?: boolean;
+  surface?: boolean;
+}) {
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        ...(surface ? floatSurface(false) : null),
+        width: size['touch-min-android-dp'],
+        height: size['touch-min-android-dp'],
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: radius.pill,
+        ...(pressed ? { backgroundColor: colorAt('surface.sunken') } : null),
+      })}
+    >
+      <Icon name={icon} size={22} tone="ink.900" />
+    </Pressable>
+  );
+}

@@ -1,0 +1,2 @@
+ALTER TABLE "core"."edge_env_metric" DROP CONSTRAINT "edge_env_metric_metric_ck";--> statement-breakpoint
+ALTER TABLE "core"."edge_env_metric" ADD CONSTRAINT "edge_env_metric_metric_ck" CHECK ("metric" IN ('LST_C', 'NDVI', 'DEM_SLOPE_PCT', 'CANOPY_PCT', 'SHADE_PCT', 'WC_TREE_PCT'));

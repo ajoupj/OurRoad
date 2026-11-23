@@ -1,0 +1,84 @@
+{
+  "response": {
+    "comMsgHeader": "",
+    "msgHeader": {
+      "queryTime": "2026-11-16 22:34:08.058",
+      "resultCode": 0,
+      "resultMessage": "정상적으로 처리되었습니다."
+    },
+    "msgBody": {
+      "busRouteList": [
+        {
+          "regionName": "수원",
+          "routeDestId": 121000921,
+          "routeDestName": "강남역.홍우빌딩앞",
+          "routeId": 200000145,
+          "routeName": 3002,
+          "routeTypeCd": 11,
+          "routeTypeName": "직행좌석형시내버스",
+          "staOrder": 14
+        },
+        {
+          "regionName": "수원",
+          "routeDestId": 204000142,
+          "routeDestName": "사송동종점",
+          "routeId": 200000314,
+          "routeName": 4000,
+          "routeTypeCd": 11,
+          "routeTypeName": "직행좌석형시내버스",
+          "staOrder": 14
+        },
+        {
+          "regionName": "성남",
+          "routeDestId": 204000142,
+          "routeDestName": "사송동종점",
+          "routeId": 204000056,
+          "routeName": 4500,
+          "routeTypeCd": 11,
+          "routeTypeName": "직행좌석형시내버스",
+          "staOrder": 56
+        },
+        {
+          "regionName": "수원",
+          "routeDestId": 209000152,
+          "routeDestName": "인덕원역1번출구",
+          "routeId": 200000109,
+          "routeName": 7002,
+          "routeTypeCd": 11,
+          "routeTypeName": "직행좌석형시내버스",
+          "staOrder": 7
+        },
+        {
+          "regionName": "수원",
+          "routeDestId": 203000359,
+          "routeDestName": "수원시동부차고지",
+          "routeId": 200000211,
+          "routeName": "20-2",
+          "routeTypeCd": 13,
+          "routeTypeName": "일반형시내버스",
+          "staOrder": 61
+        },
+        {
+          "regionName": "오산",
+          "routeDestId": 203000042,
+          "routeDestName": "푸르지오월드마크.차세대융합기술연구원",
+          "routeId": 223000132,
+          "routeName": 201,
+          "routeTypeCd": 13,
+          "routeTypeName": "일반형시내버스",
+          "staOrder": 54
+        },
+        {
+          "regionName": "오산",
+          "routeDestId": 203000069,
+          "routeDestName": "KT동수원지사",
+          "routeId": 223000100,
+          "routeName": 202,
+          "routeTypeCd": 13,
+          "routeTypeName": "일반형시내버스",
+          "staOrder": 51
+        }
+      ]
+    }
+  }
+}

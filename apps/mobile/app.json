@@ -1,0 +1,84 @@
+{
+  "expo": {
+    "name": "모두의 길",
+    "slug": "modu-road",
+    "version": "0.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "modu-road",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios", "android", "web"],
+    "ios": {
+      "supportsTablet": false
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#F5F5F7",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FAFCFF",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 160
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "지금 있는 곳에서 길을 찾고 안내하려고 위치를 사용해요. 위치는 기기 밖으로 보내지 않아요.",
+          "locationAlwaysAndWhenInUsePermission": "화면이 꺼져도 길 안내를 이어 가려고 안내 중에만 위치를 사용해요. 안내가 끝나면 바로 멈춰요.",
+          "locationAlwaysPermission": "화면이 꺼져도 길 안내를 이어 가려고 안내 중에만 위치를 사용해요. 안내가 끝나면 바로 멈춰요.",
+          "locationFullAccuracyPermission": "길 안내와 신고 위치는 정확한 위치가 있어야 맞게 알려 드릴 수 있어요.",
+          "motionUsagePermission": false,
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "돋보기를 쓰거나 버스 번호를 비추거나 불편한 곳을 사진으로 신고할 때 카메라를 사용해요.",
+          "microphonePermission": "[말로 하기]를 누르면 한 문장만 마이크로 들어요. 녹음은 저장하지 않아요.",
+          "barcodeScannerEnabled": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "[말로 하기]를 누르면 한 문장만 마이크로 들어요. 녹음은 저장하지 않아요.",
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": true
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "[말로 하기]를 누르면 한 문장만 마이크로 들어요. 녹음은 저장하지 않아요.",
+          "speechRecognitionPermission": "[말로 하기]에서 한 말을 글자로 바꾸려고 음성 인식을 써요. 녹음은 저장하지 않아요."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/images/favicon.png",
+      "name": "모두의 길",
+      "lang": "ko-KR",
+      "themeColor": "#FAFCFF"
+    }
+  }
+}

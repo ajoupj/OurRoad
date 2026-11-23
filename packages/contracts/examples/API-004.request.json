@@ -1,0 +1,9 @@
+{
+  "origin": { "lat": 37.2636, "lng": 127.0286, "accuracy_m": 12 },
+  "destination": { "lat": 37.266, "lng": 127.0, "place_id": "poi:mock:suwon-station" },
+  "constraints": ["AVOID_STAIRS", "AVOID_STEEP_SLOPE", "AVOID_KERB", "AVOID_NARROW"],
+  "preferences": ["PREFER_REST"],
+  "voice_guidance": true,
+  "max_alternatives": 4,
+  "client_policy_version": "2026-11-14.1"
+}

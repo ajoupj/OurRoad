@@ -1,0 +1,98 @@
+{
+  "response": {
+    "comMsgHeader": "",
+    "msgHeader": {
+      "queryTime": "2026-11-16 22:34:09.496",
+      "resultCode": 0,
+      "resultMessage": "정상적으로 처리되었습니다."
+    },
+    "msgBody": {
+      "busRouteStationList": [
+        {
+          "centerYn": "N",
+          "districtCd": 2,
+          "mobileNo": " 24378",
+          "regionName": "오산",
+          "stationId": 223000407,
+          "stationName": "오산교통차고지",
+          "x": 127.0411833,
+          "y": 37.1309333,
+          "adminName": "경기도 오산시",
+          "stationSeq": 1,
+          "turnSeq": 59,
+          "turnYn": "N"
+        },
+        {
+          "centerYn": "N",
+          "districtCd": 2,
+          "mobileNo": " 24013",
+          "regionName": "오산",
+          "stationId": 223000160,
+          "stationName": "두곡1교",
+          "x": 127.0419833,
+          "y": 37.1299833,
+          "adminName": "경기도 오산시",
+          "stationSeq": 2,
+          "turnSeq": 59,
+          "turnYn": "N"
+        },
+        {
+          "centerYn": "N",
+          "districtCd": 2,
+          "mobileNo": " 24479",
+          "regionName": "오산",
+          "stationId": 223000174,
+          "stationName": "세교한신더휴.LH21단지아파트",
+          "x": 127.04785,
+          "y": 37.1362,
+          "adminName": "경기도 오산시",
+          "stationSeq": 3,
+          "turnSeq": 59,
+          "turnYn": "N"
+        },
+        {
+          "centerYn": "N",
+          "districtCd": 2,
+          "mobileNo": " 24501",
+          "regionName": "오산",
+          "stationId": 223000205,
+          "stationName": "마루초등학교.세교우미린센트럴시티",
+          "x": 127.0455167,
+          "y": 37.13695,
+          "adminName": "경기도 오산시",
+          "stationSeq": 4,
+          "turnSeq": 59,
+          "turnYn": "N"
+        },
+        {
+          "centerYn": "N",
+          "districtCd": 2,
+          "mobileNo": " 24503",
+          "regionName": "오산",
+          "stationId": 223000203,
+          "stationName": "세교호반써밋라프리미어아파트",
+          "x": 127.0450833,
+          "y": 37.1387667,
+          "adminName": "경기도 오산시",
+          "stationSeq": 5,
+          "turnSeq": 59,
+          "turnYn": "N"
+        },
+        {
+          "centerYn": "N",
+          "districtCd": 2,
+          "mobileNo": " 24482",
+          "regionName": "오산",
+          "stationId": 223000179,
+          "stationName": "(가칭)신동아아파트",
+          "x": 127.0457333,
+          "y": 37.1422333,
+          "adminName": "경기도 오산시",
+          "stationSeq": 6,
+          "turnSeq": 59,
+          "turnYn": "N"
+        }
+      ]
+    }
+  }
+}

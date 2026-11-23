@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "_comment": "기기·서버 공통 WASM 엔진 모델 등록부. ACTIVE만 로드한다. sha256이 다르면 로드 거부. 형식은 OurRoadEngine test-node.cjs 카탈로그와 호환(workspace_root·models_root·manifest·sample).",
+  "workspace_root": "../..",
+  "models_root": "engines/models",
+  "engine": {
+    "version": "10ba1368dd05",
+    "emscripten": "7.0.0",
+    "commit": "19d3080a254cb8415382fcce0b2e08c6d2a767ec",
+    "ci_run": "43901003890",
+    "js": {
+      "file": "ourroadengine.js",
+      "sha256": "30663b4ba24c6bcf992925c164a5b3ac37c1454497287320ee7d4e944c3f9438",
+      "bytes": 163149
+    },
+    "wasm": {
+      "file": "ourroadengine.wasm",
+      "sha256": "10ba1368dd05a28cdd8ebfef0decf5745b8338b7d96bb8bbbaddcde7401f6c10",
+      "bytes": 13364974
+    }
+  },
+  "models": [
+    {
+      "id": "yolox-tiny",
+      "task": "detection",
+      "version": "2026.11.16-1",
+      "status": "ACTIVE",
+      "manifest": "yolox-tiny/model.json",
+      "model_file": "yolox-tiny/model.onnx",
+      "sample": "engines/models/yolox-tiny/sample.jpg",
+      "sha256": "07621c15cf98b72238c13252f0b97c105ceade04185d2ed7b8af8b99e05ff24d",
+      "bytes": 20294560,
+      "manifest_sha256": "5c9d430c966982e3a622dfe20ce8adcbf161edcf50b446b4d74fe0d733d34fa5",
+      "manifest_bytes": 2417,
+      "min_confidence": 0.5,
+      "license": "Apache-2.0",
+      "source": "Megvii YOLOX 0.1.1rc0 yolox_tiny.pth(SHA-256 9de513de…) → ONNX opset 11(OurRoadAI export_yolox.py)",
+      "scope": "COCO 80종 사전학습 사물 탐지. 보행 장애물 정확도 미검증 — 참고용."
+    },
+    {
+      "id": "ppocrv6-tiny-rec",
+      "task": "recognition",
+      "version": "2026.11.16-1",
+      "status": "DISABLED",
+      "sha256": "71b480e58fa36017c5e542b1157f659cc58da1233d64c716b7a26240ed2c1f31",
+      "bytes": 4449685,
+      "license": "Apache-2.0",
+      "source": "PaddleOCR PP-OCRv6_tiny_rec_onnx(리비전 2612ab37…) 정적 입력 변환",
+      "scope": "잘린 문자 한 줄 인식. 문자 영역 검출 없음, 한글 음절 없음.",
+      "disabled_reason": "문자 위치 검출 모델이 없고 정확도 미검증(검증 뒤 결정). 파일은 반입하지 않음"
+    },
+    {
+      "id": "unet-resnet18-mobile384-pretrained-aihub304",
+      "task": "segmentation",
+      "version": "2026.11.16-1",
+      "status": "DISABLED",
+      "sha256": "d1329b15649a52f80672c79e9f5b464a3837279b135a7663be5c5572f0d5dbbc",
+      "bytes": 3549939,
+      "license": "MIT(구조)·AI Hub 이용 약관(학습 자료)",
+      "source": "segmentation_models.pytorch Unet/ResNet18, AI Hub 304 토지피복 학습",
+      "scope": "항공 RGB 11종 토지피복. 수원 정확도·보행 안전성 미검증.",
+      "disabled_reason": "AI Hub 약관·항공영상 출처(카카오 항공뷰 캡처 약관) 확인 전. 파일은 반입하지 않음"
+    },
+    {
+      "id": "yolox-tiny-bus-route-int8",
+      "task": "detection",
+      "version": "2026.11.20-1",
+      "status": "ACTIVE",
+      "manifest": "yolox-tiny-bus-route-int8/model.json",
+      "model_file": "yolox-tiny-bus-route-int8/model.model",
+      "manifest_sha256": "135d738c1d82755b47b51aa2111a70a83ad00ce4e349cd27da9654f7f8ea09e9",
+      "manifest_bytes": 6968,
+      "sha256": "914352fc6f68e1264a3d3f8f1a6bc1ca7bfaddb30cf65032234871789b73ac70",
+      "bytes": 5239459,
+      "min_confidence": 0.45,
+      "license": "Apache-2.0(YOLOX)·학습 자료 조건은 전달본 attribution/BUS_SAMPLE_NOTES",
+      "source": "OurRoad 모델 전달본 2026-11-20(release.json) 02-bus-detector/int8 — yolox-tiny-bus-route, 평문 SHA-256 f91e1848658d…",
+      "scope": "버스 사진·카메라 프레임에서 노선번호 영역 1종(route_number)만 찾는다. 수원 실사용 정확도 미검증 — 참고용, 도착 정보는 GBIS가 기준.",
+      "variant": "int8",
+      "engine_kind": "yolox",
+      "delivery": {
+        "format": "orrmod01",
+        "key_id": "bus",
+        "plaintext_sha256": "f91e1848658d5ca55d94f17fe89fb55cedda895a8d76561a48d7388a7faad1d0",
+        "plaintext_bytes": 5239423
+      },
+      "params": {
+        "confidenceThreshold": 0.45,
+        "nmsThreshold": 0.65,
+        "maxDetections": 6,
+        "cropMargin": 0.08
+      }
+    },
+    {
+      "id": "yolox-tiny-bus-route-fp32",
+      "task": "detection",
+      "version": "2026.11.20-1",
+      "status": "ACTIVE",
+      "manifest": "yolox-tiny-bus-route-fp32/model.json",
+      "model_file": "yolox-tiny-bus-route-fp32/model.model",
+      "manifest_sha256": "d7c7a3e108202d7d916c42d6f99fcc19cf40e91535d21ddba6963cb51d902766",
+      "manifest_bytes": 3544,
+      "sha256": "585ab6a1b65aa937273862035d1e77d1b4998980b6245685e7cd2d2ed6dcd8a3",
+      "bytes": 20191428,
+      "min_confidence": 0.45,
+      "license": "Apache-2.0(YOLOX)·학습 자료 조건은 전달본 attribution/BUS_SAMPLE_NOTES",
+      "source": "OurRoad 모델 전달본 2026-11-20(release.json) 02-bus-detector/fp32 — yolox-tiny-bus-route, 평문 SHA-256 991b4a69fcc5…",
+      "scope": "버스 사진·카메라 프레임에서 노선번호 영역 1종(route_number)만 찾는다. 수원 실사용 정확도 미검증 — 참고용, 도착 정보는 GBIS가 기준.",
+      "variant": "fp32",
+      "engine_kind": "yolox",
+      "delivery": {
+        "format": "orrmod01",
+        "key_id": "bus",
+        "plaintext_sha256": "991b4a69fcc57668fc0436400183ead82307fc662fc8c174254572246bf45024",
+        "plaintext_bytes": 20191392
+      },
+      "params": {
+        "confidenceThreshold": 0.45,
+        "nmsThreshold": 0.65,
+        "maxDetections": 6,
+        "cropMargin": 0.08
+      }
+    },
+    {
+      "id": "ppocrv6-tiny-rec-int8",
+      "task": "recognition",
+      "version": "2026.11.20-1",
+      "status": "ACTIVE",
+      "manifest": "ppocrv6-tiny-rec-int8/model.json",
+      "model_file": "ppocrv6-tiny-rec-int8/model.model",
+      "manifest_sha256": "ddae43d06895353b2361b1a915bddcca07aa11daa0fcb9ba74fde8406d3ee14c",
+      "manifest_bytes": 85046,
+      "sha256": "ffff092458dc1e92fcd038f291587b84de4cecfe6040bd234bd404f870154643",
+      "bytes": 1243578,
+      "min_confidence": 0.8,
+      "license": "Apache-2.0(PaddleOCR)",
+      "source": "OurRoad 모델 전달본 2026-11-20(release.json) 03-ocr/int8 — ppocrv6-tiny-rec, 평문 SHA-256 8e468295641d…",
+      "scope": "잘린 문자 한 줄 인식(문자 위치 검출 없음 — 버스 번호 영역 탐지와 함께 쓴다). 한글 음절 없음. 참고용.",
+      "variant": "int8",
+      "engine_kind": "ctc",
+      "delivery": {
+        "format": "orrmod01",
+        "key_id": "bus",
+        "plaintext_sha256": "8e468295641dcc6f038a149f9e9d5286b06640e1fea676247dacf9f11a303ea9",
+        "plaintext_bytes": 1243542
+      },
+      "params": {
+        "minTextConfidence": 0.8
+      }
+    },
+    {
+      "id": "ppocrv6-tiny-rec-fp32",
+      "task": "recognition",
+      "version": "2026.11.20-1",
+      "status": "ACTIVE",
+      "manifest": "ppocrv6-tiny-rec-fp32/model.json",
+      "model_file": "ppocrv6-tiny-rec-fp32/model.model",
+      "manifest_sha256": "2aa82691ecb83c51032ec38379fbf28453e5258b6d5721a1a2b6e7bc10dfa53d",
+      "manifest_bytes": 83651,
+      "sha256": "9c8215ab03cc31fa8831073471eef03892a65485eb36e4551d2fc641ede64f14",
+      "bytes": 4449721,
+      "min_confidence": 0.8,
+      "license": "Apache-2.0(PaddleOCR)",
+      "source": "OurRoad 모델 전달본 2026-11-20(release.json) 03-ocr/fp32 — ppocrv6-tiny-rec, 평문 SHA-256 71b480e58fa3…",
+      "scope": "잘린 문자 한 줄 인식(문자 위치 검출 없음 — 버스 번호 영역 탐지와 함께 쓴다). 한글 음절 없음. 참고용.",
+      "variant": "fp32",
+      "engine_kind": "ctc",
+      "delivery": {
+        "format": "orrmod01",
+        "key_id": "bus",
+        "plaintext_sha256": "71b480e58fa36017c5e542b1157f659cc58da1233d64c716b7a26240ed2c1f31",
+        "plaintext_bytes": 4449685
+      },
+      "params": {
+        "minTextConfidence": 0.8
+      }
+    },
+    {
+      "id": "unet-convnext-femto-mobile384-depth4-tree3-aihub304-int8",
+      "task": "segmentation",
+      "version": "2026.11.20-1",
+      "status": "DISABLED",
+      "sha256": "79855f486aebb81165057c771d8a3281bb312a7dfcd057ac11491c52bede8221",
+      "bytes": 2555390,
+      "license": "MIT·Apache-2.0(구조)·AI Hub 이용 약관(학습 자료)",
+      "source": "OurRoad 모델 전달본 2026-11-20(release.json) 01-landcover/int8 — unet-convnext-femto-mobile384-depth4-tree3-aihub304, 평문 SHA-256 fb367d420c44…",
+      "scope": "항공 RGB 11종 토지피복. 수원 정확도·보행 안전성 미검증.",
+      "disabled_reason": "AI Hub 학습 자료·항공영상 출처 이용 조건 확인 전, 쓰는 화면 없음. 파일은 반입하지 않음",
+      "variant": "int8",
+      "engine_kind": "segmentation",
+      "delivery": {
+        "format": "orrmod01",
+        "key_id": "landcover",
+        "plaintext_sha256": "fb367d420c4497960f01da1f582740a6fec36ec724f4adb407b21eb588bdff8a",
+        "plaintext_bytes": 2555354
+      }
+    },
+    {
+      "id": "unet-convnext-femto-mobile384-depth4-tree3-aihub304-fp32",
+      "task": "segmentation",
+      "version": "2026.11.20-1",
+      "status": "DISABLED",
+      "sha256": "11555a87f6a1a756842f6093b85079ab165f108152a138758eea6df76accf927",
+      "bytes": 9604229,
+      "license": "MIT·Apache-2.0(구조)·AI Hub 이용 약관(학습 자료)",
+      "source": "OurRoad 모델 전달본 2026-11-20(release.json) 01-landcover/fp32 — unet-convnext-femto-mobile384-depth4-tree3-aihub304, 평문 SHA-256 d194f9a24650…",
+      "scope": "항공 RGB 11종 토지피복. 수원 정확도·보행 안전성 미검증.",
+      "disabled_reason": "AI Hub 학습 자료·항공영상 출처 이용 조건 확인 전, 쓰는 화면 없음. 파일은 반입하지 않음",
+      "variant": "fp32",
+      "engine_kind": "segmentation",
+      "delivery": {
+        "format": "orrmod01",
+        "key_id": "landcover",
+        "plaintext_sha256": "d194f9a246507ddf47eac048de930f45818ee73805241f08b82eed4b501d572e",
+        "plaintext_bytes": 9604193
+      }
+    }
+  ],
+  "roles": {
+    "report.photo_hint": {
+      "task": "detection",
+      "primary": "yolox-tiny"
+    },
+    "bus.route_region": {
+      "task": "detection",
+      "primary": "yolox-tiny-bus-route-int8",
+      "fallback": "yolox-tiny-bus-route-fp32"
+    },
+    "bus.route_text": {
+      "task": "recognition",
+      "primary": "ppocrv6-tiny-rec-int8",
+      "fallback": "ppocrv6-tiny-rec-fp32"
+    }
+  }
+}

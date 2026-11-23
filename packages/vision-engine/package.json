@@ -1,0 +1,19 @@
+{
+  "name": "@modu/vision-engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "기기·서버 공통 WASM 추론 엔진(OurRoadEngine) TS 계약 — 모델 등록부·Worker 메시지·해시 검증·참고 요약",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

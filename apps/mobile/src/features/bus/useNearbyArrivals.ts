@@ -1,0 +1,232 @@
+import type { TransitStationArrivalsResponse } from '@modu/contracts';
+import type { LatLng } from '@modu/ui/map';
+import { useNetworkState } from 'expo-network';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { ApiError } from '../../api/client.ts';
+import { fetchStationArrivals } from './api.ts';
+import { fetchNearbyBusBoard } from '../map/api.ts';
+
+interface NearbyArrivalStop extends LatLng {
+  id: string;
+  name: string;
+  distanceM: number;
+  stopCode?: string;
+  routeNumbers?: readonly string[];
+}
+
+type StopsStatus = 'idle' | 'loading' | 'ready' | 'error';
+type ArrivalsStatus = 'idle' | 'loading' | 'live' | 'none' | 'unavailable' | 'offline' | 'error';
+
+type StopsLoad = { centerKey: string; stops: NearbyArrivalStop[]; offline: boolean };
+
+type ArrivalsLoad = {
+  key: string;
+  status: 'live' | 'none' | 'unavailable' | 'error';
+  items: TransitStationArrivalsResponse['items'];
+  fetchedAt: string | null;
+};
+
+const MIN_POLL_SECONDS = 30;
+const MAX_ERROR_RETRY_SECONDS = 120;
+const NEARBY_STOP_CACHE_MS = MIN_POLL_SECONDS * 1_000;
+const EMPTY_STOPS: NearbyArrivalStop[] = [];
+
+async function loadStops(center: LatLng): Promise<Omit<StopsLoad, 'centerKey'>> {
+  const { items, offline } = await fetchNearbyBusBoard(center);
+  return {
+    stops: items.map((stop) => ({
+      id: stop.station_id,
+      name: stop.name,
+      lat: stop.lat,
+      lng: stop.lng,
+      distanceM: stop.distance_m,
+      ...(stop.mobile_no ? { stopCode: stop.mobile_no } : {}),
+      ...(stop.routeNumbers ? { routeNumbers: stop.routeNumbers } : {}),
+    })),
+    offline,
+  };
+}
+
+export function useNearbyArrivals({
+  center,
+  stationId,
+  active,
+}: {
+  center: LatLng | null | undefined;
+  stationId: string | null | undefined;
+  active: boolean;
+}) {
+  const network = useNetworkState();
+  const offline = network.isConnected === false || network.isInternetReachable === false;
+  const [foreground, setForeground] = useState(
+    () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
+  );
+  const enabled = active && foreground;
+  const lat = center?.lat;
+  const lng = center?.lng;
+  const centerKey = lat !== undefined && lng !== undefined ? `${lat}:${lng}` : null;
+  const [request, setRequest] = useState({ enabled, offline, centerKey, revision: 0 });
+  if (
+    request.enabled !== enabled ||
+    request.offline !== offline ||
+    request.centerKey !== centerKey
+  ) {
+    setRequest({ enabled, offline, centerKey, revision: request.revision + 1 });
+  }
+
+  const [loadedStops, setLoadedStops] = useState<StopsLoad>();
+  const [failedStopsKey, setFailedStopsKey] = useState<string>();
+  const [stopRetry, setStopRetry] = useState(0);
+  const [loadedArrivals, setLoadedArrivals] = useState<ArrivalsLoad>();
+  const lastStopsLoad = useRef<{ key: string; at: number } | null>(null);
+  const nextArrivalPoll = useRef<{ key: string; at: number } | null>(null);
+  const stopsKey = enabled && centerKey ? `${centerKey}:${request.revision}:${stopRetry}` : null;
+
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', (state) =>
+      setForeground(state === 'active'),
+    );
+    return () => listener.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!stopsKey || !centerKey || lat === undefined || lng === undefined) return undefined;
+    const cacheKey = `${centerKey}:${offline}:${stopRetry}`;
+    const cached = lastStopsLoad.current;
+    if (cached?.key === cacheKey && Date.now() - cached.at < NEARBY_STOP_CACHE_MS) return undefined;
+    let current = true;
+    void loadStops({ lat, lng }).then(
+      (result) => {
+        if (!current) return;
+        lastStopsLoad.current =
+          result.offline === offline ? { key: cacheKey, at: Date.now() } : null;
+        setLoadedStops({ centerKey, ...result });
+      },
+      () => {
+        if (current) setFailedStopsKey(stopsKey);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [centerKey, lat, lng, offline, stopRetry, stopsKey]);
+
+  // Stop coordinates stay usable during a same-location refresh, unlike arrival times.
+  const stopResult = loadedStops?.centerKey === centerKey ? loadedStops : undefined;
+  const stopsStatus: StopsStatus = !stopsKey
+    ? 'idle'
+    : failedStopsKey === stopsKey
+      ? 'error'
+      : stopResult
+        ? 'ready'
+        : 'loading';
+  const stops = stopResult?.stops ?? EMPTY_STOPS;
+  const station = stops.find((stop) => stop.id === stationId) ?? stops[0] ?? null;
+  const currentStationId = station?.id;
+  const localStops = stopResult?.offline;
+  // Focus controls polling. The station ID identifies the display data across tab switches.
+  const arrivalScope =
+    !offline && currentStationId && (!localStops || /^\d+$/.test(currentStationId))
+      ? currentStationId
+      : null;
+  const [arrivalRequest, setArrivalRequest] = useState({ scope: arrivalScope, revision: 0 });
+  if (arrivalRequest.scope !== arrivalScope) {
+    setArrivalRequest({ scope: arrivalScope, revision: arrivalRequest.revision + 1 });
+  }
+  const arrivalsKey = arrivalScope ? `${arrivalScope}:${arrivalRequest.revision}` : null;
+
+  useEffect(() => {
+    if (!arrivalsKey || !currentStationId) return undefined;
+    const cached = nextArrivalPoll.current;
+    const hasCachedArrivals = cached?.key === arrivalsKey;
+    const timeUntilPoll = hasCachedArrivals ? Math.max(0, cached.at - Date.now()) : 0;
+    const expireCachedArrivals = () => {
+      if (nextArrivalPoll.current !== cached) return;
+      nextArrivalPoll.current = null;
+      setLoadedArrivals((previous) => (previous?.key === arrivalsKey ? undefined : previous));
+    };
+    if (!enabled) {
+      if (!hasCachedArrivals) return undefined;
+      const expiry = setTimeout(expireCachedArrivals, timeUntilPoll);
+      return () => clearTimeout(expiry);
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let errorDelay = MIN_POLL_SECONDS;
+
+    const poll = async () => {
+      try {
+        const response = await fetchStationArrivals(currentStationId, signal);
+        if (signal.aborted) return;
+        if (response.station_id !== currentStationId) {
+          nextArrivalPoll.current = null;
+          setLoadedArrivals({ key: arrivalsKey, status: 'error', items: [], fetchedAt: null });
+          return;
+        }
+        const items = response.status === 'live' ? response.items : [];
+        setLoadedArrivals({
+          key: arrivalsKey,
+          status: response.status,
+          items,
+          fetchedAt: response.fetched_at,
+        });
+        errorDelay = MIN_POLL_SECONDS;
+        const minimum = response.status === 'unavailable' ? 60 : MIN_POLL_SECONDS;
+        const delay = Math.max(minimum, response.poll_after_s) * 1000;
+        nextArrivalPoll.current = { key: arrivalsKey, at: Date.now() + delay };
+        timer = setTimeout(() => void poll(), delay);
+      } catch (error) {
+        if (signal.aborted) return;
+        nextArrivalPoll.current = null;
+        const httpStatus = error instanceof ApiError ? error.status : undefined;
+        const status = httpStatus === 404 ? 'unavailable' : 'error';
+        setLoadedArrivals({ key: arrivalsKey, status, items: [], fetchedAt: null });
+        if (
+          httpStatus === 0 ||
+          httpStatus === 429 ||
+          (httpStatus !== undefined && httpStatus >= 500)
+        ) {
+          timer = setTimeout(() => void poll(), errorDelay * 1000);
+          errorDelay = Math.min(errorDelay * 2, MAX_ERROR_RETRY_SECONDS);
+        }
+      }
+    };
+
+    if (hasCachedArrivals) {
+      timer = setTimeout(() => {
+        if (timeUntilPoll === 0) expireCachedArrivals();
+        void poll();
+      }, timeUntilPoll);
+    } else {
+      void poll();
+    }
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [arrivalsKey, currentStationId, enabled]);
+
+  const arrivalResult = loadedArrivals?.key === arrivalsKey ? loadedArrivals : undefined;
+  const arrivalsStatus: ArrivalsStatus =
+    arrivalsKey && (enabled || arrivalResult)
+      ? (arrivalResult?.status ?? 'loading')
+      : station && (offline || localStops)
+        ? 'offline'
+        : 'idle';
+  const refresh = useCallback(() => {
+    if (stopsStatus === 'error') setStopRetry((current) => current + 1);
+    else setArrivalRequest((current) => ({ ...current, revision: current.revision + 1 }));
+  }, [stopsStatus]);
+
+  return {
+    stops,
+    stopsStatus,
+    station,
+    arrivals: arrivalResult?.items ?? [],
+    arrivalFetchedAt: arrivalResult?.fetchedAt ?? null,
+    arrivalsStatus,
+    refresh,
+  };
+}

@@ -1,0 +1,37 @@
+{
+  "map-line": {
+    "verified": {
+      "casing": 12,
+      "stroke": 7
+    },
+    "alternative": {
+      "casing": 9,
+      "stroke": 5,
+      "color": "#8A94A3"
+    },
+    "blocked": {
+      "casing": 9,
+      "stroke": 4,
+      "dash": [1, 7],
+      "color": "#B42318",
+      "marker": "그림 표지(hazard)"
+    },
+    "unverified": {
+      "band": 7,
+      "stroke": 4
+    },
+    "hot": {
+      "casing": 8,
+      "stroke": 4
+    },
+    "hazard": {
+      "onRoute": 28,
+      "nearby": 20,
+      "mergeM": 40
+    },
+    "meBeam": {
+      "size": 124,
+      "alpha": 0.6
+    }
+  }
+}

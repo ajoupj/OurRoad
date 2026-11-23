@@ -1,0 +1,75 @@
+{
+  "color": {
+    "brand": {
+      "sky": "#499FEF",
+      "route": "#1B64DA",
+      "route-ink": "#1650B4",
+      "mint": "#72D7C2",
+      "mint-deep": "#4FC3AB",
+      "teal": "#0E7C6B",
+      "teal-bg": "#E6F6F2",
+      "coral": "#E8603C",
+      "coral-bg": "#FDEFE9",
+      "coral-deep": "#C2410C",
+      "navy": "#23324A"
+    },
+    "ink": {
+      "500": "#6B7684",
+      "600": "#4E5968",
+      "900": "#191F28",
+      "inverse": "#FFFFFF"
+    },
+    "surface": {
+      "bg": "#F5F6F8",
+      "card": "#FFFFFF",
+      "selected": "#EAF1FD",
+      "sunken": "#EEF0F3",
+      "chip": "#F2F4F6",
+      "map-base": "#EDF1F5",
+      "map-block": "#E0E7EF",
+      "map-park": "#D8EFE6",
+      "map-water": "#CBE3F6"
+    },
+    "line": {
+      "default": "#D9DDE3",
+      "card": "#E5E8EC",
+      "divider": "#EEF0F3",
+      "control": "#858D99",
+      "grabber": "#C9CED6"
+    },
+    "route": {
+      "verified": "#1B64DA",
+      "alt": "#7D8794",
+      "casing": "#FFFFFF",
+      "me-halo": "#499FEF",
+      "unverified-band": "#D3E2FA"
+    },
+    "status": {
+      "danger": "#B42318",
+      "danger-bg": "#FDECEC",
+      "info-ink": "#23324A",
+      "info-bg": "#EFF2F6"
+    },
+    "env": {
+      "lst": ["#FFE8CC", "#FDBA74", "#F97316", "#C2410C", "#7C2D12"],
+      "ndvi": ["#E8F5E9", "#B7DFBD", "#7CC48A", "#3D9A55", "#1E6B37"],
+      "dem": ["#F2F3F5", "#D5D9DF", "#AAB1BB", "#7D8794", "#4E5968"],
+      "ndvi-dot": "#257046"
+    },
+    "vuln": {
+      "VERY_HIGH": "#B42318",
+      "HIGH": "#C2410C",
+      "CAUTION": "#E2AE16",
+      "CAUTION_casing": "#5C4A00",
+      "GOOD": "#257046",
+      "NO_DATA": "#6B7480"
+    },
+    "camera": {
+      "chrome": "#18202B",
+      "caption": "#C9D0D8"
+    },
+    "focus": {
+      "ring": "#1B64DA"
+    }
+  }
+}

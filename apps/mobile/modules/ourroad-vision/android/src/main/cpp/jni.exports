@@ -1,0 +1,6 @@
+{
+    global:
+        Java_expo_modules_ourroadvision_OurRoadVisionModule_*;
+    local:
+        *;
+};

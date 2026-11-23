@@ -1,0 +1,1 @@
+CREATE INDEX "ped_node_special_ix" ON "core"."ped_node" USING btree ("id") WHERE "core"."ped_node"."node_kind" <> 'PLAIN';

@@ -1,0 +1,29 @@
+[project]
+name = "modu-satellite"
+version = "0.0.0"
+description = "모두의 길 위성 배치(Landsat 8·9 LST, Sentinel-2 NDVI, Copernicus DEM)"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "numpy>=2.3",
+  "pillow>=12",
+  "pyproj>=3.7",
+  "psycopg[binary]>=3.2",
+  "rasterio>=1.4",
+]
+
+[project.scripts]
+modu-satellite = "satellite.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["uv_build>=0.11.9,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "satellite"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

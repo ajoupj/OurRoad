@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "id": "yolox-tiny-bus-route",
+  "kind": "yolox",
+  "model": "model.onnx",
+  "input_name": "images",
+  "input_size": [
+    256,
+    416
+  ],
+  "output_names": [
+    "output"
+  ],
+  "labels": [
+    "route_number"
+  ],
+  "precision": "FP32",
+  "source_checkpoint": "D:\\space\\mobility-ai\\models\\onnx\\yolox-tiny-bus-route\\last_model.pth",
+  "source_sha256": "f2711e55bec797cc26787fe7770920fd2c9f2d05d89cbb7861966bee52eee12d",
+  "model_sha256": "991b4a69fcc57668fc0436400183ead82307fc662fc8c174254572246bf45024",
+  "source_commit": "6ddff4824372906469a7fae2dc3206c7aa4bbaee",
+  "training_executed": true,
+  "trained_epoch": 60,
+  "training_config": {
+    "architecture": "YOLOX-Tiny",
+    "depth": 0.33,
+    "width": 0.375,
+    "num_classes": 1,
+    "class_names": [
+      "route_number"
+    ],
+    "input_size": [
+      416,
+      256
+    ],
+    "landscape_input_size": [
+      288,
+      416
+    ],
+    "aspect_aware": true,
+    "epochs": 60,
+    "batch_size": 4,
+    "device": "cpu",
+    "seed": 42,
+    "source_commit": "6ddff4824372906469a7fae2dc3206c7aa4bbaee",
+    "optimizer": "AdamW",
+    "backbone_lr": 1e-05,
+    "head_lr": 0.0001,
+    "day_training_repeat_per_epoch": 4,
+    "selection_metric": "mean of old-video AP and six-photo daytime-holdout AP"
+  },
+  "checkpoint_metrics": {
+    "old_validation": {
+      "AP": 0.4830006957938197,
+      "AP50": 0.8248222183157237,
+      "AP75": 0.5586646283892417,
+      "detections": 297
+    },
+    "day_validation": {
+      "AP": 0.508019801980198,
+      "AP50": 1.0,
+      "AP75": 0.2524752475247525,
+      "detections": 16
+    },
+    "balanced_AP": 0.4955102488870089
+  },
+  "checkpoint_metrics_verification": "Recorded by the supplied training checkpoint; not independently re-evaluated here.",
+  "preprocessing": {
+    "layout": "NCHW",
+    "dtype": "float32",
+    "color_order": "BGR",
+    "scale": 1.0,
+    "padding": 114,
+    "placement": "top-left",
+    "resize": "INTER_LINEAR"
+  },
+  "output_format": "decoded_cxcywh_objectness_class_probabilities",
+  "output_shape": [
+    1,
+    2184,
+    6
+  ],
+  "postprocessing": {
+    "nms_iou_convention": "continuous",
+    "nms_iou_threshold": 0.65
+  },
+  "opset": 11,
+  "scope": "Trained one-class bus route-number-region detector. Recognition uses a separate CTC model. Deployment accuracy unverified.",
+  "validation": {
+    "onnx_checker": "passed",
+    "torch_ort_allclose": "passed",
+    "rtol": 0.001,
+    "atol": 0.002,
+    "input_seed": 20261118,
+    "cases": [
+      {
+        "name": "deterministic_bgr_0_255",
+        "passed": true,
+        "max_absolute_error": 0.012939453125,
+        "mean_absolute_error": 0.00010954425331420351
+      },
+      {
+        "name": "real_bus_image_bgr_top_left_letterbox",
+        "passed": true,
+        "max_absolute_error": 2.91015625,
+        "mean_absolute_error": 0.0064471014847149385
+      }
+    ],
+    "torch_version": "2.7.1+cu126",
+    "onnx_version": "1.23.2",
+    "onnxruntime_version": "1.31.1"
+  },
+  "sample": {
+    "path": "D:\\space\\mobility-ai\\data\\raw\\bus_route\\commons\\images\\commons_196564207.jpg",
+    "sha256": "fc8d19a746ec14a678684a81a590805bcc9569b3974a7a1c74af990904c4d4ed",
+    "width": 4392,
+    "height": 2928,
+    "purpose": "conversion parity and engine inference smoke; not an accuracy evaluation"
+  },
+  "provided_training_script_sha256": "39695537f6cbb73bd253f878857b1f369721114dc79ad5a3d9262ad23fd8b58a"
+}

@@ -1,0 +1,4 @@
+record_id,surveyed_at,surveyor_code,lat,lng,end_lat,end_lng,point_kind,passable,stairs_present,step_count,kerb_height_cm,slope_pct,cross_slope_pct,effective_width_m,tactile_paving,surface,discontinuity,construction_until,stop_station_id,stop_has_shelter,stop_has_bis_display,stop_has_audio_guide,stop_tactile_to_board,stop_boarding_space_ok,photo_ref,note
+A-001,2026-11-10T10:30:00+09:00,S01,37.26360,127.02860,37.26420,127.02860,SEGMENT,true,false,,,2.5,1.0,1.8,PRESENT,PAVED_SMOOTH,false,,,,,,,,,예시 행 — 실제 조사 때 지우세요
+A-002,2026-11-10T10:45:00+09:00,S01,37.26420,127.02870,,,CROSSING,true,,,1.5,,,,DAMAGED,,,,,,,,,,,
+A-003,2026-11-10T11:00:00+09:00,S02,37.26450,127.02900,,,BUS_STOP,,,,,,,,,,,,200000000,true,true,false,ABSENT,true,,

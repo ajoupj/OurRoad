@@ -1,0 +1,116 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          127.0286,
+          37.2636
+        ]
+      },
+      "properties": {
+        "record_id": "A-001",
+        "surveyed_at": "2026-11-10T10:30:00+09:00",
+        "surveyor_code": "S01",
+        "end_lat": "37.26420",
+        "end_lng": "127.02860",
+        "point_kind": "SEGMENT",
+        "passable": "true",
+        "stairs_present": "false",
+        "step_count": null,
+        "kerb_height_cm": null,
+        "slope_pct": "2.5",
+        "cross_slope_pct": "1.0",
+        "effective_width_m": "1.8",
+        "tactile_paving": "PRESENT",
+        "surface": "PAVED_SMOOTH",
+        "discontinuity": "false",
+        "construction_until": null,
+        "stop_station_id": null,
+        "stop_has_shelter": null,
+        "stop_has_bis_display": null,
+        "stop_has_audio_guide": null,
+        "stop_tactile_to_board": null,
+        "stop_boarding_space_ok": null,
+        "photo_ref": null,
+        "note": "예시 행 — 실제 조사 때 지우세요"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          127.0287,
+          37.2642
+        ]
+      },
+      "properties": {
+        "record_id": "A-002",
+        "surveyed_at": "2026-11-10T10:45:00+09:00",
+        "surveyor_code": "S01",
+        "end_lat": null,
+        "end_lng": null,
+        "point_kind": "CROSSING",
+        "passable": "true",
+        "stairs_present": null,
+        "step_count": null,
+        "kerb_height_cm": "1.5",
+        "slope_pct": null,
+        "cross_slope_pct": null,
+        "effective_width_m": null,
+        "tactile_paving": "DAMAGED",
+        "surface": null,
+        "discontinuity": null,
+        "construction_until": null,
+        "stop_station_id": null,
+        "stop_has_shelter": null,
+        "stop_has_bis_display": null,
+        "stop_has_audio_guide": null,
+        "stop_tactile_to_board": null,
+        "stop_boarding_space_ok": null,
+        "photo_ref": null,
+        "note": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          127.029,
+          37.2645
+        ]
+      },
+      "properties": {
+        "record_id": "A-003",
+        "surveyed_at": "2026-11-10T11:00:00+09:00",
+        "surveyor_code": "S02",
+        "end_lat": null,
+        "end_lng": null,
+        "point_kind": "BUS_STOP",
+        "passable": null,
+        "stairs_present": null,
+        "step_count": null,
+        "kerb_height_cm": null,
+        "slope_pct": null,
+        "cross_slope_pct": null,
+        "effective_width_m": null,
+        "tactile_paving": null,
+        "surface": null,
+        "discontinuity": null,
+        "construction_until": null,
+        "stop_station_id": "200000000",
+        "stop_has_shelter": "true",
+        "stop_has_bis_display": "true",
+        "stop_has_audio_guide": "false",
+        "stop_tactile_to_board": "ABSENT",
+        "stop_boarding_space_ok": "true",
+        "photo_ref": null,
+        "note": null
+      }
+    }
+  ]
+}
