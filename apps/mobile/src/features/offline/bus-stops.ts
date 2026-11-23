@@ -30,15 +30,38 @@ export function isBoardingStop(name: string): boolean {
   return !name.trimEnd().endsWith('(미정차)');
 }
 
-export function nearbyStoredBusStops(center: LatLng): NearbyBusStop[] {
+type StopIdentity = Pick<NearbyBusStop, 'name' | 'mobile_no'>;
+
+const normalizeStopQuery = (value: string) =>
+  value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s.·()-]/g, '');
+
+export function busStopQuery(keyword: string) {
+  const query = normalizeStopQuery(keyword);
+  const isNumber = /^\d+$/.test(query);
+  const code = query.padStart(5, '0');
+  const matches = ({ name, mobile_no }: StopIdentity) =>
+    isNumber
+      ? !!mobile_no && normalizeStopQuery(mobile_no).padStart(5, '0') === code
+      : !!query && normalizeStopQuery(name).includes(query);
+  return { isNumber, matches };
+}
+
+function findStoredBusStops(
+  center: LatLng,
+  maxDistance: number,
+  matches?: (stop: StopIdentity) => boolean,
+): NearbyBusStop[] {
   const frame = localFrame(center);
   const nearby: { item: NearbyBusStop; distance: number }[] = [];
   for (const [station_id, name, lat, lng, mobile_no, routeNumbers] of rows) {
-    if (!isBoardingStop(name)) continue;
+    if (!isBoardingStop(name) || (matches && !matches({ name, mobile_no }))) continue;
     const position = correctedBusStopPosition(station_id, mobile_no, lat, lng) ?? { lat, lng };
     const { x, y } = frame.toXY(position);
     const distance = Math.hypot(x, y);
-    if (distance > BUS_STOP_RADIUS_M) continue;
+    if (distance > maxDistance) continue;
     nearby.push({
       distance,
       item: {
@@ -56,4 +79,15 @@ export function nearbyStoredBusStops(center: LatLng): NearbyBusStop[] {
     .sort((a, b) => a.distance - b.distance)
     .slice(0, 20)
     .map(({ item }) => item);
+}
+
+export function nearbyStoredBusStops(center: LatLng): NearbyBusStop[] {
+  return findStoredBusStops(center, BUS_STOP_RADIUS_M);
+}
+
+export function searchStoredBusStops(
+  center: LatLng,
+  matches: (stop: StopIdentity) => boolean,
+): NearbyBusStop[] {
+  return findStoredBusStops(center, Infinity, matches);
 }

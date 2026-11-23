@@ -37,17 +37,6 @@ export function distanceText(m: number): { screen: string; speech: string } {
   return { screen: t('map.dist.km', { v }), speech: tSpeech('map.dist.km', { v }) };
 }
 
-export function rowText(name: string, from: Point, to: Point, meters?: number) {
-  const d = direction(from, to);
-  const dist = distanceText(meters ?? distanceM(from, to));
-  const dir = t(`map.dir.${d}`);
-  if (d === 'HERE') return { screen: `${name}, ${dir}`, speech: `${name}, ${dir}` };
-  return {
-    screen: t('map.list.row', { name, dir, dist: dist.screen }),
-    speech: tSpeech('map.list.row', { name, dir, dist: dist.speech }),
-  };
-}
-
 export function rowParts(name: string, from: Point, to: Point, meters?: number) {
   const d = direction(from, to);
   const dir = t(`map.dir.${d}`);

@@ -31,14 +31,17 @@ export function createLocationBuffer() {
 
 export type LocationBuffer = ReturnType<typeof createLocationBuffer>;
 
-export async function watchReportLocation(buffer: LocationBuffer): Promise<() => void> {
+export async function watchReportLocation(
+  buffer: LocationBuffer,
+  signal: AbortSignal,
+): Promise<void> {
   try {
     const perm = await Location.getForegroundPermissionsAsync();
-    if (perm.status !== 'granted') return () => undefined;
+    if (signal.aborted || perm.status !== 'granted') return;
     const sub = await watchPosition(
       { accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 0 },
       (p) => {
-        if (typeof p.coords.accuracy !== 'number') return;
+        if (signal.aborted || typeof p.coords.accuracy !== 'number') return;
         buffer.push({
           t: p.timestamp,
           lat: p.coords.latitude,
@@ -47,15 +50,17 @@ export async function watchReportLocation(buffer: LocationBuffer): Promise<() =>
         });
       },
     );
-    return () => sub.remove();
+    if (signal.aborted) sub.remove();
+    else signal.addEventListener('abort', () => sub.remove(), { once: true });
   } catch {
-    return () => undefined;
+    // The captured photo can still use a location picked by the user.
   }
 }
 
 export async function freshFix(
   buffer: LocationBuffer,
   shotAt: number,
+  signal: AbortSignal,
   timeoutMs = 5_000,
 ): Promise<ReportLocation | null> {
   const have = buffer.best(shotAt);
@@ -63,7 +68,7 @@ export async function freshFix(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const perm = await Location.getForegroundPermissionsAsync();
-    if (perm.status !== 'granted') return null;
+    if (signal.aborted || perm.status !== 'granted') return null;
     const p = await Promise.race([
       Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
@@ -74,7 +79,7 @@ export async function freshFix(
         timer = setTimeout(() => r(null), timeoutMs);
       }),
     ]);
-    if (!p || typeof p.coords.accuracy !== 'number') return null;
+    if (signal.aborted || !p || typeof p.coords.accuracy !== 'number') return null;
     buffer.push({
       t: p.timestamp,
       lat: p.coords.latitude,

@@ -58,7 +58,7 @@ import { openTripPlanner, useTripSwap } from '../../src/features/search/trip-nav
 import {
   localDay,
   tiredActive,
-  useSettings,
+  useRoutingSettings,
   withExtraConstraints,
 } from '../../src/features/settings/index.ts';
 import { announce, useScreenReaderEnabled } from '../../src/platform/a11y.ts';
@@ -68,6 +68,7 @@ import { floatSurface } from '../../src/ui/float.ts';
 import { GuidanceModal, MAP_FILL } from '../../src/ui/Guidance.tsx';
 import { Icon, type IconName } from '../../src/ui/Icon.tsx';
 import { Sheet } from '../../src/ui/Sheet.tsx';
+import { radioGroupKeys } from '../../src/ui/web-choice-keys.ts';
 
 const FACILITY_SHEET_RATIO = 0.55;
 const FOCUS_BOX_DEG = 0.0013;
@@ -90,7 +91,7 @@ type Load =
 export default function RouteResult() {
   const { origin, destination, companion } = useTrip();
   const { swap, swapping } = useTripSwap();
-  const { settings } = useSettings();
+  const settings = useRoutingSettings();
   const screenReader = useScreenReaderEnabled();
   const { selectedRank } = useRouteSession();
   const large = useIsLargeLayout();
@@ -402,6 +403,7 @@ export default function RouteResult() {
           accessibilityRole="radiogroup"
           accessibilityLabel={selectedSummary.speech}
           accessibilityLiveRegion="polite"
+          {...radioGroupKeys}
         >
           {large ? (
             routeCard(selected)
@@ -574,7 +576,9 @@ export default function RouteResult() {
           <View
             style={{
               flexDirection: 'row',
+              flexWrap: 'wrap',
               alignItems: 'center',
+              justifyContent: 'space-between',
               gap: space['2'],
               paddingHorizontal: space['2'],
               paddingTop: space['1'],
@@ -608,25 +612,26 @@ export default function RouteResult() {
                 onPress={() => openTripPlanner('transit')}
               />
             </View>
-            <View style={{ flex: 1 }} />
-            <IconAction
-              testID="route-applied"
-              icon="tune-variant"
-              label={`${applied}, ${t('route.applied.change')}`}
-              count={constraints.length}
-              onPress={() => router.push('/onboarding/conditions?mode=edit')}
-            />
-            <IconAction
-              testID="route-companion"
-              icon="account-multiple-plus-outline"
-              label={
-                companion.length
-                  ? `${t('route.companion.count', { n: companion.length })}, ${t('route.companion.detail')}`
-                  : `${t('route.companion')}, ${t('route.companion.detail')}`
-              }
-              count={companion.length}
-              onPress={() => router.push('/routes/companion')}
-            />
+            <View style={{ flexDirection: 'row', gap: space['2'], marginLeft: 'auto' }}>
+              <IconAction
+                testID="route-applied"
+                icon="tune-variant"
+                label={`${applied}, ${t('route.applied.change')}`}
+                count={constraints.length}
+                onPress={() => router.push('/onboarding/conditions?mode=edit')}
+              />
+              <IconAction
+                testID="route-companion"
+                icon="account-multiple-plus-outline"
+                label={
+                  companion.length
+                    ? `${t('route.companion.count', { n: companion.length })}, ${t('route.companion.detail')}`
+                    : `${t('route.companion')}, ${t('route.companion.detail')}`
+                }
+                count={companion.length}
+                onPress={() => router.push('/routes/companion')}
+              />
+            </View>
           </View>
         </View>
       </SafeAreaView>

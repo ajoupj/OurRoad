@@ -2,8 +2,8 @@ import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, space, typeRole } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
 import { CameraView } from 'expo-camera';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo,
   Image,
@@ -42,16 +42,28 @@ export default function ReportCamera() {
   const screenReader = useScreenReaderEnabled();
   const camera = useRef<CameraView>(null);
   const buffer = useMemo(() => createLocationBuffer(), []);
-  const [busy, setBusy] = useState<'shot' | 'send' | null>(null);
+  const [takingPhoto, setTakingPhoto] = useState(false);
+  const busy = takingPhoto || draft.sending;
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const announced = useRef(false);
 
-  useEffect(() => {
-    let stop: () => void = () => undefined;
-    void watchReportLocation(buffer).then((s) => (stop = s));
-    return () => stop();
-  }, [buffer]);
+  const screen = useRef<AbortController | null>(null);
+  const photoRequest = useRef<AbortSignal | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const scope = new AbortController();
+      screen.current = scope;
+      setTakingPhoto(false);
+      void watchReportLocation(buffer, scope.signal);
+      return () => {
+        scope.abort();
+        screen.current = null;
+        photoRequest.current = null;
+      };
+    }, [buffer]),
+  );
 
   const granted = permission?.granted === true;
   const reviewing = draft.photoUri !== null;
@@ -67,89 +79,117 @@ export default function ReportCamera() {
     if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
   }, [reviewing, granted]);
 
-  const close = () => (router.canGoBack() ? router.back() : router.replace('/map'));
+  const close = () => {
+    screen.current?.abort();
+    if (router.canGoBack()) router.back();
+    else router.replace('/map');
+  };
 
-  async function accept(rawUri: string, size: { width: number; height: number }, shotAt: number) {
-    const uri = await preparePhoto(rawUri, size);
-    const location = await freshFix(buffer, shotAt);
-    reportDraft.update({ photoUri: uri, shotAt: new Date(shotAt).toISOString(), location });
-    announce(t('report.camera.shot'));
-    if (needsLocationCheck(location)) router.push('/report/location');
+  const canEdit = () =>
+    screen.current?.signal.aborted === false &&
+    !photoRequest.current &&
+    !reportDraft.getState().sending;
+
+  function showError(message: string) {
+    if (screen.current?.signal.aborted !== false) return;
+    setError(message);
+    announce(message);
   }
 
-  async function shoot() {
-    if (!camera.current || busy) return;
-    setBusy('shot');
+  async function capture(
+    readPhoto: () => Promise<{ uri: string; width: number; height: number }>,
+    errorMessage: string,
+  ) {
+    const signal = screen.current?.signal;
+    if (!signal || !canEdit()) return;
+    photoRequest.current = signal;
+    setTakingPhoto(true);
     setError(null);
+    const draftId = reportDraft.getState().clientReportId;
     try {
-      const pic = await camera.current.takePictureAsync({ quality: 0.9, exif: false });
-      await accept(pic.uri, { width: pic.width, height: pic.height }, Date.now());
+      const photo = await readPhoto();
+      if (signal.aborted) return;
+      const shotAt = Date.now();
+      const uri = await preparePhoto(photo.uri, photo);
+      if (signal.aborted) return;
+      const location = await freshFix(buffer, shotAt, signal);
+      if (signal.aborted || reportDraft.getState().clientReportId !== draftId) return;
+      reportDraft.update({ photoUri: uri, shotAt: new Date(shotAt).toISOString(), location });
+      announce(t('report.camera.shot'));
+      if (needsLocationCheck(location)) router.push('/report/location');
     } catch {
-      setError(t('report.camera.failed'));
-      announce(t('report.camera.failed'));
+      if (!signal.aborted) showError(errorMessage);
     } finally {
-      setBusy(null);
+      if (photoRequest.current === signal) {
+        photoRequest.current = null;
+        if (!signal.aborted) setTakingPhoto(false);
+      }
     }
   }
 
-  async function pickedFile(rawUri: string, size: { width: number; height: number }) {
-    if (busy) return;
-    setBusy('shot');
-    setError(null);
-    try {
-      await accept(rawUri, size, Date.now());
-    } catch {
-      setError(t('report.camera.file_failed'));
-      announce(t('report.camera.file_failed'));
-    } finally {
-      setBusy(null);
+  function shoot() {
+    const view = camera.current;
+    if (view) {
+      void capture(
+        () => view.takePictureAsync({ quality: 0.9, exif: false }),
+        t('report.camera.failed'),
+      );
     }
+  }
+
+  function fixLocation() {
+    if (canEdit()) router.push('/report/location');
   }
 
   async function submit() {
     const d = reportDraft.getState();
-    if (!d.photoUri || busy) return;
-    if (needsLocationCheck(d.location) && !d.location) {
-      router.push('/report/location');
+    const signal = screen.current?.signal;
+    if (!signal || !canEdit() || !d.photoUri) return;
+    if (!d.location) {
+      fixLocation();
       return;
     }
-    setBusy('send');
+    reportDraft.update({ sending: true });
     setError(null);
-    const meta = buildMeta(d);
-    const r = await sendReport(meta, d.photoUri);
-    if (r.kind === 'offline') {
-      try {
-        await outbox.add(meta, d.photoUri);
-      } catch {
-        const message = t('report.error.failed');
-        setError(message);
-        announce(message);
+    try {
+      const meta = buildMeta(d);
+      const result = await sendReport(meta, d.photoUri);
+      if (result.kind === 'offline') await outbox.add(meta, d.photoUri);
+      const sameDraft = reportDraft.getState().clientReportId === d.clientReportId;
+      if (!sameDraft) return;
+
+      if (result.kind === 'ok' || result.kind === 'offline') {
+        reportDraft.reset();
+        if (signal.aborted) return;
+        if (result.kind === 'offline') {
+          announce(t('report.outbox.queued'));
+          router.replace('/map');
+        } else {
+          const { report_id, public_code } = result.report;
+          router.replace(`/report/result/${report_id}?code=${public_code}`);
+        }
         return;
-      } finally {
-        setBusy(null);
       }
-      announce(t('report.outbox.queued'));
-      reportDraft.reset();
-      router.replace('/map');
-      return;
+      if (!signal.aborted) {
+        showError(
+          t(
+            result.kind === 'daily_limit'
+              ? 'report.error.daily_limit'
+              : result.kind === 'out_of_area'
+                ? 'report.error.out_of_area'
+                : result.kind === 'photo'
+                  ? 'report.error.photo'
+                  : 'report.error.failed',
+          ),
+        );
+      }
+    } catch {
+      if (!signal.aborted) showError(t('report.error.failed'));
+    } finally {
+      if (reportDraft.getState().clientReportId === d.clientReportId) {
+        reportDraft.update({ sending: false });
+      }
     }
-    setBusy(null);
-    if (r.kind === 'ok') {
-      reportDraft.reset();
-      router.replace(`/report/result/${r.report.report_id}?code=${r.report.public_code}`);
-      return;
-    }
-    const msg = t(
-      r.kind === 'daily_limit'
-        ? 'report.error.daily_limit'
-        : r.kind === 'out_of_area'
-          ? 'report.error.out_of_area'
-          : r.kind === 'photo'
-            ? 'report.error.photo'
-            : 'report.error.failed',
-    );
-    setError(msg);
-    announce(msg);
   }
 
   if (!web && !permission && !reviewing) {
@@ -170,7 +210,7 @@ export default function ReportCamera() {
         variant={HAS_PHOTO_FILE_FALLBACK ? 'secondary' : 'primary'}
         label={t('perm.camera.retry')}
         busy={requesting}
-        disabled={busy !== null}
+        disabled={busy}
         onPress={() => void request()}
       />
     ) : null;
@@ -192,12 +232,11 @@ export default function ReportCamera() {
           alert={!waiting}
         />
         <PhotoFileButton
-          disabled={busy !== null}
-          onPicked={(uri, size) => void pickedFile(uri, size)}
-          onError={() => {
-            setError(t('report.camera.file_failed'));
-            announce(t('report.camera.file_failed'));
-          }}
+          disabled={busy}
+          onPicked={(uri, size) =>
+            void capture(async () => ({ uri, ...size }), t('report.camera.file_failed'))
+          }
+          onError={() => showError(t('report.camera.file_failed'))}
         />
         {web ? null : errorNotice}
         {web ? null : retry}
@@ -278,11 +317,11 @@ export default function ReportCamera() {
               testID="shutter"
               accessibilityRole="button"
               accessibilityLabel={t('report.camera.shutter')}
-              accessibilityState={{ busy: busy === 'shot', disabled: busy !== null }}
-              aria-busy={busy === 'shot'}
-              aria-disabled={busy !== null}
-              disabled={busy !== null}
-              onPress={() => void shoot()}
+              accessibilityState={{ busy: takingPhoto, disabled: busy }}
+              aria-busy={takingPhoto}
+              aria-disabled={busy}
+              disabled={busy}
+              onPress={shoot}
               style={{
                 width: SHUTTER_SIZE,
                 height: SHUTTER_SIZE,
@@ -347,7 +386,8 @@ export default function ReportCamera() {
             variant="secondary"
             testID="fix-location"
             label={t('report.location.fix')}
-            onPress={() => router.push('/report/location')}
+            disabled={busy}
+            onPress={fixLocation}
           />
         </View>
         <View style={{ gap: space['1'] }}>
@@ -355,7 +395,10 @@ export default function ReportCamera() {
           <TextInput
             testID="report-note"
             value={draft.note}
-            onChangeText={(note) => reportDraft.update({ note })}
+            editable={!busy}
+            onChangeText={(note) => {
+              if (canEdit()) reportDraft.update({ note });
+            }}
             maxLength={300}
             multiline
             accessibilityLabel={t('report.note.add')}
@@ -377,14 +420,18 @@ export default function ReportCamera() {
           testID="report-submit"
           label={t('report.submit')}
           labelSuffix={t('report.reflect_after_check')}
-          busy={busy === 'send'}
+          busy={draft.sending}
+          disabled={takingPhoto}
           onPress={() => void submit()}
         />
         <Button
           variant="secondary"
           testID="report-retake"
           label={t('report.retake')}
-          onPress={() => reportDraft.update({ photoUri: null, shotAt: null, location: null })}
+          disabled={busy}
+          onPress={() => {
+            if (canEdit()) reportDraft.update({ photoUri: null, shotAt: null, location: null });
+          }}
         />
       </ScrollView>
     </SafeAreaView>

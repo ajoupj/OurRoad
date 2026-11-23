@@ -1,8 +1,8 @@
 import {
   FACILITY_NEARBY_RADIUS,
+  FacilityInterest,
   type EnvTilesMetaResponse,
   type FacilitiesNearbyResponse,
-  type FacilityInterest,
   type StationsNearbyResponse,
 } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
@@ -11,7 +11,7 @@ import { DEFAULT_MAP_CENTER } from '@modu/ui/map';
 import { AppText, Button } from '@modu/ui/native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, Linking, Pressable, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { servingRouteSummary } from '../../../src/features/bus/serving-routes.ts';
 import { isUnverified, statusText, typeName } from '../../../src/features/facilities/present.ts';
@@ -72,11 +72,10 @@ export default function NearbyList() {
   const { items: favorites } = useFavorites();
   const layers = useMemo(() => envLayers(settings?.preferences ?? []), [settings?.preferences]);
   const { focus, filter } = useLocalSearchParams<{ focus?: string; filter?: string }>();
-  const all = settings?.facility_interests ?? [];
-  const interests =
-    focus && (all as string[]).includes(focus) ? all.filter((i) => i === focus) : all;
-  const wantStops = interests.includes('BUS_STOP') || focus === 'BUS_STOP' || filter === 'stops';
-  const facInterests = interests.filter((i): i is FacilityInterest => i !== 'BUS_STOP');
+  const focusedInterest = FacilityInterest.options.find((interest) => interest === focus);
+  const interests = focusedInterest ? [focusedInterest] : (settings?.facility_interests ?? []);
+  const wantStops = interests.includes('BUS_STOP') || filter === 'stops';
+  const facInterests = interests.filter((i) => i !== 'BUS_STOP');
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
   const point: Point | null = fix ? { lat: fix.lat, lng: fix.lng } : null;
   const pointRevision = here.kind === 'locating' ? (here.previousAttempt ?? 0) : locateAttempt;
@@ -122,7 +121,7 @@ export default function NearbyList() {
   );
 
   const [stations] = useLoad<StationsNearbyResponse>(
-    pointKey ? `stn:${pointKey}` : null,
+    pointKey && !focusedInterest ? `stn:${pointKey}` : null,
     () => fetchNearbyStations(point!),
     pointRevision,
   );
@@ -141,17 +140,15 @@ export default function NearbyList() {
     tripStore.setField('destination', { kind: 'place', name, lat, lng });
     router.push('/routes');
   };
-  const needLocation =
-    here.kind === 'denied' || here.kind === 'unavailable' ? (
-      <View style={{ gap: space['2'] }}>
-        <AppText tone="ink.600">{t('map.list.need_location')}</AppText>
-        <Button
-          variant="secondary"
-          label={t('map.location.open_settings')}
-          onPress={() => void Linking.openSettings()}
-        />
-      </View>
-    ) : null;
+  const needLocation = here.kind === 'denied' || here.kind === 'unavailable';
+  const locationIssue =
+    here.kind === 'denied'
+      ? Platform.OS === 'web'
+        ? 'map.list.web_permission'
+        : 'map.list.need_location'
+      : here.kind === 'unavailable' && here.reason === 'services-disabled'
+        ? 'map.location.services_disabled'
+        : 'map.location.unavailable';
 
   const groups: Group[] = [
     ...(favorites.length > 0 ? (['favorites'] as const) : []),
@@ -207,7 +204,16 @@ export default function NearbyList() {
                 {t('map.list.here', { m: here.accuracyM ?? 0 })}
               </AppText>
             ) : (
-              needLocation
+              <View style={{ gap: space['2'] }}>
+                <AppText tone="ink.600">{t(locationIssue)}</AppText>
+                {Platform.OS !== 'web' ? (
+                  <Button
+                    variant="secondary"
+                    label={t('map.location.open_settings')}
+                    onPress={() => void Linking.openSettings()}
+                  />
+                ) : null}
+              </View>
             )}
           </View>
           <Pressable
@@ -348,9 +354,7 @@ export default function NearbyList() {
                         : 'map.facilities.coverage',
                     )}
                   </AppText>
-                ) : (
-                  needLocation
-                )}
+                ) : null}
                 <Button
                   testID="list-suwon-facilities"
                   variant="secondary"

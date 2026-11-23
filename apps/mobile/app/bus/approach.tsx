@@ -1,5 +1,4 @@
 import { t, tSpeech, type CopyKey } from '@modu/copy';
-import { boardBus } from '@modu/nav-core';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
 import { router } from 'expo-router';
@@ -7,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { fetchRouteStops } from '../../src/features/bus/api.ts';
 import { etaText, itinerary } from '../../src/features/bus/itinerary.ts';
+import { LOW_FLOOR_ARRIVAL_MAX_AGE_MS } from '../../src/features/bus/low-floor-plans.ts';
 import { approachScene, busWalks, routePath } from '../../src/features/bus/scene.ts';
 import { busSession, useBusSession } from '../../src/features/bus/session.ts';
 import { RouteBadge, SegmentBar, TripTimeline } from '../../src/features/bus/TripParts.tsx';
@@ -18,7 +18,12 @@ import {
 import { VoiceButton } from '../../src/features/device/VoiceButton.tsx';
 import type { VoiceCommand } from '../../src/features/device/voice-commands.ts';
 import { useHere } from '../../src/features/map/here.ts';
-import { displayOf, useSettings, wheelchairMode } from '../../src/features/settings/index.ts';
+import {
+  displayOf,
+  useRoutingSettings,
+  wheelchairMode,
+  withExtraConstraints,
+} from '../../src/features/settings/index.ts';
 import { guidanceOutput } from '../../src/guidance-output/index.ts';
 import { voiceAvailable } from '../../src/platform/voice.ts';
 import { MapView } from '../../src/features/map/MapView.tsx';
@@ -50,9 +55,10 @@ function ApproachLeg() {
   const [view, setView] = useState<BusWatchView | null>(null);
   const [now, setNow] = useState(0);
   const here = useHere(0);
-  const { origin, destination } = useTrip();
-  const { settings } = useSettings();
-  const lowFloorOnly = selectedLowFloor || wheelchairMode(settings);
+  const { origin, destination, companion } = useTrip();
+  const settings = useRoutingSettings();
+  const lowFloorOnly =
+    selectedLowFloor || wheelchairMode(settings && withExtraConstraints(settings, companion));
 
   useEffect(() => {
     if (!selected || boarded || (lowFloorOnly && selected.board_station.seq > 500)) return;
@@ -79,8 +85,10 @@ function ApproachLeg() {
   useEffect(() => {
     if (!selected) return;
     void fetchRouteStops(selected.route_id)
-      .then((s) => busSession.setStops(s))
-      .catch(() => busSession.setStops(null));
+      .then((s) => {
+        if (busSession.getState().selected === selected) busSession.setStops(s);
+      })
+      .catch(() => undefined);
   }, [selected]);
 
   const last = view?.last ?? null;
@@ -138,6 +146,15 @@ function ApproachLeg() {
 
   const status = view?.watch.state === 'STALE' ? 'STALE' : (last?.status ?? null);
   const first = last?.arrivals[0] ?? null;
+  const sourceAt = Date.parse(last?.source_time ?? last?.fetched_at ?? '');
+  const receivedAt = view?.receivedAt ?? 0;
+  const estimatedSourceAt = receivedAt - (last?.source_age_s ?? 0) * 1000;
+  const confirmedUntil =
+    status === 'OK' && last?.source_mode === 'live' && first?.low_floor === true
+      ? Math.min(estimatedSourceAt, Number.isFinite(sourceAt) ? sourceAt : estimatedSourceAt) +
+        LOW_FLOOR_ARRIVAL_MAX_AGE_MS
+      : 0;
+  const canBoard = !boarded && (!lowFloorOnly || now < confirmedUntil);
   const second = last?.arrivals[1] ?? null;
   const degraded = status !== null && status !== 'OK';
   const state = boarded ? 'BOARDED' : (view?.watch.state ?? null);
@@ -281,9 +298,9 @@ function ApproachLeg() {
         <Button
           testID="bus-board"
           label={t('bus.board_start')}
-          disabled={boarded || (lowFloorOnly && (status !== 'OK' || first?.low_floor !== true))}
+          disabled={!canBoard}
           onPress={() => {
-            if (view) setView({ ...view, watch: boardBus(view.watch) });
+            if (!canBoard || (lowFloorOnly && Date.now() >= confirmedUntil)) return;
             busSession.setRiding(true);
             announce(t('bus.boarded'));
             router.push('/bus/ride');

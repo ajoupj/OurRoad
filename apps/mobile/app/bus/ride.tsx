@@ -2,8 +2,8 @@ import type { RouteStopsResponse } from '@modu/contracts';
 import { t, tSpeech, type CopyKey } from '@modu/copy';
 import { space } from '@modu/ui';
 import { AppText, Button, ButtonRow } from '@modu/ui/native';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { router, useNavigation } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { fetchRouteStops } from '../../src/features/bus/api.ts';
 import { startRideSession, type RideSession, type RideView } from '../../src/features/bus/ride.ts';
@@ -40,8 +40,10 @@ export default function BusRide() {
 }
 
 function RideLeg() {
-  const { selected, full, leg, stops: cached } = useBusSession();
+  const navigation = useNavigation();
+  const { selected, full, leg, riding, stops: cached } = useBusSession();
   const next = hasNextLeg({ full, leg }) ? (full?.transfer ?? null) : null;
+  const [confirmed] = useState(riding);
   const [stops, setStops] = useState<RouteStopsResponse | null>(cached);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<RideView | null>(null);
@@ -51,28 +53,41 @@ function RideLeg() {
     lost: false,
   });
   const session = useRef<RideSession | null>(null);
+  const leaving = useRef(false);
   const { origin, destination } = useTrip();
   const { settings } = useSettings();
-  useEarphoneReplay(displayOf(settings).earphone_replay === true && selected !== null, () =>
-    guidanceOutput.replay(),
+  useEarphoneReplay(
+    confirmed && displayOf(settings).earphone_replay === true && selected !== null,
+    () => guidanceOutput.replay(),
   );
 
+  const clearBoarded = useCallback(() => {
+    const current = busSession.getState();
+    if (confirmed && current.riding && current.selected === selected) busSession.setRiding(false);
+  }, [confirmed, selected]);
+
   useEffect(() => {
-    if (stops || !selected) return;
+    const unsubscribe = navigation.addListener('removed', clearBoarded);
+    // Expo Router delivers the removal event after this screen unmounts.
+    return () => queueMicrotask(unsubscribe);
+  }, [navigation, clearBoarded]);
+
+  useEffect(() => {
+    if (!confirmed || stops || !selected || leaving.current) return;
     let alive = true;
     fetchRouteStops(selected.route_id)
       .then((s) => {
-        if (!alive) return;
+        if (!alive || leaving.current || busSession.getState().selected !== selected) return;
         busSession.setStops(s);
         setStops(s);
       })
       .catch(() => {
-        if (alive) setFailed(true);
+        if (alive && !leaving.current) setFailed(true);
       });
     return () => {
       alive = false;
     };
-  }, [stops, selected]);
+  }, [confirmed, stops, selected]);
 
   const usable =
     !!selected &&
@@ -82,7 +97,7 @@ function RideLeg() {
     selected.alight_station.seq > selected.board_station.seq;
 
   useEffect(() => {
-    if (!selected || !stops || !usable) return;
+    if (!confirmed || !selected || !stops || !usable || leaving.current) return;
     const s = startRideSession(
       { stops, boardSeq: selected.board_station.seq, alightSeq: selected.alight_station.seq },
       setView,
@@ -92,7 +107,7 @@ function RideLeg() {
       s.stop();
       session.current = null;
     };
-  }, [selected, stops, usable]);
+  }, [confirmed, selected, stops, usable]);
 
   const ride = view?.ride ?? null;
   const seqNow = ride && ride.along !== null ? ride.seqNow : null;
@@ -135,14 +150,25 @@ function RideLeg() {
   );
 
   const cancel = () => {
+    if (leaving.current) return;
+    leaving.current = true;
     session.current?.stop();
-    busSession.setRiding(false);
+    clearBoarded();
     if (router.canGoBack()) router.back();
     else router.replace('/bus/approach');
   };
   const end = () => {
-    session.current?.end();
-    busSession.setRiding(false);
+    if (leaving.current) return;
+    const active = session.current;
+    if (!active) {
+      leaving.current = true;
+      clearBoarded();
+      announce(t('bus.ride.ended'));
+      router.replace('/map');
+      return;
+    }
+    active.end();
+    clearBoarded();
     announce(next ? t('bus.ride.ended_transfer', { route: next.route_no }) : t('bus.ride.ended'));
   };
   const toTransfer = () => {
@@ -152,7 +178,7 @@ function RideLeg() {
   };
   const dismiss = (k: Dismissible) => setDismissed((d) => ({ ...d, [k]: true }));
 
-  if (!selected || failed || (stops && !usable)) {
+  if (!confirmed || !selected || failed || (stops && !usable)) {
     return (
       <Scaffold title={t('bus.ride.title')} backTo="/bus">
         <AppText testID="ride-error" accessibilityRole="alert">

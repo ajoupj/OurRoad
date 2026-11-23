@@ -30,17 +30,25 @@ export const MIN_FONT_WEIGHT = 400;
 export type ColorMode = 'standard' | 'high';
 export const HIGH_CONTRAST: Readonly<Record<string, string>> = TOKENS.colorHigh;
 let activeMode: ColorMode = 'standard';
-export function setColorMode(mode: ColorMode): void {
+let useCssColorVariables = false;
+export const contrastColorProperty = (path: string): string =>
+  `--modu-contrast-${path.replaceAll('.', '-')}`;
+export function setColorMode(mode: ColorMode, cssVariables = false): void {
   activeMode = mode;
+  useCssColorVariables = cssVariables;
 }
 export const colorMode = (): ColorMode => activeMode;
 
-export function colorAt(path: string): string {
+export function colorAt(path: string, literalMode?: ColorMode): string {
   let node: unknown = color;
   for (const part of path.split('.')) {
     node = (node as Record<string, unknown> | undefined)?.[part];
   }
   if (typeof node !== 'string') throw new Error(`color token not found: ${path}`);
-  if (activeMode === 'high') return HIGH_CONTRAST[path] ?? node;
+  const high = HIGH_CONTRAST[path];
+  if (!high) return node;
+  if (useCssColorVariables && literalMode === undefined)
+    return `var(${contrastColorProperty(path)}, ${node})`;
+  if ((literalMode ?? activeMode) === 'high') return high;
   return node;
 }

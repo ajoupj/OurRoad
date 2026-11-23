@@ -24,7 +24,7 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     slug: config.slug ?? 'modu-road',
     ...(releaseQa
       ? {
-          android: { ...config.android, package: 'life.ourroad.qa.release', versionCode: 16 },
+          android: { ...config.android, package: 'life.ourroad.qa.release', versionCode: 17 },
         }
       : {}),
     ...(qaMode === '1' ? { android: { ...config.android, package: 'life.ourroad.qa' } } : {}),

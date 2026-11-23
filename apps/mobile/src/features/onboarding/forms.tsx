@@ -27,6 +27,7 @@ import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { SectionCard, ToggleRow } from '../../ui/ListRow.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
 import { TileGrid, ToggleTile } from '../../ui/Tile.tsx';
+import { radioGroupKeys } from '../../ui/web-choice-keys.ts';
 import { INTEREST_ICON, INTEREST_ICON_TONE } from '../map/interest-icons.ts';
 import { levelName } from '../routes/level.ts';
 import { RouteLevelForm } from '../settings/RouteLevelForm.tsx';
@@ -96,6 +97,7 @@ export function AccessibilityForm({
         testID="text-scale"
         accessibilityRole="radiogroup"
         accessibilityLabel={t('settings.text_scale.title')}
+        {...radioGroupKeys}
         style={{ gap: space['2'] }}
       >
         <AppText variant="headline" accessibilityRole="header">

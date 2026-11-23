@@ -1,5 +1,7 @@
 #include <ourroad/VisionModel.hpp>
 
+#include "ParallelImageRows.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -274,15 +276,17 @@ cv::Mat prepareImage(const ModelConfig& config, const cv::Mat& image) {
                             cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
         cv::Mat normalized;
         resized.convertTo(normalized, CV_32FC3, 1.0 / 255.0);
-        for (int y = 0; y < normalized.rows; ++y) {
-            auto* row = normalized.ptr<cv::Vec3f>(y);
-            for (int x = 0; x < normalized.cols; ++x) {
-                for (int channel = 0; channel < 3; ++channel) {
-                    row[x][channel] = (row[x][channel] - config.inputMean[channel] / 255.0F) /
-                                      (config.inputStd[channel] / 255.0F);
+        detail::forImageRows(normalized.rows, [&](const cv::Range& rows) {
+            for (int y = rows.start; y < rows.end; ++y) {
+                auto* row = normalized.ptr<cv::Vec3f>(y);
+                for (int x = 0; x < normalized.cols; ++x) {
+                    for (int channel = 0; channel < 3; ++channel) {
+                        row[x][channel] = (row[x][channel] - config.inputMean[channel] / 255.0F) /
+                                          (config.inputStd[channel] / 255.0F);
+                    }
                 }
             }
-        }
+        });
         cv::Mat canvas(geometry.padded, CV_32FC3, cv::Scalar(0, 0, 0));
         normalized.copyTo(canvas(cv::Rect(0, 0, geometry.resized.width, geometry.resized.height)));
         return cv::dnn::blobFromImage(canvas, 1.0, canvas.size(), {}, false, false, CV_32F);

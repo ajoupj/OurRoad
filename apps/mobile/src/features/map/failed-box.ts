@@ -1,9 +1,9 @@
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 export function failedBox(style?: StyleProp<ViewStyle>): ViewStyle {
-  const flat: ViewStyle = StyleSheet.flatten(style) ?? {};
-  if (typeof flat.height !== 'number') return { flex: 1, ...flat };
-  const { height, ...rest } = flat;
+  const mapped = mapBox(style);
+  if (typeof mapped.height !== 'number') return mapped;
+  const { height, ...rest } = mapped;
   return { ...rest, minHeight: height };
 }
 

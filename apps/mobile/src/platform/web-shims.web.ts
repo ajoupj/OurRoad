@@ -126,15 +126,18 @@ export function installWebShims(): void {
         return { action: 'dismissedAction' };
       }
     }
-    try {
-      await nav?.clipboard?.writeText(text);
-      announce(t('web.share_copied'));
-      webDialog.show(t('web.share_copied'));
-      return { action: 'sharedAction' };
-    } catch {
-      webDialog.show(t('web.share_failed'));
-      return { action: 'dismissedAction' };
+    if (nav?.clipboard?.writeText) {
+      try {
+        await nav.clipboard.writeText(text);
+        announce(t('web.share_copied'));
+        webDialog.show(t('web.share_copied'));
+        return { action: 'sharedAction' };
+      } catch {
+        // Offer manual copying if the browser blocks clipboard access.
+      }
     }
+    webDialog.show(t('web.share_failed'), text, undefined, { selectableMessage: true });
+    return { action: 'dismissedAction' };
   };
 }
 

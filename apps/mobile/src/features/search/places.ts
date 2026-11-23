@@ -25,15 +25,17 @@ export async function searchPlaces(
   q: string,
   near?: LatLng,
   client: ApiClient = api,
+  signal?: AbortSignal,
 ): Promise<{ items: Place[]; offline: boolean }> {
   const body = near ? { q: q.trim(), lat: near.lat, lng: near.lng } : { q: q.trim() };
   return withOfflineFallback<{ items: Place[]; offline: boolean }>(
     async () => {
-      const res = await client.post('/v1/places/search', body, PlaceSearchResponse);
+      const res = await client.post('/v1/places/search', body, PlaceSearchResponse, signal);
       return { items: res.items, offline: false };
     },
     () => ({ items: searchOfflinePlaces(q, near), offline: true }),
     client === api,
+    signal,
   );
 }
 

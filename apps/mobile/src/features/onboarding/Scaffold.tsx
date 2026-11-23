@@ -18,6 +18,7 @@ export interface ScaffoldProps {
   children: ReactNode;
   footer?: ReactNode;
   backTo?: Href;
+  onBack?: () => void;
   surface?: 'bg' | 'card';
   titleAction?: ReactNode;
 }
@@ -32,6 +33,7 @@ export function Scaffold({
   children,
   footer,
   backTo,
+  onBack,
   surface = 'bg',
   titleAction,
 }: ScaffoldProps) {
@@ -48,7 +50,7 @@ export function Scaffold({
       }}
     >
       <ScrollView contentContainerStyle={{ padding: space['5'], gap: space['4'] }}>
-        {backTo ? <BackButton testID="screen-back" fallback={backTo} /> : null}
+        {backTo ? <BackButton testID="screen-back" fallback={backTo} onPress={onBack} /> : null}
         {header}
         {step ? <StepBar step={step} /> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>

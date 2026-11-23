@@ -8,6 +8,7 @@ export function FloatButton(props: {
   icon: IconName;
   iconTone?: string;
   label: string;
+  iconOnly?: boolean;
   onPress: () => void;
   busy?: boolean;
   accessibilityLabel?: string;
@@ -24,7 +25,7 @@ export function FloatButton(props: {
       style={({ pressed }) => ({
         ...pill(size['touch-min-android-dp']),
         minWidth: size['touch-min-android-dp'],
-        paddingHorizontal: space['3'],
+        paddingHorizontal: props.iconOnly ? 0 : space['3'],
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -33,9 +34,11 @@ export function FloatButton(props: {
       })}
     >
       <Icon name={props.icon} size={22} tone={props.iconTone ?? 'ink.900'} />
-      <AppText variant="label" scaleRole="compact" weight={600}>
-        {props.label}
-      </AppText>
+      {props.iconOnly ? null : (
+        <AppText variant="label" scaleRole="compact" weight={600}>
+          {props.label}
+        </AppText>
+      )}
     </Pressable>
   );
 }

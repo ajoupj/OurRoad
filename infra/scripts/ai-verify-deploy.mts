@@ -1,5 +1,6 @@
-import { createDecipheriv, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { openModelEnvelope } from './model-envelope.mjs';
 
 interface FileRef {
   url: string;
@@ -37,12 +38,8 @@ async function bytesOf(url: string): Promise<{ status: number; body: Buffer }> {
 }
 
 export function openOrrmod01(blob: Buffer, key: Buffer): Buffer | null {
-  if (blob.length < 37 || blob.subarray(0, 8).toString('latin1') !== 'ORRMOD01') return null;
   try {
-    const d = createDecipheriv('aes-256-gcm', key, blob.subarray(8, 20));
-    d.setAAD(blob.subarray(0, 8));
-    d.setAuthTag(blob.subarray(20, 36));
-    return Buffer.concat([d.update(blob.subarray(36)), d.final()]);
+    return openModelEnvelope(blob, key);
   } catch {
     return null;
   }

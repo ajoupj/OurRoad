@@ -1,6 +1,6 @@
 import { t } from '@modu/copy';
 import { Button, ButtonRow } from '@modu/ui/native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ConditionsForm, type ConditionsValue } from '../../src/features/onboarding/forms.tsx';
 import { ErrorLine, Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
@@ -9,7 +9,7 @@ import { routeLevelOf } from '../../src/features/settings/schema.ts';
 
 export default function ConditionsStep() {
   const edit = useLocalSearchParams<{ mode?: string }>().mode === 'edit';
-  const { value, set, commit } = useStepValue<ConditionsValue>(
+  const { value, set, commit, closeEdit, requestCloseEdit } = useStepValue<ConditionsValue>(
     edit,
     (s) => ({
       constraints: s.constraints,
@@ -32,7 +32,7 @@ export default function ConditionsStep() {
     },
   );
   const [error, setError] = useState(false);
-  if (!value) return null;
+  if (!value) return <Redirect href={edit ? '/(tabs)/settings' : '/onboarding/accessibility'} />;
 
   const save = async (then: () => void) => {
     try {
@@ -48,13 +48,11 @@ export default function ConditionsStep() {
     <Scaffold
       step={edit ? undefined : 2}
       title={t('onb.cond.title')}
+      backTo={edit ? '/(tabs)/settings' : undefined}
+      onBack={requestCloseEdit}
       footer={
         edit ? (
-          <Button
-            testID="save"
-            label={t('settings.save')}
-            onPress={() => void save(() => router.back())}
-          />
+          <Button testID="save" label={t('settings.save')} onPress={() => void save(closeEdit)} />
         ) : (
           <ButtonRow>
             <Button

@@ -64,6 +64,7 @@ async function getWithRetry(
   url: string,
   timeoutMs: number,
   beforeCall: () => Promise<void>,
+  mode: ArrivalSource['mode'],
 ): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     await beforeCall();
@@ -73,7 +74,7 @@ async function getWithRetry(
       return res;
     } catch (e) {
       const kind: FailKind = (e as Error).name === 'TimeoutError' ? 'timeout' : 'http';
-      if (attempt === 0) continue;
+      if (attempt === 0 && (kind === 'timeout' || mode === 'live')) continue;
       throw new ArrivalFetchError(kind);
     }
   }
@@ -146,6 +147,7 @@ export function createGbisArrivalSource(opts: {
       `${base}/busarrivalservice/v2/${op}?${params}`,
       timeoutMs,
       beforeCall,
+      'live',
     );
     const text = await res.text().catch(() => '');
     const reason = gatewayReasonCode(text);
@@ -267,33 +269,14 @@ export function createMockArrivalSource(opts: {
   const f = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 3_000;
 
-  async function once(url: string): Promise<Response> {
-    try {
-      return await f(url, { signal: AbortSignal.timeout(timeoutMs) });
-    } catch (e) {
-      throw new ArrivalFetchError((e as Error).name === 'TimeoutError' ? 'timeout' : 'http');
-    }
-  }
-
   return {
     mode: 'mock',
     async fetch(q, beforeCall) {
       const params = new URLSearchParams({ stationId: q.stationId, routeId: q.routeId });
       if (q.staOrder !== undefined) params.set('staOrder', String(q.staOrder));
       const url = `${base}/busarrival?${params}`;
-      let res: Response | null = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        await beforeCall();
-        try {
-          res = await once(url);
-          if (res.status >= 500 && attempt === 0) continue;
-          break;
-        } catch (e) {
-          if (attempt === 0 && e instanceof ArrivalFetchError && e.kind === 'timeout') continue;
-          throw e;
-        }
-      }
-      if (!res || !res.ok) throw new ArrivalFetchError('http');
+      const res = await getWithRetry(f, url, timeoutMs, beforeCall, 'mock');
+      if (!res.ok) throw new ArrivalFetchError('http');
       let body: {
         response?: {
           msgHeader?: { resultCode?: unknown; queryTime?: unknown };

@@ -1,6 +1,6 @@
 import { t, tSpeech } from '@modu/copy';
 import { space } from '@modu/ui';
-import { AppText } from '@modu/ui/native';
+import { AppText, Button } from '@modu/ui/native';
 import { router } from 'expo-router';
 import { Alert, View } from 'react-native';
 import { AccessibilityForm, conditionsSummary } from '../../src/features/onboarding/forms.tsx';
@@ -26,7 +26,17 @@ import { LinkRow, SectionCard, ToggleRow } from '../../src/ui/ListRow.tsx';
 export default function SettingsTab() {
   const { settings } = useSettings();
   const screenReaderOn = useScreenReaderEnabled() ?? false;
-  if (!settings) return null;
+  if (!settings) {
+    return (
+      <Scaffold title={t('settings.title')} surface="card">
+        <Button
+          testID="start-settings"
+          label={t('onb.begin')}
+          onPress={() => router.push('/onboarding/accessibility')}
+        />
+      </Scaffold>
+    );
+  }
   const day = localDay(new Date());
   const todayOn = todayActive(settings, day);
   const todayUseful = todayOn || TODAY_CONSTRAINTS.some((c) => !settings.constraints.includes(c));
@@ -101,7 +111,7 @@ export default function SettingsTab() {
         />
       </SectionCard>
       <View style={{ gap: space['2'] }}>
-        <AppText variant="label" tone="ink.600" accessibilityRole="header">
+        <AppText variant="headline" accessibilityRole="header">
           {t('settings.group.guide')}
         </AppText>
         <AccessibilityForm
@@ -117,7 +127,7 @@ export default function SettingsTab() {
         />
       </View>
       <View style={{ gap: space['2'] }}>
-        <AppText variant="label" tone="ink.600" accessibilityRole="header">
+        <AppText variant="headline" accessibilityRole="header">
           {t('settings.group.view')}
         </AppText>
         <DisplayForm

@@ -88,6 +88,7 @@ export function startRideSession(
   let ride = startRide(geom, now());
   let tracking: RideTracking = 'starting';
   let stopTracking: (() => Promise<void>) | null = null;
+  const trackingRequest = new AbortController();
   let stopped = false;
   let last: RideView['fix'] = null;
   const view = (): RideView => ({ ride, geom, left: stopsLeft(geom, ride), tracking, fix: last });
@@ -108,6 +109,7 @@ export function startRideSession(
   function halt() {
     if (stopped) return;
     stopped = true;
+    trackingRequest.abort();
     clearTimer(timer);
     const s = stopTracking;
     stopTracking = null;
@@ -130,6 +132,7 @@ export function startRideSession(
     {
       activity: 'vehicle',
       notice: { title: t('bus.ride.bg.title'), body: t('bus.ride.bg.body') },
+      signal: trackingRequest.signal,
     },
   ).then((r) => {
     if (r.status === 'denied') {

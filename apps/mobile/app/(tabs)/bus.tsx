@@ -3,10 +3,10 @@ import { colorAt, radius, size, space } from '@modu/ui';
 import { DEFAULT_MAP_CENTER, type LatLng, type MapPress, type MapScene } from '@modu/ui/map';
 import { AppText, Button } from '@modu/ui/native';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { arrivalEta } from '../../src/features/bus/arrival-estimate.ts';
+import { arrivalEta, lowFloorEta } from '../../src/features/bus/arrival-estimate.ts';
 import { useArrivalClock } from '../../src/features/bus/useArrivalClock.ts';
 import { useNearbyArrivals } from '../../src/features/bus/useNearbyArrivals.ts';
 import { MAX_FACILITY_LOCATION_ERROR_M } from '../../src/features/map/api.ts';
@@ -14,6 +14,7 @@ import { busStopsAtTap } from '../../src/features/map/bus-stop-tap.ts';
 import { homeScene } from '../../src/features/map/favorites-scene.ts';
 import { distanceText } from '../../src/features/map/geo.ts';
 import { useHere } from '../../src/features/map/here.ts';
+import { MAP_LOCATE_CLEARANCE, MapLocateButton } from '../../src/features/map/MapLocateButton.tsx';
 import { MapView } from '../../src/features/map/MapView.tsx';
 import { useMapDragSheet } from '../../src/features/map/useMapDragSheet.ts';
 import { rememberRouteOrigin } from '../../src/features/routes/request.ts';
@@ -27,12 +28,12 @@ import {
   searchSubwayStations,
   type SubwayStation,
 } from '../../src/features/stations/subway.ts';
+import { useSubwayArrivals } from '../../src/features/stations/useSubwayArrivals.ts';
 import { announce } from '../../src/platform/a11y.ts';
-import { FloatButton } from '../../src/ui/FloatButton.tsx';
 import { Icon, type IconName } from '../../src/ui/Icon.tsx';
 import { IconTile, LinkRow } from '../../src/ui/ListRow.tsx';
 import { mapSearchRowStyle, RoundAction, SearchPill } from '../../src/ui/SearchPill.tsx';
-import { Sheet, SheetSection } from '../../src/ui/Sheet.tsx';
+import { Sheet } from '../../src/ui/Sheet.tsx';
 
 type Board = ReturnType<typeof useNearbyArrivals>;
 type Arrival = Board['arrivals'][number];
@@ -46,6 +47,7 @@ const MODES = [
 const ARRIVALS_IN_PEEK = 2;
 const MAP_TOP_CLEARANCE = 122;
 const SHEET_DEFAULT_HEIGHT = 260;
+const RAIL_STATION_REUSE_MS = 30_000;
 const EMPTY_SUBWAY_STATIONS: SubwayStation[] = [];
 
 export default function BusHome() {
@@ -59,14 +61,25 @@ export default function BusHome() {
   const [stationId, setStationId] = useState<string>();
   const [stopSelection, setStopSelection] = useState<StopSelection>();
   const [subwayStationId, setSubwayStationId] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpandedState] = useState(false);
+  const [lowered, setLowered] = useState(false);
+  const [loweredHeight, setLoweredHeight] = useState(0);
+  const setExpanded = useCallback((next: boolean) => {
+    setExpandedState(next);
+    if (next) setLowered(false);
+  }, []);
   const [lowFloorFilter, setLowFloorFilter] = useState(false);
   const wheelchair = wheelchairMode(settings);
   const lowFloorOnly = wheelchair || lowFloorFilter;
   const [screenHeight, setScreenHeight] = useState(640);
+  const [topHeight, setTopHeight] = useState(0);
   const [sheetHeight, setSheetHeight] = useState(SHEET_DEFAULT_HEIGHT);
+  const [sheetMotion] = useState(() => new Animated.Value(0));
+  const [belowCollapsed, setBelowCollapsed] = useState(false);
+  const wasBelowCollapsed = useRef(false);
   const [arrivalPreviewHeight, setArrivalPreviewHeight] = useState(0);
   const arrivalPreviewLimit = screenHeight < 720 ? 1 : ARRIVALS_IN_PEEK;
+  const maxSheetHeight = Math.max(0, screenHeight - Math.max(topHeight, 88) - MAP_LOCATE_CLEARANCE);
   useFocusEffect(
     useCallback(() => {
       setActive(true);
@@ -74,22 +87,36 @@ export default function BusHome() {
     }, []),
   );
 
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const subscription = sheetMotion.addListener(({ value }) => {
+      const below = value < sheetHeight - 0.5;
+      if (wasBelowCollapsed.current === below) return;
+      wasBelowCollapsed.current = below;
+      setBelowCollapsed(below);
+    });
+    return () => sheetMotion.removeListener(subscription);
+  }, [sheetHeight, sheetMotion]);
+
   const here = useHere(locateAttempt, active);
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
-  const me = useMemo(() => (fix ? { lat: fix.lat, lng: fix.lng } : undefined), [fix]);
+  const lat = fix?.lat;
+  const lng = fix?.lng;
+  const accuracy = fix?.accuracyM;
+  const inaccurate = typeof accuracy === 'number' && accuracy > MAX_FACILITY_LOCATION_ERROR_M;
+  const mapLocation = useMemo(
+    () => (!inaccurate && lat !== undefined && lng !== undefined ? { lat, lng } : undefined),
+    [inaccurate, lat, lng],
+  );
   const subway = mode === 'subway';
-  const railMe =
-    typeof fix?.accuracyM === 'number' && fix.accuracyM > MAX_FACILITY_LOCATION_ERROR_M
-      ? undefined
-      : me;
-  const mapLocation = railMe;
-  const railCenter = railMe ?? DEFAULT_MAP_CENTER;
-  const busCenter = stopSearchCenter ?? mapLocation ?? DEFAULT_MAP_CENTER;
-  const stopDistanceBasis = stopSearchCenter
-    ? t('bus.home.map_center')
-    : mapLocation
-      ? ''
-      : t('bus.home.map_base');
+  const railCenter = mapLocation ?? DEFAULT_MAP_CENTER;
+  const busCenter = stopSearchCenter ?? railCenter;
+  const stopDistanceBasis =
+    !subway && stopSearchCenter
+      ? t('bus.home.map_center')
+      : mapLocation
+        ? ''
+        : t('bus.home.map_base');
   const board = useNearbyArrivals({
     center: busCenter,
     stationId,
@@ -99,7 +126,9 @@ export default function BusHome() {
     !subway && (board.stopsStatus === 'loading' || board.arrivalsStatus === 'loading');
 
   const { presentation, mapUncovered, onDragStart, onDragEnd } = useMapDragSheet(loadingBoard);
-  const mapInset = mapUncovered ? 0 : sheetHeight;
+  const visibleSheetHeight = lowered && loweredHeight > 0 ? loweredHeight : sheetHeight;
+  const onlineSheetHeight =
+    belowCollapsed && loweredHeight > 0 ? loweredHeight : visibleSheetHeight;
   const arrivals = useMemo(() => {
     if (!lowFloorOnly) return [...board.arrivals].sort((a, b) => a.eta_seconds - b.eta_seconds);
     return board.arrivals
@@ -122,34 +151,49 @@ export default function BusHome() {
       })
       .sort((a, b) => a.eta_seconds - b.eta_seconds);
   }, [board.arrivals, lowFloorOnly]);
+  const visibleArrivals = useMemo(
+    () => (expanded ? arrivals : arrivals.slice(0, arrivalPreviewLimit)),
+    [arrivalPreviewLimit, arrivals, expanded],
+  );
   const [railResult, setRailResult] = useState<{
     center: typeof railCenter;
     stations: SubwayStation[];
+    fetchedAt: number;
   }>();
-  const offlineStations = useMemo(
-    () => (subway ? searchOfflineSubwayStations('', railCenter) : EMPTY_SUBWAY_STATIONS),
-    [railCenter, subway],
-  );
+  const currentRailResult = railResult?.center === railCenter ? railResult : undefined;
   useEffect(() => {
     if (!active || !subway) return undefined;
+    if (currentRailResult && Date.now() - currentRailResult.fetchedAt < RAIL_STATION_REUSE_MS)
+      return undefined;
     const request = new AbortController();
     void searchSubwayStations('', railCenter, request.signal).then(
       (stations) => {
-        if (!request.signal.aborted) setRailResult({ center: railCenter, stations });
+        if (!request.signal.aborted)
+          setRailResult({ center: railCenter, stations, fetchedAt: Date.now() });
       },
       () => undefined,
     );
     return () => request.abort();
-  }, [active, railCenter, subway]);
-  const railStations = railResult?.center === railCenter ? railResult.stations : offlineStations;
-  const railStation =
-    railStations.find((station) => station.id === subwayStationId) ?? railStations[0];
+  }, [active, currentRailResult, railCenter, subway]);
+  const railStations = useMemo(
+    () =>
+      currentRailResult?.stations ??
+      (subway ? searchOfflineSubwayStations('', railCenter) : EMPTY_SUBWAY_STATIONS),
+    [currentRailResult, railCenter, subway],
+  );
   const railStops = useMemo(
     () => railStations.map((station) => ({ ...station, distanceM: station.distance_m })),
     [railStations],
   );
+  const railStation = railStops.find((station) => station.id === subwayStationId) ?? railStops[0];
   const stops: readonly TransitStop[] = subway ? railStops : board.stops;
   const choosingStop = stopSelection !== undefined;
+  const showSubwayArrivals = subway && railStation !== undefined && !choosingStop;
+  const subwayArrivalsActive = active && expanded && showSubwayArrivals;
+  const { arrivals: subwayArrivals, retry: retrySubwayArrivals } = useSubwayArrivals(
+    railStation,
+    subwayArrivalsActive,
+  );
   const stopChoices =
     stopSelection?.candidateIds?.flatMap((id) => {
       const stop = stops.find((item) => item.id === id);
@@ -177,20 +221,34 @@ export default function BusHome() {
     };
   }, [mapLocation, railStation?.id, railStops, subway]);
 
-  const selectStation = (id: string) => {
-    const stop = stops.find((item) => item.id === id);
-    if (!stop) return;
-    if (subway) setSubwayStationId(id);
-    else setStationId(id);
-    setRecenterKey((value) => value + 1);
+  const selectStation = useCallback(
+    (id: string) => {
+      const stop = stops.find((item) => item.id === id);
+      if (!stop) return;
+      if (subway) setSubwayStationId(id);
+      else setStationId(id);
+      setRecenterKey((value) => value + 1);
+      setStopSelection(undefined);
+      setExpanded(true);
+      announce(stop.name);
+    },
+    [setExpanded, stops, subway],
+  );
+  const changeExpanded = useCallback(
+    (next: boolean) => {
+      setExpanded(next);
+      if (!next) setStopSelection(undefined);
+    },
+    [setExpanded],
+  );
+  const closeStopSelection = useCallback(() => {
+    if (!stopSelection) return;
+    setExpanded(stopSelection.returnExpanded);
     setStopSelection(undefined);
-    setExpanded(subway || expanded);
-    announce(stop.name);
-  };
+  }, [setExpanded, stopSelection]);
   const toggleStopSelection = () => {
     if (stopSelection) {
-      setExpanded(stopSelection.returnExpanded);
-      setStopSelection(undefined);
+      closeStopSelection();
     } else {
       setStopSelection({ returnExpanded: expanded });
       setExpanded(true);
@@ -222,7 +280,7 @@ export default function BusHome() {
   const searchStations = () => router.push({ pathname: '/search-map', params: { tab: 'subway' } });
   const walkToStation = () => {
     if (!railStation) return;
-    if (fix && railMe) rememberRouteOrigin(fix);
+    if (fix && mapLocation) rememberRouteOrigin(fix);
     const { name, lat, lng } = railStation;
     tripStore.setField('destination', { kind: 'place', name, lat, lng });
     openTripPlanner('routes');
@@ -236,21 +294,17 @@ export default function BusHome() {
   const handleDragEnd = useCallback(
     (center: LatLng) => {
       onDragEnd();
-      if (stopSelection) {
-        setExpanded(stopSelection.returnExpanded);
-        setStopSelection(undefined);
-      }
+      closeStopSelection();
       if (subway) return;
       setStopSearchCenter(center);
       setStationId(undefined);
     },
-    [onDragEnd, stopSelection, subway],
+    [closeStopSelection, onDragEnd, subway],
   );
   const locate = () => {
     setStopSearchCenter(undefined);
     setStationId(undefined);
-    if (stopSelection) setExpanded(stopSelection.returnExpanded);
-    setStopSelection(undefined);
+    closeStopSelection();
     setSubwayStationId(undefined);
     setRecenterKey((value) => value + 1);
     setLocateAttempt((value) => value + 1);
@@ -274,6 +328,7 @@ export default function BusHome() {
       <SafeAreaView
         edges={['top']}
         pointerEvents="box-none"
+        onLayout={(event) => setTopHeight(event.nativeEvent.layout.height)}
         style={{
           position: 'absolute',
           top: 0,
@@ -303,19 +358,11 @@ export default function BusHome() {
             }}
           />
         </View>
-        <View
-          pointerEvents="box-none"
-          style={{ alignItems: 'flex-end', paddingHorizontal: space['4'], gap: space['2'] }}
-        >
-          <FloatButton
-            testID="bus-home-locate"
-            icon="crosshairs-gps"
-            label={t('home.locate')}
-            accessibilityLabel={tSpeech('home.locate')}
-            busy={here.kind === 'locating'}
-            onPress={locate}
-          />
-          {locateProblem ? (
+        {locateProblem ? (
+          <View
+            pointerEvents="box-none"
+            style={{ alignItems: 'flex-end', paddingHorizontal: space['4'] }}
+          >
             <AppText
               variant="label"
               accessibilityLiveRegion="polite"
@@ -327,9 +374,18 @@ export default function BusHome() {
             >
               {locationText}
             </AppText>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
       </SafeAreaView>
+
+      {!mapUncovered ? (
+        <MapLocateButton
+          testID="bus-home-locate"
+          sheetHeight={sheetMotion}
+          busy={here.kind === 'locating'}
+          onPress={locate}
+        />
+      ) : null}
 
       <MapView
         scene={scene}
@@ -340,10 +396,10 @@ export default function BusHome() {
         onDragStart={onDragStart}
         onDragEnd={handleDragEnd}
         summary={t(subway ? 'station.nearby' : 'bus.nearby_stops.speech')}
-        overlayInsetTop={MAP_TOP_CLEARANCE}
-        overlayInsetBottom={mapInset}
-        onlineMapBottomInset={mapInset}
-        hideZoomControls={mapUncovered}
+        overlayInsetTop={Math.max(MAP_TOP_CLEARANCE, topHeight)}
+        overlayInsetBottom={mapUncovered ? 0 : visibleSheetHeight}
+        onlineMapBottomInset={mapUncovered ? 0 : onlineSheetHeight}
+        hideZoomControls
         keepScreenPositionOnResize
         style={[StyleSheet.absoluteFill, { zIndex: 0 }]}
       />
@@ -352,14 +408,16 @@ export default function BusHome() {
         testID="bus-home-sheet"
         title={t('bus.title')}
         expanded={expanded}
-        onExpandedChange={(next) => {
-          setExpanded(next);
-          if (!next) setStopSelection(undefined);
-        }}
+        onExpandedChange={changeExpanded}
+        lowered={lowered}
+        onLoweredChange={setLowered}
+        onLoweredHeight={setLoweredHeight}
         collapsedBodyHeight={subway ? 0 : arrivalPreviewHeight}
+        maxCollapsedHeight={maxSheetHeight - size['touch-min-android-dp']}
         bodyKey={choosingStop ? 'stop-selection' : mode}
         onCollapsedHeight={setSheetHeight}
-        maxHeight={Math.max(0, screenHeight - 88)}
+        animatedHeight={sheetMotion}
+        maxHeight={maxSheetHeight}
         presentation={presentation}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 4 }}
         peek={
@@ -413,28 +471,17 @@ export default function BusHome() {
                 );
               })}
             </View>
-            {subway ? (
-              <SubwayPreview
-                station={railStation}
-                fromLocation={!!railMe}
-                onSelect={toggleStopSelection}
-                expanded={choosingStop}
-              />
-            ) : (
-              <BusStopControls
-                station={board.station}
-                lowFloorOnly={lowFloorOnly}
-                wheelchair={wheelchair}
-                onLowFloorChange={setLowFloorFilter}
-                distanceBasis={stopDistanceBasis}
-                onSelect={toggleStopSelection}
-                choosingStop={choosingStop}
-              />
-            )}
+            <StopPicker
+              mode={mode}
+              station={station}
+              distanceBasis={stopDistanceBasis}
+              onSelect={toggleStopSelection}
+              expanded={choosingStop}
+            />
           </View>
         }
         footer={
-          subway ? (
+          choosingStop ? undefined : subway ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}>
               <View style={{ flex: 1, minWidth: 120 }}>
                 <Button
@@ -464,8 +511,12 @@ export default function BusHome() {
           )
         }
       >
-        {subway && railStation && !choosingStop ? (
-          <SubwayArrivals station={railStation} active={active && expanded} />
+        {showSubwayArrivals ? (
+          <SubwayArrivals
+            arrivals={subwayArrivals}
+            active={subwayArrivalsActive && !mapUncovered}
+            onRetry={retrySubwayArrivals}
+          />
         ) : null}
         {!subway && !choosingStop ? (
           <View
@@ -479,14 +530,16 @@ export default function BusHome() {
           >
             <BusArrivalList
               board={board}
-              arrivals={expanded ? arrivals : arrivals.slice(0, arrivalPreviewLimit)}
-              active={active}
+              arrivals={visibleArrivals}
+              active={active && !mapUncovered}
               lowFloorOnly={lowFloorOnly}
+              wheelchair={wheelchair}
+              onLowFloorChange={setLowFloorFilter}
             />
           </View>
         ) : null}
         {choosingStop && stopChoices.length > 0 ? (
-          <SheetSection title={t(subway ? 'station.select' : 'bus.home.stop_select')}>
+          <View style={{ gap: space['2'] }}>
             {!subway && stopDistanceBasis ? (
               <AppText variant="caption" tone="ink.600">
                 {stopDistanceBasis}
@@ -498,11 +551,7 @@ export default function BusHome() {
             >
               {stopChoices.map((stop) => {
                 const selected = !stopSelection.candidateIds && station?.id === stop.id;
-                const distance = distanceText(stop.distanceM);
-                const lines = stop.lines?.join(', ');
-                const code = stop.stopCode
-                  ? t('bus.home.stop_number', { number: stop.stopCode })
-                  : '';
+                const { distance, lines, code } = stopDetails(stop);
                 return (
                   <Pressable
                     key={stop.id}
@@ -554,7 +603,7 @@ export default function BusHome() {
                 );
               })}
             </View>
-          </SheetSection>
+          </View>
         ) : null}
         {subway && !choosingStop && railStation?.guide ? (
           <LinkRow
@@ -574,85 +623,43 @@ export default function BusHome() {
   );
 }
 
-function SubwayPreview({
-  station,
-  fromLocation,
-  onSelect,
-  expanded,
-}: {
-  station?: SubwayStation;
-  fromLocation: boolean;
-  onSelect: () => void;
-  expanded: boolean;
-}) {
-  if (!station) {
-    return <TransitNotice icon="subway-variant" text={t('station.nearby_empty')} />;
-  }
-  const distance = distanceText(station.distance_m);
-  const basis = fromLocation ? '' : t('bus.home.map_base');
-  const details = [...station.lines, basis, distance.screen].filter(Boolean).join(' · ');
-  const speech = [t('station.select'), station.name, ...station.lines, basis, distance.speech]
-    .filter(Boolean)
-    .join(', ');
-  return (
-    <StopPicker
-      testID="subway-nearby-stations"
-      icon="subway-variant"
-      name={station.name}
-      meta={details}
-      speech={speech}
-      expanded={expanded}
-      onSelect={onSelect}
-    />
-  );
-}
-
-function BusStopControls({
-  station,
+function BusArrivalHeader({
+  showFilter,
   lowFloorOnly,
   wheelchair,
   onLowFloorChange,
-  distanceBasis,
-  onSelect,
-  choosingStop,
 }: {
-  station: Board['station'];
+  showFilter: boolean;
   lowFloorOnly: boolean;
   wheelchair: boolean;
   onLowFloorChange: (value: boolean) => void;
-  distanceBasis: string;
-  onSelect: () => void;
-  choosingStop: boolean;
 }) {
-  if (!station) return null;
-  const distance = distanceText(station.distanceM);
-  const code = station.stopCode ? t('bus.home.stop_number', { number: station.stopCode }) : '';
-  const label = t('bus.home.stop_select');
   return (
-    <>
-      <StopPicker
-        testID="bus-nearby-stops"
-        icon="bus-stop"
-        name={station.name}
-        actionLabel={label}
-        meta={code || [distanceBasis, distance.screen].filter(Boolean).join(' · ')}
-        speech={[label, station.name, code, distanceBasis, distance.speech]
-          .filter(Boolean)
-          .join(', ')}
-        expanded={choosingStop}
-        onSelect={onSelect}
-      />
-      {!choosingStop ? (
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: space['2'],
+      }}
+    >
+      <AppText variant="label" weight={700} tone="ink.600" accessibilityRole="header">
+        {t('bus.home.arrivals')}
+      </AppText>
+      {showFilter ? (
         <Pressable
           testID="bus-low-floor-filter"
           accessibilityRole="switch"
+          accessibilityLabel={t(
+            wheelchair ? 'bus.home.low_floor_required' : 'bus.home.low_floor_only',
+          )}
           accessibilityState={{ checked: lowFloorOnly, disabled: wheelchair }}
           aria-checked={lowFloorOnly}
           aria-disabled={wheelchair}
           disabled={wheelchair}
           onPress={() => onLowFloorChange(!lowFloorOnly)}
           style={({ pressed }) => ({
-            alignSelf: 'flex-start',
             maxWidth: '100%',
             minHeight: size['touch-min-android-dp'],
             borderRadius: radius.pill,
@@ -673,11 +680,11 @@ function BusStopControls({
             tone={lowFloorOnly ? 'brand.route' : 'ink.600'}
           />
           <AppText variant="label" weight={600} style={{ flexShrink: 1 }}>
-            {t(wheelchair ? 'bus.home.low_floor_required' : 'bus.home.low_floor_only')}
+            {t(wheelchair ? 'bus.home.low_floor_required' : 'bus.home.low_floor_short')}
           </AppText>
         </Pressable>
       ) : null}
-    </>
+    </View>
   );
 }
 
@@ -686,11 +693,15 @@ function BusArrivalList({
   arrivals,
   active,
   lowFloorOnly,
+  wheelchair,
+  onLowFloorChange,
 }: {
   board: Board;
   arrivals: readonly Arrival[];
   active: boolean;
   lowFloorOnly: boolean;
+  wheelchair: boolean;
+  onLowFloorChange: (value: boolean) => void;
 }) {
   const { station, arrivalsStatus, stopsStatus, refresh } = board;
   const visible = arrivalsStatus === 'live' && arrivals.length > 0;
@@ -707,7 +718,13 @@ function BusArrivalList({
   const retry =
     stopsStatus === 'error' || arrivalsStatus === 'error' || arrivalsStatus === 'unavailable';
   return (
-    <SheetSection title={t('bus.home.arrivals')} testID="bus-home-arrivals">
+    <View testID="bus-home-arrivals" style={{ gap: space['2'] }}>
+      <BusArrivalHeader
+        showFilter={station !== null}
+        lowFloorOnly={lowFloorOnly}
+        wheelchair={wheelchair}
+        onLowFloorChange={onLowFloorChange}
+      />
       {visible ? (
         <ArrivalCards arrivals={arrivals} fetchedAt={board.arrivalFetchedAt} running={active} />
       ) : (
@@ -718,7 +735,7 @@ function BusArrivalList({
           onRetry={retry ? refresh : undefined}
         />
       )}
-    </SheetSection>
+    </View>
   );
 }
 
@@ -778,30 +795,42 @@ function TransitNotice({
   );
 }
 
+function stopDetails(stop: TransitStop) {
+  return {
+    distance: distanceText(stop.distanceM),
+    lines: stop.lines?.join(', '),
+    code: stop.stopCode ? t('bus.home.stop_number', { number: stop.stopCode }) : '',
+  };
+}
+
 function StopPicker({
-  testID,
-  icon,
-  name,
-  actionLabel,
-  meta,
-  speech,
+  mode,
+  station,
+  distanceBasis,
   expanded,
   onSelect,
 }: {
-  testID: string;
-  icon: IconName;
-  name: string;
-  actionLabel?: string;
-  meta: string;
-  speech: string;
+  mode: TransitMode;
+  station: TransitStop | null | undefined;
+  distanceBasis: string;
   expanded: boolean;
   onSelect: () => void;
 }) {
+  const subway = mode === 'subway';
+  if (!station) {
+    return subway ? <TransitNotice icon="subway-variant" text={t('station.nearby_empty')} /> : null;
+  }
+  const { distance, lines, code } = stopDetails(station);
+  const actionLabel = t(subway ? 'station.select' : 'bus.home.stop_select');
+  const meta = [lines, distanceBasis, distance.screen, code].filter(Boolean).join(' · ');
+  const speech = [actionLabel, station.name, code, lines, distanceBasis, distance.speech]
+    .filter(Boolean)
+    .join(', ');
   return (
     <Pressable
-      testID={testID}
+      testID={subway ? 'subway-nearby-stations' : 'bus-nearby-stops'}
       accessibilityRole="button"
-      accessibilityLabel={speech}
+      accessibilityLabel={expanded ? `${actionLabel}, ${t('bus.home.stop_close')}` : speech}
       accessibilityState={{ expanded }}
       aria-expanded={expanded}
       onPress={onSelect}
@@ -817,30 +846,35 @@ function StopPicker({
         gap: space['2'],
       })}
     >
-      <IconTile icon={icon} />
+      <IconTile icon={subway ? 'subway-variant' : 'bus-stop'} />
       <View style={{ flex: 1, minWidth: 0, gap: space['1'] }}>
         <AppText variant="label" weight={700}>
-          {name}
+          {expanded ? actionLabel : station.name}
         </AppText>
-        <AppText variant="caption" tone="ink.600">
-          {meta}
-        </AppText>
+        {!expanded && meta ? (
+          <AppText variant="caption" tone="ink.600">
+            {meta}
+          </AppText>
+        ) : null}
       </View>
-      {actionLabel ? (
-        <AppText variant="caption" weight={700} tone="brand.route-ink">
-          {actionLabel}
-        </AppText>
-      ) : null}
+      <AppText variant="caption" weight={700} tone="brand.route-ink" style={{ flexShrink: 1 }}>
+        {t(expanded ? 'bus.home.stop_close' : 'bus.home.stop_change')}
+      </AppText>
       <Icon name={expanded ? 'chevron-up' : 'chevron-down'} tone="brand.route-ink" />
     </Pressable>
   );
 }
 
-function lowFloorEta(arrival: Arrival): number | null {
-  return arrival.low_floor_eta_seconds ?? (arrival.low_floor === true ? arrival.eta_seconds : null);
+function usesArrivalClock(arrival: Arrival): boolean {
+  return (
+    arrival.eta_precision === 'seconds' ||
+    (arrival.low_floor !== true &&
+      arrival.low_floor_eta_precision === 'seconds' &&
+      typeof arrival.low_floor_eta_seconds === 'number')
+  );
 }
 
-function ArrivalCards({
+const ArrivalCards = memo(function ArrivalCards({
   arrivals,
   fetchedAt,
   running,
@@ -850,12 +884,8 @@ function ArrivalCards({
   running: boolean;
 }) {
   const capturedAt = fetchedAt ? Date.parse(fetchedAt) : NaN;
-  const secondsAvailable = arrivals.some(
-    (arrival) =>
-      arrival.eta_precision === 'seconds' || arrival.low_floor_eta_precision === 'seconds',
-  );
   const now = useArrivalClock(
-    running && secondsAvailable && Number.isFinite(capturedAt),
+    running && Number.isFinite(capturedAt) && arrivals.some(usesArrivalClock),
     capturedAt,
   );
   const elapsed = Number.isFinite(capturedAt)
@@ -867,14 +897,20 @@ function ArrivalCards({
         <ArrivalCard
           key={JSON.stringify([arrival.route_id, arrival.stop_sequence ?? arrival.direction])}
           arrival={arrival}
-          elapsed={elapsed}
+          elapsed={usesArrivalClock(arrival) ? elapsed : 0}
         />
       ))}
     </View>
   );
-}
+});
 
-function ArrivalCard({ arrival, elapsed }: { arrival: Arrival; elapsed: number }) {
+const ArrivalCard = memo(function ArrivalCard({
+  arrival,
+  elapsed,
+}: {
+  arrival: Arrival;
+  elapsed: number;
+}) {
   const route = t('bus.home.route_number', { route: arrival.route_no });
   const eta = arrivalEta(arrival.eta_seconds, arrival.eta_precision, elapsed);
   const floor = t(
@@ -964,4 +1000,4 @@ function ArrivalCard({ arrival, elapsed }: { arrival: Arrival; elapsed: number }
       ) : null}
     </View>
   );
-}
+});

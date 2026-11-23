@@ -25,7 +25,7 @@ function md(date: string, withYear: boolean): string {
   return withYear ? `${y}.${core}` : core;
 }
 
-export function shortPeriod(
+function shortPeriod(
   m: Pick<EnvLayerMeta, 'observed_date' | 'composite_period'>,
   thisYear: number,
 ): string | null {
@@ -38,7 +38,7 @@ export function shortPeriod(
   return md(m.observed_date, Number(m.observed_date.slice(0, 4)) !== thisYear);
 }
 
-export function observedText(m: Pick<EnvLayerMeta, 'observed_date' | 'composite_period'>): string {
+function observedText(m: Pick<EnvLayerMeta, 'observed_date' | 'composite_period'>): string {
   const [from, to] = m.composite_period?.split('/') ?? [];
   return from && to ? t('env.period', { from, to }) : (m.observed_date ?? '');
 }
@@ -83,12 +83,4 @@ export function legendLines(
       period,
     };
   });
-}
-
-export function tileLayers(
-  layers: readonly EnvMetric[],
-  meta: EnvTilesMetaResponse | null,
-): EnvLayerMeta[] {
-  if (!meta) return [];
-  return meta.layers.filter((l) => layers.includes(l.metric) && l.available && l.tile_url_template);
 }

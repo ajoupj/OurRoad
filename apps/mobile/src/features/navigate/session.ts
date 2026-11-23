@@ -148,6 +148,7 @@ function createNavSession() {
   let view: NavView = IDLE;
   let navigator: Navigator | null = null;
   let stopTracking: (() => Promise<void>) | null = null;
+  let trackingRequest: AbortController | null = null;
   let tick: ReturnType<typeof setInterval> | null = null;
   let netSub: { remove(): void } | null = null;
   let lastFix: NavFix | null = null;
@@ -316,6 +317,8 @@ function createNavSession() {
 
   async function cleanup(): Promise<void> {
     generation += 1;
+    trackingRequest?.abort();
+    trackingRequest = null;
     rerouteRequest?.abort();
     rerouteRequest = null;
     if (tick) clearInterval(tick);
@@ -335,10 +338,12 @@ function createNavSession() {
     await Promise.all([stop?.(), routeCache.clear()]);
   }
 
-  async function finish(kind: 'arrived' | 'ended'): Promise<void> {
+  async function finish(kind: 'arrived' | 'ended' | 'idle'): Promise<void> {
     if (view.phase !== 'active' && view.phase !== 'starting') return;
-    set({ phase: kind, banner: null, position: null, cameraPosition: null });
-    if (kind === 'ended') guidanceOutput.stopAll();
+    set(
+      kind === 'idle' ? IDLE : { phase: kind, banner: null, position: null, cameraPosition: null },
+    );
+    if (kind !== 'arrived') guidanceOutput.stopAll();
     await cleanup();
   }
 
@@ -376,16 +381,18 @@ function createNavSession() {
         if (view.phase === 'starting') lastFix = fix;
         else onFix(fix);
       };
+      const trackingController = new AbortController();
+      trackingRequest = trackingController;
       const startTracking = async (): Promise<TrackingResult> => {
         try {
-          const tracking = practice
+          const result = practice
             ? await startPracticeTracking(route, receiveFix)
-            : await startNavTracking(receiveFix);
-          if (tracking.status === 'ok') {
-            if (gen === generation) stopTracking = tracking.stop;
-            else await tracking.stop();
+            : await startNavTracking(receiveFix, { signal: trackingController.signal });
+          if (result.status === 'ok') {
+            if (gen === generation) stopTracking = result.stop;
+            else await result.stop();
           }
-          return tracking;
+          return result;
         } catch {
           return { status: 'denied' };
         }
@@ -459,6 +466,7 @@ function createNavSession() {
     },
 
     end: () => finish('ended'),
+    leave: () => finish('idle'),
 
     async reroute(): Promise<'rerouted' | 'no_verified' | 'failed' | 'skipped'> {
       if (!navigator || view.banner?.kind !== 'off_route' || !view.destination) return 'skipped';

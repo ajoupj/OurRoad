@@ -26,14 +26,7 @@ import {
   type ComponentType,
   type Ref,
 } from 'react';
-import {
-  Linking,
-  StyleSheet,
-  View,
-  type Animated,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
+import { Linking, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   WebView as RNWebView,
   type WebViewMessageEvent,
@@ -71,7 +64,6 @@ export interface MapViewProps {
   config?: MapConfig;
   overlayInsetTop?: number;
   overlayInsetBottom?: number;
-  overlayOffsetY?: Animated.AnimatedInterpolation<number> | undefined;
   onlineMapBottomInset?: number;
   hideZoomControls?: boolean;
   keepScreenPositionOnResize?: boolean;

@@ -14,8 +14,9 @@ import { LIMITS } from '../platform/rate-limit.ts';
 import { getEdgeGroupEvidence } from './edge-groups.ts';
 import { legacyWalkResponse } from './legacy-response.ts';
 import { addPassed } from './passed.ts';
-import { createWalkPlanner, RouteTimeoutError, type WalkPlanner } from './plan-walk.ts';
+import { createWalkPlanner, type WalkPlanner } from './plan-walk.ts';
 import { PolicyUnavailableError, type RoutingPolicy } from './policy.ts';
+import { rethrowPlanningError } from './route-errors.ts';
 import { assembleWalkResponse } from './summarize.ts';
 import { createUsageCounter, type UsageCounter } from './usage-counter.ts';
 
@@ -140,20 +141,7 @@ export function registerRoutingRoutes(ctx: ServerContext, deps: RoutingDeps = {}
         );
         return wireResponse;
       } catch (err) {
-        if (err instanceof PolicyUnavailableError) throw new ProblemError('maintenance');
-        if (err instanceof RouteTimeoutError) throw new ProblemError('route-timeout');
-        if (err instanceof RouteInvariantError) {
-          req.log.error(
-            {
-              event: 'route_invariant_violation',
-              broken: err.broken,
-              metric: 'route_invariant_violation_total',
-            },
-            'route invariant violated — response withheld',
-          );
-          throw new ProblemError('route-invariant');
-        }
-        throw err;
+        rethrowPlanningError(err, req.log);
       }
     },
   );

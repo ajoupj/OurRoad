@@ -1,6 +1,6 @@
 import { t } from '@modu/copy';
-import { useNavigation, usePreventRemove } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { router, usePreventRemove } from 'expo-router';
+import { useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import type { DeviceSettings } from '../settings/schema.ts';
 import { settingsStore, useSettings } from '../settings/index.ts';
@@ -14,9 +14,6 @@ export function useStepValue<T>(
   const [local, setLocal] = useState<T | null>(() => (edit && settings ? read(settings) : null));
   const value: T | null = edit ? local : settings ? read(settings) : null;
   const latest = useRef<T | null>(local);
-  useEffect(() => {
-    latest.current = local;
-  }, [local]);
   const isDirtyNow = () => {
     const current = settingsStore.getState().settings;
     return (
@@ -33,25 +30,24 @@ export function useStepValue<T>(
     JSON.stringify(local) !== JSON.stringify(read(settings));
 
   const set = (v: T) => {
-    if (edit) setLocal(v);
-    else settingsStore.update((s) => write(s, v));
-  };
-
-  const commit = async (extra?: (s: DeviceSettings) => DeviceSettings) => {
-    const base =
-      edit && local !== null ? (s: DeviceSettings) => write(s, local) : (s: DeviceSettings) => s;
-    const next = settingsStore.update((s) => (extra ? extra(base(s)) : base(s)));
-    await settingsStore.persist(next);
     if (edit) {
-      latest.current = read(next);
-      setLocal(latest.current);
+      latest.current = v;
+      setLocal(v);
+    } else {
+      settingsStore.update((s) => write(s, v));
     }
   };
 
-  const navigation = useNavigation();
-  usePreventRemove(dirty, ({ data }) => {
+  const commit = async (extra?: (s: DeviceSettings) => DeviceSettings) => {
+    const current = settingsStore.getState().settings;
+    const next =
+      edit && current && latest.current !== null ? write(current, latest.current) : current;
+    await settingsStore.persist(next && extra ? extra(next) : next);
+  };
+
+  const confirmExit = (exit: () => void) => {
     if (!isDirtyNow()) {
-      navigation.dispatch(data.action);
+      exit();
       return;
     }
     Alert.alert(t('settings.unsaved.title'), undefined, [
@@ -59,16 +55,28 @@ export function useStepValue<T>(
       {
         text: t('settings.unsaved.dont_save'),
         style: 'destructive',
-        onPress: () => navigation.dispatch(data.action),
+        onPress: () => {
+          const current = settingsStore.getState().settings;
+          if (current) set(read(current));
+          exit();
+        },
       },
       {
         text: t('settings.save'),
         onPress: () => {
-          void commit().then(() => navigation.dispatch(data.action));
+          void commit().then(exit, () => Alert.alert(t('onb.save_failed')));
         },
       },
     ]);
-  });
+  };
 
-  return { value, set, dirty, commit };
+  const disablePrevention = usePreventRemove(dirty, ({ repeat }) => confirmExit(repeat));
+  const closeEdit = () => {
+    disablePrevention();
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/settings');
+  };
+
+  const requestCloseEdit = () => confirmExit(closeEdit);
+  return { value, set, commit, closeEdit, requestCloseEdit };
 }

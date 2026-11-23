@@ -2,7 +2,7 @@ import { MyReportsResponse } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { api, ApiError } from '../../src/api/client.ts';
 import { InfoBox, Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
@@ -24,14 +24,19 @@ type Item = MyReportsResponse['items'][number];
 export default function MyReports() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
   const [pending, setPending] = useState<OutboxEntry[]>([]);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [seen, setSeen] = useState<SeenMap | null>(null);
 
   const load = useCallback(async () => {
-    setPending(await outbox.list());
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
     try {
+      setPending(await outbox.list());
       const r = await api.get('/v1/reports/mine?limit=50', MyReportsResponse);
       const before = await loadSeen();
       setSeen((s) => s ?? before);
@@ -42,6 +47,9 @@ export default function MyReports() {
       setFailed(false);
     } catch {
       setFailed(true);
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
     }
   }, []);
 
@@ -75,6 +83,8 @@ export default function MyReports() {
     if (r.left) announce(t('report.outbox.failed'));
     await load();
   }
+
+  const empty = !failed && items?.length === 0 && pending.length === 0;
 
   return (
     <Scaffold
@@ -112,21 +122,28 @@ export default function MyReports() {
         </View>
       ))}
 
-      {failed ? <AppText accessibilityRole="alert">{t('report.mine.load_failed')}</AppText> : null}
-      {items && items.length === 0 && pending.length === 0 ? (
+      {failed ? (
         <>
-          <EmptyState
-            testID="my-reports-empty"
-            icon="inbox-outline"
-            title={t('report.mine.empty')}
-            speech={tSpeech('report.mine.empty')}
-          />
+          <AppText accessibilityRole="alert">{t('report.mine.load_failed')}</AppText>
           <Button
-            testID="my-reports-start"
-            label={t('report.mine.start')}
-            onPress={() => startReport()}
+            testID="my-reports-retry"
+            variant="secondary"
+            label={t('a11y.retry')}
+            busy={loading}
+            onPress={() => void load()}
           />
         </>
+      ) : null}
+      {empty ? (
+        <EmptyState
+          testID="my-reports-empty"
+          icon="inbox-outline"
+          title={t('report.mine.empty')}
+          speech={tSpeech('report.mine.empty')}
+        />
+      ) : null}
+      {failed || empty ? (
+        <Button testID="my-reports-start" label={t('report.mine.start')} onPress={startReport} />
       ) : null}
 
       {(items ?? []).map((r) => {

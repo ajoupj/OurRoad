@@ -4,6 +4,7 @@ import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button, StatusBadge } from '@modu/ui/native';
 import { Pressable, View } from 'react-native';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
+import { choiceTabIndex, spaceActivationKeys } from '../../ui/web-choice-keys.ts';
 import { EnvChips } from './EnvChips.tsx';
 import { callMobilityCenter, MOBILITY_CENTER } from '../region/mobility-center.ts';
 import {
@@ -103,6 +104,7 @@ export function RouteCard(props: {
       accessibilityRole="radio"
       accessibilityState={{ checked: props.selected }}
       aria-checked={props.selected}
+      {...(props.onFocus ? choiceTabIndex(props.selected) : spaceActivationKeys)}
       accessibilityLabel={cardSpeech(
         r,
         props.total,

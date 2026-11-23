@@ -1,8 +1,8 @@
 import { Text, type TextProps } from 'react-native';
 import { maxFontSizeMultiplier, scaledFontSize, type ScaleRole } from '../text-scale.ts';
-import { colorAt, colorMode, typeRole, type TypeRoleName } from '../tokens.ts';
+import { colorAt, typeRole, type TypeRoleName } from '../tokens.ts';
 import { fontFamilyFor, type FontWeight } from './fonts.ts';
-import { useTextScale } from './scale.tsx';
+import { useColorMode, useTextScale } from './scale.tsx';
 
 export type AppTextProps = Omit<
   TextProps,
@@ -38,9 +38,10 @@ export function AppText({
   ...rest
 }: AppTextProps) {
   const scale = useTextScale();
+  const colorMode = useColorMode();
   const role = typeRole(variant);
   const base = weight ?? role.weight;
-  const w = colorMode() === 'high' && base < 600 ? base + 100 : base;
+  const w = colorMode === 'high' && base < 600 ? base + 100 : base;
   return (
     <Text
       {...rest}

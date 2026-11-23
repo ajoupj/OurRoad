@@ -1,5 +1,5 @@
 import { scaledFontSize, type TextScaleName } from '../text-scale.ts';
-import { color, colorAt, mapLine } from '../tokens.ts';
+import { color, colorAt, colorMode, mapLine } from '../tokens.ts';
 
 export interface LatLng {
   lat: number;
@@ -161,37 +161,38 @@ const FONT_STACK =
 
 export function mapStyle(opts: { textScale?: TextScaleName } = {}): MapStyle {
   const casing = color.route.casing;
+  const mode = colorMode();
   return {
     route: {
-      color: colorAt('route.verified'),
+      color: colorAt('route.verified', mode),
       weight: mapLine.verified.stroke,
       casingColor: casing,
       casingWeight: mapLine.verified.casing,
       dash: 'solid',
     },
     alternative: {
-      color: colorAt('route.alt'),
+      color: colorAt('route.alt', mode),
       weight: mapLine.alternative.stroke,
       casingColor: casing,
       casingWeight: mapLine.alternative.casing,
       dash: 'solid',
     },
     blocked: {
-      color: colorAt('status.danger'),
+      color: colorAt('status.danger', mode),
       weight: mapLine.blocked.stroke,
       casingColor: casing,
       casingWeight: mapLine.blocked.casing,
       dash: 'solid',
     },
     unverified: {
-      color: colorAt('route.verified'),
+      color: colorAt('route.verified', mode),
       weight: mapLine.verified.stroke,
-      casingColor: colorAt('route.verified'),
+      casingColor: colorAt('route.verified', mode),
       casingWeight: mapLine.verified.stroke,
       dash: 'solid',
     },
     hot: {
-      color: colorAt('brand.coral'),
+      color: colorAt('brand.coral', mode),
       weight: mapLine.hot.stroke,
       casingColor: casing,
       casingWeight: mapLine.hot.casing,

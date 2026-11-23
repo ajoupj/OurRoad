@@ -1,8 +1,11 @@
 import { FACILITY_NEARBY_RADIUS, type FacilityInterest, type StationGuide } from '@modu/contracts';
 import { t } from '@modu/copy';
 import type { LatLng } from '@modu/ui/map';
+import { api } from '../../api/client.ts';
 import { servingRouteSummary } from '../bus/serving-routes.ts';
 import { statusText, typeName } from '../facilities/present.ts';
+import { busStopQuery, searchStoredBusStops, type NearbyBusStop } from '../offline/bus-stops.ts';
+import { searchPlaces } from '../search/places.ts';
 import { searchSubwayStations } from '../stations/subway.ts';
 import { fetchNearbyBusBoard, fetchNearbyFacilities } from './api.ts';
 import { distanceText } from './geo.ts';
@@ -16,6 +19,8 @@ export interface MapSearchResult extends LatLng {
   stationGuide?: StationGuide;
   stopCode?: string;
 }
+
+export type StopSearchLandmark = LatLng & { name: string };
 
 export const MAP_FACILITY_INTERESTS = [
   'COOLING_SHELTER',
@@ -41,9 +46,8 @@ function limitedResults(items: MapSearchResult[]): MapSearchResult[] {
   return [...distinct.values()];
 }
 
-export async function searchMapStops(center: LatLng): Promise<MapSearchResult[]> {
-  const { items } = await fetchNearbyBusBoard(center);
-  return items.map((stop) => ({
+function stopResult(stop: NearbyBusStop): MapSearchResult {
+  return {
     id: stop.station_id,
     name: stop.name,
     lat: stop.lat,
@@ -57,7 +61,53 @@ export async function searchMapStops(center: LatLng): Promise<MapSearchResult[]>
     ]
       .filter(Boolean)
       .join(' · '),
-  }));
+  };
+}
+
+export async function searchMapStops(
+  keyword: string,
+  center: LatLng,
+  signal: AbortSignal,
+  previousLandmark: StopSearchLandmark | undefined,
+): Promise<{ items: MapSearchResult[]; landmark?: StopSearchLandmark }> {
+  if (!keyword)
+    return { items: (await fetchNearbyBusBoard(center, api, signal)).items.map(stopResult) };
+
+  const { isNumber, matches } = busStopQuery(keyword);
+  const landmark = isNumber ? previousLandmark : undefined;
+  const stopsCenter = landmark ?? center;
+  const live = await fetchNearbyBusBoard(stopsCenter, api, signal).then(
+    ({ items }) => ({ items }),
+    (error: unknown) => ({ error }),
+  );
+  const candidates = new Map<string, NearbyBusStop>();
+  for (const stop of searchStoredBusStops(stopsCenter, matches))
+    candidates.set(stop.station_id, stop);
+  if ('items' in live) {
+    for (const stop of live.items) {
+      if (matches(stop)) candidates.set(stop.station_id, stop);
+      else candidates.delete(stop.station_id);
+    }
+  }
+  if (candidates.size || isNumber) {
+    if (!candidates.size && 'error' in live) throw live.error;
+    return {
+      items: [...candidates.values()].sort((a, b) => a.distance_m - b.distance_m).map(stopResult),
+      landmark,
+    };
+  }
+
+  // If the name refers to a landmark, continue showing stops around that place.
+  const place = (await searchPlaces(keyword, center, api, signal)).items[0];
+  if (!place) {
+    if ('error' in live) throw live.error;
+    return { items: [] };
+  }
+  const { items } = await fetchNearbyBusBoard(place, api, signal);
+  return {
+    items: items.map(stopResult),
+    landmark: { lat: place.lat, lng: place.lng, name: place.name },
+  };
 }
 
 export async function searchMapSubway(

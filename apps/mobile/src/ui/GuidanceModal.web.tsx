@@ -1,13 +1,10 @@
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
-import { useEffect, useRef, type ComponentRef } from 'react';
-import { useEffect as useKeyEffect } from 'react';
-import { View, type ViewStyle } from 'react-native';
+import { useLayoutEffect, useRef, type ComponentRef } from 'react';
+import { View } from 'react-native';
 import { AlertFlash } from './AlertFlash.tsx';
 import { TONE, type BannerTone } from './guidance-tone.ts';
 import { Icon, type IconName } from './Icon.tsx';
-
-const FIXED = { position: 'fixed' } as unknown as ViewStyle;
 
 export interface ModalAction {
   label: string;
@@ -28,54 +25,54 @@ export function GuidanceModal(props: {
   flash?: boolean;
   testID?: string;
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const c = TONE[props.tone];
   const { visible, onRequestClose } = props;
-  useEffect(() => {
-    const el = titleRef.current as unknown as { focus?: () => void } | null;
-    if (visible) el?.focus?.();
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!visible || !dialog) return undefined;
+    dialog.showModal();
+    (titleRef.current as unknown as HTMLElement | null)?.focus({ preventScroll: true });
+    return () => dialog.close();
   }, [visible]);
-  useKeyEffect(() => {
-    if (!visible) return undefined;
-    const onKey = (e: { key: string }) => {
-      if (e.key === 'Escape') onRequestClose();
-    };
-    const doc = globalThis as unknown as {
-      addEventListener(t: string, f: (e: { key: string }) => void): void;
-      removeEventListener(t: string, f: (e: { key: string }) => void): void;
-    };
-    doc.addEventListener('keydown', onKey);
-    return () => doc.removeEventListener('keydown', onKey);
-  }, [visible, onRequestClose]);
   if (!visible) return null;
   const titleId = `${props.testID ?? 'guidance'}-title`;
   return (
-    <View style={[FIXED, { top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000 }]}>
+    <dialog
+      ref={dialogRef}
+      data-guidance-dialog
+      data-testid={props.testID}
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onRequestClose();
+      }}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        maxWidth: 'none',
+        maxHeight: 'none',
+        border: 0,
+        padding: 0,
+        margin: 0,
+        background: 'transparent',
+      }}
+    >
+      <style>{`[data-guidance-dialog]::backdrop { background: ${colorAt('ink.900')}; opacity: 0.55; }`}</style>
       <View
         style={{
-          flex: 1,
+          minHeight: '100%',
           justifyContent: props.big ? 'center' : 'flex-end',
           padding: space['4'],
         }}
       >
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: colorAt('ink.900'),
-            opacity: 0.55,
-          }}
-        />
         {props.flash ? <AlertFlash testID="guidance-flash" active={props.visible} /> : null}
         <View
-          testID={props.testID}
-          aria-modal
-          role="alertdialog"
-          aria-labelledby={titleId}
           style={{
             width: '100%',
             maxWidth: 480,
@@ -102,7 +99,7 @@ export function GuidanceModal(props: {
           >
             <Icon name={props.icon} size={32} tone={c.icon} />
           </View>
-          <View ref={titleRef} nativeID={titleId} accessible focusable accessibilityRole="header">
+          <View ref={titleRef} nativeID={titleId} tabIndex={-1} accessibilityRole="header">
             <AppText variant={props.big ? 'title' : 'sheet-title'}>{props.title}</AppText>
           </View>
           {props.body ? <AppText>{props.body}</AppText> : null}
@@ -123,6 +120,6 @@ export function GuidanceModal(props: {
           </View>
         </View>
       </View>
-    </View>
+    </dialog>
   );
 }

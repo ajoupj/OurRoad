@@ -1,9 +1,14 @@
-import { setColorMode } from '@modu/ui';
-import { PRETENDARD_FONT_ASSETS, TextScaleProvider, useReduceMotion } from '@modu/ui/native';
+import { contrastColorProperty, HIGH_CONTRAST, setColorMode } from '@modu/ui';
+import {
+  ColorModeProvider,
+  PRETENDARD_FONT_ASSETS,
+  TextScaleProvider,
+  useReduceMotion,
+} from '@modu/ui/native';
 import { FontDisplay, useFonts, type FontSource } from 'expo-font';
 import { SplashScreen, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { AppState, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useAutoContrast } from '../src/features/device/useAutoContrast.ts';
@@ -68,25 +73,38 @@ export default function RootLayout() {
   const display = displayOf(settings);
   const sunny = useAutoContrast(display.auto_contrast === true);
   const mode = display.high_contrast || sunny ? 'high' : 'standard';
-  setColorMode(mode);
+  setColorMode(mode, WEB);
+  useLayoutEffect(() => {
+    if (!WEB || typeof document === 'undefined' || mode !== 'high') return undefined;
+    const palette = document.documentElement.style;
+    for (const [path, value] of Object.entries(HIGH_CONTRAST)) {
+      palette.setProperty(contrastColorProperty(path), value);
+    }
+    return () => {
+      for (const path of Object.keys(HIGH_CONTRAST))
+        palette.removeProperty(contrastColorProperty(path));
+    };
+  }, [mode]);
   setSpeechRate(display.speech_rate);
 
   if (!ready) return null;
   return (
     <SafeAreaProvider>
       <TextScaleProvider value={settings?.accessibility.text_scale ?? 'DEFAULT'}>
-        <StatusBar style="dark" />
-        <View key={mode} style={{ flex: 1 }}>
-          <WebFrame>
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                ...(reduceMotion ? { animation: 'none' } : null),
-              }}
-            />
-          </WebFrame>
-          {Platform.OS === 'web' ? <WebDialogHost /> : null}
-        </View>
+        <ColorModeProvider value={mode}>
+          <StatusBar style="dark" />
+          <View key={WEB ? undefined : mode} style={{ flex: 1 }}>
+            <WebFrame>
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  ...(reduceMotion ? { animation: 'none' } : null),
+                }}
+              />
+            </WebFrame>
+            {WEB ? <WebDialogHost /> : null}
+          </View>
+        </ColorModeProvider>
       </TextScaleProvider>
     </SafeAreaProvider>
   );

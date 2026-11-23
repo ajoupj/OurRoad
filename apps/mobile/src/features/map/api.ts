@@ -32,11 +32,16 @@ export async function fetchEnvMeta(): Promise<EnvTilesMetaResponse> {
   return EnvTilesMetaResponse.parse(await res.json());
 }
 
-export const fetchNearbyStops = (p: { lat: number; lng: number }, client: ApiClient = api) =>
+export const fetchNearbyStops = (
+  p: { lat: number; lng: number },
+  client: ApiClient = api,
+  signal?: AbortSignal,
+) =>
   client.post(
     '/v1/transit/stops/nearby',
     { lat: p.lat, lng: p.lng, radius_m: BUS_STOP_RADIUS_M },
     NearbyStopsResponse,
+    signal,
   );
 
 type NearbyBusBoard = { items: NearbyBusStop[]; offline: boolean };
@@ -44,6 +49,7 @@ type NearbyBusBoard = { items: NearbyBusStop[]; offline: boolean };
 export function fetchNearbyBusBoard(
   center: { lat: number; lng: number },
   client: ApiClient = api,
+  signal?: AbortSignal,
 ): Promise<NearbyBusBoard> {
   const allowOffline = client === api;
   const local = (): NearbyBusBoard => {
@@ -73,7 +79,7 @@ export function fetchNearbyBusBoard(
   return withOfflineFallback(
     async () => {
       try {
-        const { items } = await fetchNearbyStops(center, client);
+        const { items } = await fetchNearbyStops(center, client, signal);
         const frame = localFrame(center);
         const boardingStops = items
           .filter((stop) => isBoardingStop(stop.name))
@@ -101,6 +107,7 @@ export function fetchNearbyBusBoard(
     },
     local,
     allowOffline,
+    signal,
   );
 }
 

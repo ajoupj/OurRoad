@@ -16,13 +16,12 @@ import {
   TransitStationArrivalsQuery,
   TransitStationArrivalsResponse,
 } from '@modu/contracts';
-import { RouteInvariantError } from '@modu/core';
 import type { ServerContext } from '../context.ts';
 import { ProblemError } from '../platform/problem.ts';
 import { LIMITS } from '../platform/rate-limit.ts';
 import { legacyWalkRoute } from '../routing/legacy-response.ts';
-import { createWalkPlanner, RouteTimeoutError, type WalkPlanner } from '../routing/plan-walk.ts';
-import { PolicyUnavailableError } from '../routing/policy.ts';
+import { createWalkPlanner, type WalkPlanner } from '../routing/plan-walk.ts';
+import { rethrowPlanningError } from '../routing/route-errors.ts';
 import { createTransitPlanService } from './plans.ts';
 import { searchBusRoutes } from './route-search.ts';
 import { createArrivalsService, type OpsAlert, type TransitSettings } from './arrivals-cache.ts';
@@ -187,20 +186,7 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
           })),
         });
       } catch (err) {
-        if (err instanceof PolicyUnavailableError) throw new ProblemError('maintenance');
-        if (err instanceof RouteTimeoutError) throw new ProblemError('route-timeout');
-        if (err instanceof RouteInvariantError) {
-          req.log.error(
-            {
-              event: 'route_invariant_violation',
-              broken: err.broken,
-              metric: 'route_invariant_violation_total',
-            },
-            'route invariant violated — response withheld',
-          );
-          throw new ProblemError('route-invariant');
-        }
-        throw err;
+        rethrowPlanningError(err, req.log);
       }
     },
   );

@@ -15,6 +15,7 @@ export interface ReportDraft {
   shotAt: string | null;
   location: ReportLocation | null;
   note: string;
+  sending: boolean;
   aiHint: DeviceAiHint | null;
   aiHintAttach: boolean;
 }
@@ -33,6 +34,7 @@ const fresh = (): ReportDraft => ({
   shotAt: null,
   location: null,
   note: '',
+  sending: false,
   aiHint: null,
   aiHintAttach: false,
 });

@@ -17,6 +17,6 @@ export const common = {
 
   'common.ok': '확인',
   'web.share_copied': '글을 복사했어요. 문자나 메신저에 붙여 넣어 보내세요',
-  'web.share_failed': '복사하지 못했어요. 글을 길게 눌러 복사해 주세요',
+  'web.share_failed': '자동으로 복사하지 못했어요. 아래 글을 선택해 복사해 주세요.',
   'web.settings_hint': '브라우저 주소창 옆 사이트 설정에서 위치와 카메라 권한을 허용해 주세요',
 } as const satisfies CopyTable;

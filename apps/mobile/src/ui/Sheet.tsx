@@ -44,6 +44,20 @@ const WEB_DRAG = {
   userSelect: 'none',
 } as unknown as ViewStyle;
 
+function disclosureStyle({ pressed }: { pressed: boolean }): ViewStyle {
+  return {
+    minHeight: size['touch-min-android-dp'],
+    minWidth: size['touch-min-android-dp'],
+    paddingHorizontal: space['3'],
+    borderRadius: radius.pill,
+    backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space['1'],
+  };
+}
+
 class SheetDrag {
   stops: number[] = [0];
   level = 0;
@@ -53,7 +67,7 @@ class SheetDrag {
   private gesture: { start: number; min: number; max: number } | null = null;
   private destination: number | null = null;
   readonly clickGuard = { dragged: false };
-  onLevel: (level: number) => void = () => undefined;
+  private onLevel: (level: number) => void = () => undefined;
   get min() {
     return this.stops[0]!;
   }
@@ -78,8 +92,14 @@ class SheetDrag {
     return () => this.height.removeListener(subscription);
   }
 
-  sync(v: { stops: number[]; level: number; duration: number; onLevel: (level: number) => void }) {
-    Object.assign(this, v);
+  sync(stops: number[], level: number, duration: number) {
+    this.stops = stops;
+    this.level = level;
+    this.duration = duration;
+  }
+
+  setOnLevel(onLevel: (level: number) => void) {
+    this.onLevel = onLevel;
   }
 
   private target(vy: number): number {
@@ -141,7 +161,8 @@ class SheetDrag {
       onPanResponderMove: (_e, g) => {
         if (!this.gesture) return;
         const { start, min, max } = this.gesture;
-        this.height.setValue(Math.min(max, Math.max(min, start - g.dy)));
+        const next = Math.min(max, Math.max(min, start - g.dy));
+        if (next !== this.current) this.height.setValue(next);
       },
       onPanResponderRelease: (_e, g) => {
         if (!this.gesture) return;
@@ -171,7 +192,10 @@ export function Sheet(props: {
   presentation?: { progress: Animated.Value; phase: 'idle' | 'hidden' | 'restoring' };
   collapsedHeight?: number;
   collapsedBodyHeight?: number;
+  maxCollapsedHeight?: number;
   bodyKey?: string;
+  expandLabel?: string;
+  showExpandToggle?: boolean;
   peek?: ReactNode;
   footer?: ReactNode;
   onCollapsedHeight?: (h: number) => void;
@@ -187,10 +211,11 @@ export function Sheet(props: {
   const [footerH, setFooterH] = useState(0);
   const [contentH, setContentH] = useState(0);
   const auto = props.collapsedHeight === undefined;
-  const fixedHeight = headerH + peekH + footerH;
+  const fixedHeight = headerH + (props.peek ? peekH : 0) + (props.footer ? footerH : 0);
+  const previewLimit = Math.min(props.maxHeight, props.maxCollapsedHeight ?? props.maxHeight);
   const previewHeight = Math.max(
     0,
-    Math.min(props.collapsedBodyHeight ?? 0, props.maxHeight - fixedHeight),
+    Math.min(props.collapsedBodyHeight ?? 0, previewLimit - fixedHeight),
   );
   const collapsedHeight = auto
     ? headerH
@@ -209,6 +234,7 @@ export function Sheet(props: {
   const lowered = lowerable && props.lowered === true && !expanded;
   const toggleExpanded = canExpand ? expanded : !lowered;
   const bodyAvailable = expanded || (!lowered && (!auto || previewHeight > 0));
+  const clippedPreview = auto && !expanded && previewHeight < (props.collapsedBodyHeight ?? 0);
   useEffect(() => {
     if (auto && collapsedHeight > 0) onCollapsedHeight?.(collapsedHeight);
   }, [auto, collapsedHeight, onCollapsedHeight]);
@@ -219,16 +245,22 @@ export function Sheet(props: {
     : lowered || canExpand
       ? 'sheet.expand'
       : 'sheet.lower';
+  const toggleText =
+    !expanded && canExpand && props.expandLabel ? props.expandLabel : t(toggleLabel);
   useEffect(() => {
     if (loweredHeight > 0) onLoweredHeight?.(loweredHeight);
   }, [loweredHeight, onLoweredHeight]);
-  const stops = [
-    ...(loweredHeight > 0 ? [loweredHeight] : []),
-    collapsedHeight,
-    ...(expandedHeight > collapsedHeight ? [expandedHeight] : []),
-  ];
-  const level =
-    lowered && loweredHeight > 0 ? 0 : expanded ? stops.length - 1 : stops.indexOf(collapsedHeight);
+  const stops = useMemo(
+    () => [
+      ...(loweredHeight > 0 ? [loweredHeight] : []),
+      collapsedHeight,
+      ...(expandedHeight > collapsedHeight ? [expandedHeight] : []),
+    ],
+    [collapsedHeight, expandedHeight, loweredHeight],
+  );
+  const base = canLower ? 1 : 0;
+  const top = stops.length - 1;
+  const level = lowered && canLower ? 0 : expanded ? top : base;
   const duration = useMotionDuration('base');
   const [drag] = useState(
     () =>
@@ -241,7 +273,6 @@ export function Sheet(props: {
   const toggle = useRef<ComponentRef<typeof Pressable>>(null);
   const focusToggleOnLower = useRef(false);
   const target = stops[level] ?? collapsedHeight;
-  const stopsKey = stops.join(',');
   const { phase: presentationPhase = 'idle', progress: presentationProgress } =
     props.presentation ?? {};
   const previousPresentationPhase = useRef<typeof presentationPhase>('idle');
@@ -290,35 +321,18 @@ export function Sheet(props: {
   }, [drag, presentationPhase, presentationTravel, target]);
 
   useEffect(() => {
-    const s = stopsKey.split(',').map(Number);
-    const top = s.length - 1;
-    const base = loweredHeight > 0 ? 1 : 0;
-    drag.sync({
-      stops: s,
-      level,
-      duration,
-      onLevel: (next) => {
-        const nextExpanded = next === top && top > base;
-        const nextLowered = base === 1 && next === 0;
-        if (nextExpanded !== expanded) onExpandedChange(nextExpanded);
-        if (lowerable && nextLowered !== lowered) onLoweredChange?.(nextLowered);
-      },
+    drag.setOnLevel((next) => {
+      const nextExpanded = next === top && top > base;
+      const nextLowered = base === 1 && next === 0;
+      if (nextExpanded !== expanded) onExpandedChange(nextExpanded);
+      if (nextLowered !== lowered) onLoweredChange?.(nextLowered);
     });
+  }, [drag, top, base, expanded, lowered, onExpandedChange, onLoweredChange]);
+
+  useEffect(() => {
+    drag.sync(stops, level, duration);
     if (presentationPhase === 'idle') drag.settle(target);
-  }, [
-    drag,
-    stopsKey,
-    level,
-    target,
-    loweredHeight,
-    duration,
-    expanded,
-    lowered,
-    lowerable,
-    onExpandedChange,
-    onLoweredChange,
-    presentationPhase,
-  ]);
+  }, [drag, stops, level, duration, target, presentationPhase]);
 
   const presentationStyle = useMemo(
     () =>
@@ -331,6 +345,7 @@ export function Sheet(props: {
     presentationPhase !== 'idle'
       ? { ...HIDDEN, pointerEvents: 'none' as const, ...(webOverlay ? { inert: true } : null) }
       : null;
+  const loweredProps = lowered ? { ...HIDDEN, ...(webOverlay ? { inert: true } : null) } : null;
   const sheet = (
     <Animated.View
       ref={surface}
@@ -406,17 +421,7 @@ export function Sheet(props: {
                     document.activeElement === (event.currentTarget as unknown as HTMLElement);
                   onLoweredChange?.(true);
                 }}
-                style={({ pressed }) => ({
-                  minHeight: size['touch-min-android-dp'],
-                  minWidth: size['touch-min-android-dp'],
-                  paddingHorizontal: space['3'],
-                  borderRadius: radius.pill,
-                  backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: space['1'],
-                })}
+                style={disclosureStyle}
               >
                 <AppText variant="label" scaleRole="compact" tone="ink.600">
                   {t('sheet.lower')}
@@ -424,7 +429,7 @@ export function Sheet(props: {
                 <Icon name="chevron-double-down" tone="ink.600" />
               </Pressable>
             ) : null}
-            {canExpand || canLower ? (
+            {canLower || (canExpand && (props.showExpandToggle !== false || clippedPreview)) ? (
               <Pressable
                 ref={toggle}
                 testID={
@@ -433,7 +438,7 @@ export function Sheet(props: {
                     : undefined
                 }
                 accessibilityRole="button"
-                accessibilityLabel={`${t(toggleLabel)}, ${props.title}`}
+                accessibilityLabel={`${toggleText}, ${props.title}`}
                 accessibilityState={{ expanded: toggleExpanded }}
                 aria-expanded={toggleExpanded}
                 onPress={() => {
@@ -441,20 +446,10 @@ export function Sheet(props: {
                   else if (canExpand) onExpandedChange(!expanded);
                   else onLoweredChange?.(true);
                 }}
-                style={({ pressed }) => ({
-                  minHeight: size['touch-min-android-dp'],
-                  minWidth: size['touch-min-android-dp'],
-                  paddingHorizontal: space['3'],
-                  borderRadius: radius.pill,
-                  backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: space['1'],
-                })}
+                style={disclosureStyle}
               >
                 <AppText variant="label" scaleRole="compact" tone="ink.600">
-                  {t(toggleLabel)}
+                  {toggleText}
                 </AppText>
                 <Icon
                   name={
@@ -474,7 +469,7 @@ export function Sheet(props: {
       {props.peek ? (
         <View
           {...drag.header.panHandlers}
-          {...(lowered ? HIDDEN : null)}
+          {...loweredProps}
           pointerEvents={lowered ? 'none' : 'auto'}
           onLayout={(e) => setPeekH(e.nativeEvent.layout.height)}
           style={[
@@ -522,7 +517,7 @@ export function Sheet(props: {
       </View>
       {props.footer ? (
         <Animated.View
-          {...(lowered ? HIDDEN : null)}
+          {...loweredProps}
           pointerEvents={lowered ? 'none' : 'auto'}
           onLayout={(e) => setFooterH(e.nativeEvent.layout.height)}
           style={[
@@ -535,6 +530,7 @@ export function Sheet(props: {
               backgroundColor: colorAt('surface.card'),
             },
             webMotion && { transform: [{ translateY: webMotion.footer }] },
+            lowered && webMotion && WEB_HIDDEN,
           ]}
         >
           {props.footer}

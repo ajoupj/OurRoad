@@ -1,4 +1,9 @@
+import type { TransitStationArrival } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
+
+export function lowFloorEta(arrival: TransitStationArrival): number | null {
+  return arrival.low_floor_eta_seconds ?? (arrival.low_floor === true ? arrival.eta_seconds : null);
+}
 
 export function arrivalEta(
   secondsAtFetch: number,

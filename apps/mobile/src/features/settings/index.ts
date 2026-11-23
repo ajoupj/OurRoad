@@ -1,6 +1,13 @@
 import type { ConstraintKey, FacilityInterest, PreferenceKey, RouteLevel } from '@modu/contracts';
+import { useMemo } from 'react';
 import { secureStore } from '../../platform/storage.ts';
-import { easyRouteOptions, localDay, routeLevelOf, type DeviceSettings } from './schema.ts';
+import {
+  defaultSettings,
+  easyRouteOptions,
+  localDay,
+  routeLevelOf,
+  type DeviceSettings,
+} from './schema.ts';
 import { createSettingsStore, useSettingsState } from './store.ts';
 
 export * from './schema.ts';
@@ -10,6 +17,15 @@ export { createSettingsStore, type SettingsState, type SettingsStore } from './s
 export const settingsStore = createSettingsStore(secureStore);
 
 export const useSettings = () => useSettingsState(settingsStore);
+
+export function useRoutingSettings(): DeviceSettings | null {
+  const { status, settings } = useSettings();
+  return useMemo(
+    () =>
+      status === 'ready' ? (settings ?? defaultSettings(false, new Date().toISOString())) : null,
+    [status, settings],
+  );
+}
 
 export function routeRequestOptions(
   settings: DeviceSettings,

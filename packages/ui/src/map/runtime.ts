@@ -713,6 +713,14 @@ export function createModuMap(
   map.setCopyrightPosition(kakao.maps.CopyrightPosition.BOTTOMLEFT, false);
   let followCamera: MapFollowCamera | null = null;
   let destroyed = false;
+
+  function centerOn(target: KakaoLatLng): void {
+    const current = map.getCenter();
+    if (current.getLat() !== target.getLat() || current.getLng() !== target.getLng()) {
+      map.setCenter(target);
+    }
+  }
+
   type ResizeObserverHandle = { observe(target: unknown): void; disconnect(): void };
   let resizeObserver: ResizeObserverHandle | undefined;
   const Observer = (
@@ -745,11 +753,11 @@ export function createModuMap(
       if (projection && Point) {
         const point = projection.containerPointFromCoords(c);
         // Move the new center by the change in viewport midpoint to keep c at its old pixel.
-        map.setCenter(
+        centerOn(
           projection.coordsFromContainerPoint(new Point(point.x + offsetX, point.y + offsetY)),
         );
       } else {
-        map.setCenter(c);
+        centerOn(c);
       }
     });
     resizeObserver.observe(container);
@@ -1129,7 +1137,6 @@ export function createModuMap(
 
   function setScene(scene: MapScene): void {
     if (destroyed || previousScene === scene) return;
-    const nextPaths = routePaths(scene);
     const previous = previousScene;
     const sameStaticGeometry =
       previous &&
@@ -1138,7 +1145,14 @@ export function createModuMap(
           previous[layer] === scene[layer] || (!previous[layer]?.length && !scene[layer]?.length)
         );
       });
-    if (!sameStaticGeometry || !updatePaths(nextPaths)) drawGeometry(scene, nextPaths);
+    if (
+      !sameStaticGeometry ||
+      previous?.routes !== scene.routes ||
+      previous.unverified !== scene.unverified
+    ) {
+      const nextPaths = routePaths(scene);
+      if (!sameStaticGeometry || !updatePaths(nextPaths)) drawGeometry(scene, nextPaths);
+    }
     if (previous?.markers !== scene.markers) updateMarkers(scene.markers);
     previousScene = scene;
   }
@@ -1147,7 +1161,7 @@ export function createModuMap(
     if (points.length === 0) return;
     endFollow();
     if (points.length === 1) {
-      map.setCenter(toLatLng(kakao, points[0]!));
+      centerOn(toLatLng(kakao, points[0]!));
       return;
     }
     const bounds = new kakao.maps.LatLngBounds();
@@ -1165,13 +1179,13 @@ export function createModuMap(
     const projection = map.getProjection?.();
     const Point = kakao.maps.Point;
     if (visibleHeight <= 0 || !projection || !Point) {
-      map.setCenter(center);
+      centerOn(center);
       return;
     }
     const anchorY = camera.insetTop + visibleHeight * (2 / 3);
     const target = projection.containerPointFromCoords(center);
     const offsetY = anchorY - clientHeight / 2;
-    map.setCenter(projection.coordsFromContainerPoint(new Point(target.x, target.y - offsetY)));
+    centerOn(projection.coordsFromContainerPoint(new Point(target.x, target.y - offsetY)));
   }
 
   function setFollowCamera(camera: MapFollowCamera): void {
@@ -1216,7 +1230,7 @@ export function createModuMap(
     },
     setCenter: function (center: LatLng) {
       endFollow();
-      map.setCenter(toLatLng(kakao, center));
+      centerOn(toLatLng(kakao, center));
     },
     setFollowCamera: setFollowCamera,
     fitTo: fitTo,

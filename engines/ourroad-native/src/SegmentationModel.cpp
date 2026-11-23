@@ -1,6 +1,9 @@
 #include <ourroad/SegmentationModel.hpp>
 
+#include "ParallelImageRows.hpp"
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -244,33 +247,43 @@ cv::Mat prepareSegmentationImage(const SegmentationConfig& config, const cv::Mat
     const int dimensions[] = {1, 3, config.inputSize.height, config.inputSize.width};
     cv::Mat blob(4, dimensions, CV_32F);
     const auto plane = static_cast<std::size_t>(config.inputSize.height) * config.inputSize.width;
+    float* const input = blob.ptr<float>();
+    std::atomic<bool> invalidNormalization{false};
     // F.interpolate(mode="area") is adaptive average pooling, including overlapping
     // bins for non-integer ratios. INTER_AREA does not have the same general rule.
-    for (int y = 0; y < config.inputSize.height; ++y) {
-        const int top = static_cast<int>(static_cast<std::int64_t>(y) * rgb.rows / config.inputSize.height);
-        const int bottom = static_cast<int>((static_cast<std::int64_t>(y + 1) * rgb.rows + config.inputSize.height - 1) / config.inputSize.height);
-        for (int x = 0; x < config.inputSize.width; ++x) {
-            const int left = static_cast<int>(static_cast<std::int64_t>(x) * rgb.cols / config.inputSize.width);
-            const int right = static_cast<int>((static_cast<std::int64_t>(x + 1) * rgb.cols + config.inputSize.width - 1) / config.inputSize.width);
-            std::array<double, 3> sum{};
-            for (int row = top; row < bottom; ++row) {
-                const cv::Vec3f* pixels = rgb.ptr<cv::Vec3f>(row);
-                for (int col = left; col < right; ++col) {
-                    for (int channel = 0; channel < 3; ++channel) { sum[channel] += pixels[col][channel]; }
+    detail::forImageRows(config.inputSize.height, [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+            const int top = static_cast<int>(static_cast<std::int64_t>(y) * rgb.rows / config.inputSize.height);
+            const int bottom = static_cast<int>((static_cast<std::int64_t>(y + 1) * rgb.rows + config.inputSize.height - 1) / config.inputSize.height);
+            for (int x = 0; x < config.inputSize.width; ++x) {
+                const int left = static_cast<int>(static_cast<std::int64_t>(x) * rgb.cols / config.inputSize.width);
+                const int right = static_cast<int>((static_cast<std::int64_t>(x + 1) * rgb.cols + config.inputSize.width - 1) / config.inputSize.width);
+                std::array<double, 3> sum{};
+                for (int row = top; row < bottom; ++row) {
+                    const cv::Vec3f* pixels = rgb.ptr<cv::Vec3f>(row);
+                    for (int col = left; col < right; ++col) {
+                        for (int channel = 0; channel < 3; ++channel) { sum[channel] += pixels[col][channel]; }
+                    }
+                }
+                const double count = static_cast<double>(bottom - top) * (right - left);
+                for (int channel = 0; channel < 3; ++channel) {
+                    const float value = static_cast<float>(sum[channel] / count);
+                    const double fraction = (static_cast<double>(value) - config.normalization.low[channel]) /
+                        (config.normalization.high[channel] - config.normalization.low[channel]);
+                    const double normalized = (std::clamp(fraction, 0.0, 1.0) - config.normalization.offset) /
+                        config.normalization.divisor;
+                    const float output = static_cast<float>(normalized);
+                    if (!std::isfinite(output)) {
+                        invalidNormalization.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    input[channel * plane + static_cast<std::size_t>(y) * config.inputSize.width + x] = output;
                 }
             }
-            const double count = static_cast<double>(bottom - top) * (right - left);
-            for (int channel = 0; channel < 3; ++channel) {
-                const float value = static_cast<float>(sum[channel] / count);
-                const double fraction = (static_cast<double>(value) - config.normalization.low[channel]) /
-                    (config.normalization.high[channel] - config.normalization.low[channel]);
-                const double normalized = (std::clamp(fraction, 0.0, 1.0) - config.normalization.offset) /
-                    config.normalization.divisor;
-                const float output = static_cast<float>(normalized);
-                if (!std::isfinite(output)) { throw std::runtime_error("Normalization produced a non-finite input."); }
-                blob.ptr<float>()[channel * plane + static_cast<std::size_t>(y) * config.inputSize.width + x] = output;
-            }
         }
+    });
+    if (invalidNormalization.load(std::memory_order_relaxed)) {
+        throw std::runtime_error("Normalization produced a non-finite input.");
     }
     return blob;
 }
@@ -285,15 +298,27 @@ cv::Mat decodeSegmentationLogits(const SegmentationConfig& config, const cv::Mat
     const auto plane = static_cast<std::size_t>(config.inputSize.height) * config.inputSize.width;
     cv::Mat mask(config.inputSize, CV_8UC1);
     const float* values = logits.ptr<float>();
-    for (std::size_t pixel = 0; pixel < plane; ++pixel) {
-        int best = 0;
-        float maximum = -std::numeric_limits<float>::infinity();
-        for (std::size_t channel = 0; channel < config.labels.size(); ++channel) {
-            const float value = values[channel * plane + pixel];
-            if (!std::isfinite(value)) { throw std::runtime_error("Segmentation logits contain NaN or infinity."); }
-            if (value > maximum) { maximum = value; best = static_cast<int>(channel); }
+    unsigned char* const classes = mask.ptr<unsigned char>();
+    std::atomic<bool> invalidLogits{false};
+    detail::forImageRows(config.inputSize.height, [&](const cv::Range& rows) {
+        const auto begin = static_cast<std::size_t>(rows.start) * config.inputSize.width;
+        const auto end = static_cast<std::size_t>(rows.end) * config.inputSize.width;
+        for (std::size_t pixel = begin; pixel < end; ++pixel) {
+            int best = 0;
+            float maximum = -std::numeric_limits<float>::infinity();
+            for (std::size_t channel = 0; channel < config.labels.size(); ++channel) {
+                const float value = values[channel * plane + pixel];
+                if (!std::isfinite(value)) {
+                    invalidLogits.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                if (value > maximum) { maximum = value; best = static_cast<int>(channel); }
+            }
+            classes[pixel] = static_cast<unsigned char>(best);
         }
-        mask.ptr<unsigned char>()[pixel] = static_cast<unsigned char>(best);
+    });
+    if (invalidLogits.load(std::memory_order_relaxed)) {
+        throw std::runtime_error("Segmentation logits contain NaN or infinity.");
     }
     return mask;
 }

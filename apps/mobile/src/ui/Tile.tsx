@@ -3,6 +3,7 @@ import { AppText, useIsLargeLayout } from '@modu/ui/native';
 import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { Icon, type IconName } from './Icon.tsx';
+import { choiceTabIndex, spaceActivationKeys } from './web-choice-keys.ts';
 
 export function TileGrid({ children, testID }: { children: ReactNode; testID?: string }) {
   return (
@@ -34,6 +35,7 @@ export function ToggleTile(props: {
       accessibilityLabel={props.speech}
       accessibilityState={{ checked: on }}
       aria-checked={on}
+      {...(props.role === 'radio' ? choiceTabIndex(on) : spaceActivationKeys)}
       onPress={() => props.onChange(props.role === 'radio' ? true : !on)}
       style={({ pressed }) => ({
         flexGrow: 1,

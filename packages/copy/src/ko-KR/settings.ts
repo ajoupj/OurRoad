@@ -56,7 +56,7 @@ export const settings = {
     '역 이름·위치·노선은 국가철도공단 역사정보({date} 기준)를 사용해요. 역 안내에 엘리베이터 자료가 있는 경우 위치를 표시해요. 실시간 지하철 도착 정보는 서울 열린데이터광장에서 받아요.',
   'settings.sources.credit.rail': '도시철도역 자료',
   'settings.sources.credit.elevator': '철도역 엘리베이터 자료',
-  'settings.sources.credit.subway_arrival': '지하철 실시간 도착 자료',
+  'settings.sources.credit.subway_arrival': '서울 열린데이터광장 지하철 도착 정보',
   'settings.sources.credit.facilities': '주변 편의시설',
   'settings.sources.credit.facilities_detail':
     '앱에 저장된 주변 시설은 OpenStreetMap 자료를 사용해요. 서버에 등록된 공중화장실, 장애인 편의시설, 무더위쉼터 자료도 표시해요.',

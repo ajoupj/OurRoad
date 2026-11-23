@@ -49,12 +49,16 @@
       "sha256": "712ad747fc1f8331b78881b9b4f1bff2da94b0b8acfa0870305c52dedd951925"
     },
     {
+      "path": "src/ParallelImageRows.hpp",
+      "sha256": "347acd800957f83152f245e49a367a5c2e33c01649b32b0864bf1ef21bb71d47"
+    },
+    {
       "path": "src/SegmentationModel.cpp",
-      "sha256": "c1d5593704d2e53a5b4452931fc82e23312079ddfd93a4ada414c2ff610360f0"
+      "sha256": "8713e14216c15cf611e75c81782f3041f93ab12792b1ad6892e9bd06614d08fc"
     },
     {
       "path": "src/VisionModel.cpp",
-      "sha256": "78e70cc88eed778773b3ca9ce0697d6a26bd3360f923733fa270746763cb1cdc"
+      "sha256": "a6c6e62cf1de9216ed5dc8d3852650f033286165c23609cd2ac70a0ea769b7c0"
     },
     {
       "path": "third_party/CMakeLists.txt",

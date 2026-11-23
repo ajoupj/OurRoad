@@ -10,7 +10,7 @@ import {
 } from '@modu/ui/map';
 import { AppText, Button, fontFamilyFor, useTextScale } from '@modu/ui/native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import {
   Keyboard,
   Platform,
@@ -27,6 +27,7 @@ import { floatSurface, pill } from '../../ui/float.ts';
 import { FloatButton } from '../../ui/FloatButton.tsx';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { searchPillStyle } from '../../ui/SearchPill.tsx';
+import { choiceTabIndex, tablistKeys } from '../../ui/web-choice-keys.ts';
 import { interestName } from '../facilities/present.ts';
 import { rememberRouteOrigin } from '../routes/request.ts';
 import { distanceParts, SEARCH_DEBOUNCE_MS, searchPlaces, shouldSearch } from '../search/places.ts';
@@ -47,6 +48,7 @@ import {
   searchMapSubway,
   type MapFacilityFilter,
   type MapSearchResult,
+  type StopSearchLandmark,
 } from './map-search-results.ts';
 
 const TABS = [
@@ -58,7 +60,9 @@ const TABS = [
 ] as const satisfies readonly { id: string; icon: IconName }[];
 
 type Tab = (typeof TABS)[number]['id'];
-type Load<T> = { items: T[]; offline?: boolean } | { error: true; outsideArea?: boolean };
+type Load<T> =
+  | { items: T[]; offline?: boolean; landmark?: StopSearchLandmark }
+  | { error: true; outsideArea?: boolean };
 const FIT_DISTANCE_M = 5_000;
 const NEARBY_STOP_LIST_LIMIT = 12;
 const FACILITY_FILTERS = ['ALL', ...MAP_FACILITY_INTERESTS] as const;
@@ -116,10 +120,16 @@ export function MapSearchScreen() {
   const [attempt, setAttempt] = useState(0);
   const [places, setPlaces] = useState<{ q: string; result: Load<Place> }>();
   const [nearby, setNearby] = useState<{ key: string; result: Load<MapSearchResult> }>();
+  const previousStopLandmark = useEffectEvent(() =>
+    nearby?.key.startsWith('stops:') && 'items' in nearby.result
+      ? nearby.result.landmark
+      : undefined,
+  );
   const keyword = query.trim();
   const active = shouldSearch(keyword);
   const subway = tab === 'subway';
-  const searchMapPlaces = tab !== 'bus' && !subway;
+  const stops = tab === 'stops';
+  const searchMapPlaces = tab === 'places' || tab === 'discover';
   const baseCenter = useMemo(
     () => (here ? { lat: here.lat, lng: here.lng } : DEFAULT_MAP_CENTER),
     [here],
@@ -162,7 +172,7 @@ export function MapSearchScreen() {
     (browseSuwon ||
       !here ||
       (here.accuracyM !== null && here.accuracyM > MAX_FACILITY_LOCATION_ERROR_M));
-  const subwayKeyword = subway ? keyword : undefined;
+  const nearbyKeyword = subway || stops ? keyword : '';
   const locationTooUncertain =
     tab === 'discover' &&
     !keyword &&
@@ -172,14 +182,14 @@ export function MapSearchScreen() {
     here.accuracyM > MAX_FACILITY_LOCATION_ERROR_M;
   const browseCenter = lookingInSuwon || subwayInSuwon ? DEFAULT_MAP_CENTER : baseCenter;
   const nearbyCenter =
-    locationTooUncertain || (subway && keyword && !active)
+    locationTooUncertain || (nearbyKeyword && !active)
       ? undefined
-      : keyword && !subway
+      : keyword && searchMapPlaces
         ? matchedPlace
         : browseCenter;
   const nearbyScope = `${tab}:${tab === 'discover' ? facilityFilter : ''}:`;
   const nearbyKey =
-    nearbyCenter && `${nearbyScope}${subwayKeyword ?? ''}:${nearbyCenter.lat}:${nearbyCenter.lng}`;
+    nearbyCenter && `${nearbyScope}${nearbyKeyword}:${nearbyCenter.lat}:${nearbyCenter.lng}`;
 
   useEffect(() => {
     if (!nearbyCenter || !nearbyKey || tab === 'places' || tab === 'bus') return undefined;
@@ -187,13 +197,15 @@ export function MapSearchScreen() {
     const loadNearby = () => {
       const request =
         tab === 'subway'
-          ? searchMapSubway(subwayKeyword ?? '', nearbyCenter, controller.signal)
+          ? searchMapSubway(nearbyKeyword, nearbyCenter, controller.signal).then((items) => ({
+              items,
+            }))
           : tab === 'stops'
-            ? searchMapStops(nearbyCenter)
-            : searchMapDiscover(nearbyCenter, facilityFilter);
+            ? searchMapStops(nearbyKeyword, nearbyCenter, controller.signal, previousStopLandmark())
+            : searchMapDiscover(nearbyCenter, facilityFilter).then((items) => ({ items }));
       void request.then(
-        (items) => {
-          if (!controller.signal.aborted) setNearby({ key: nearbyKey, result: { items } });
+        (result) => {
+          if (!controller.signal.aborted) setNearby({ key: nearbyKey, result });
         },
         (error: unknown) => {
           if (!controller.signal.aborted)
@@ -204,17 +216,24 @@ export function MapSearchScreen() {
         },
       );
     };
-    const timer = subwayKeyword ? setTimeout(loadNearby, SEARCH_DEBOUNCE_MS) : undefined;
-    if (!subwayKeyword) loadNearby();
+    const timer = nearbyKeyword ? setTimeout(loadNearby, SEARCH_DEBOUNCE_MS) : undefined;
+    if (!nearbyKeyword) loadNearby();
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [attempt, facilityFilter, nearbyCenter, nearbyKey, subwayKeyword, tab]);
+  }, [attempt, facilityFilter, nearbyCenter, nearbyKey, nearbyKeyword, tab]);
 
   const nearbyLoad = nearby?.key === nearbyKey ? nearby?.result : undefined;
+  const landmark =
+    tab === 'discover'
+      ? matchedPlace?.name
+      : nearbyLoad && 'items' in nearbyLoad
+        ? nearbyLoad.landmark?.name
+        : undefined;
   const resolveError = placeLoad && 'error' in placeLoad ? placeLoad : undefined;
-  const load = tab === 'places' ? placeLoad : subway || nearbyCenter ? nearbyLoad : resolveError;
+  const load =
+    tab === 'places' ? placeLoad : subway || stops || nearbyCenter ? nearbyLoad : resolveError;
   const lastLoad =
     tab === 'places'
       ? places?.result
@@ -515,13 +534,20 @@ export function MapSearchScreen() {
               ) : null}
             </View>
           </View>
-          <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: space['1'] }}>
+          <View
+            accessibilityRole="tablist"
+            accessibilityLabel={t('search.map.title')}
+            {...tablistKeys}
+            style={{ flexDirection: 'row', gap: space['1'] }}
+          >
             {TABS.map(({ id, icon }) => (
               <Pressable
                 key={id}
                 testID={`search-map-tab-${id}`}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: tab === id }}
+                aria-selected={tab === id}
+                {...choiceTabIndex(tab === id)}
                 onPress={() => chooseTab(id)}
                 style={({ pressed }) => ({
                   ...pill(size['touch-min-android-dp'], false),
@@ -552,6 +578,7 @@ export function MapSearchScreen() {
             <View
               accessibilityRole="tablist"
               accessibilityLabel={t('fac.chips')}
+              {...tablistKeys}
               style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['1'] }}
             >
               {FACILITY_FILTERS.map((filter) => (
@@ -566,6 +593,7 @@ export function MapSearchScreen() {
                       : undefined
                   }
                   selected={facilityFilter === filter}
+                  {...choiceTabIndex(facilityFilter === filter)}
                   onPress={() => {
                     if (filter === facilityFilter) return;
                     Keyboard.dismiss();
@@ -775,9 +803,9 @@ export function MapSearchScreen() {
             ) : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
               <View style={{ flex: 1, gap: space['1'] }}>
-                {matchedPlace && tab !== 'places' && !subway ? (
+                {landmark ? (
                   <AppText variant="label" weight={700}>
-                    {t('search.map.near', { name: matchedPlace.name })}
+                    {t('search.map.near', { name: landmark })}
                   </AppText>
                 ) : null}
                 {lookingInSuwon || subwayInSuwon ? (

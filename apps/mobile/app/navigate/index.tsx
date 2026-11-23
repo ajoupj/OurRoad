@@ -3,7 +3,7 @@ import { t, tSpeech, type CopyKey } from '@modu/copy';
 import { colorAt, elevation, radius, space } from '@modu/ui';
 import type { LatLng, MapMarker, MapScene } from '@modu/ui/map';
 import { AppText, Button, ButtonRow, SwitchRow } from '@modu/ui/native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -231,6 +231,7 @@ export default function Navigate() {
   const localRoute = isOfflineRouteId(view.route?.route_id ?? '');
   const offlineLabel = localRoute ? 'nav.offline_local' : 'nav.offline';
   const { practice: practiceParam } = useLocalSearchParams<{ practice?: string }>();
+  const navigation = useNavigation();
   const [dim, setDim] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
   const [speechUnavailable, setSpeechUnavailable] = useState(false);
@@ -276,10 +277,13 @@ export default function Navigate() {
 
   useEffect(() => {
     if (cardRef.current) AccessibilityInfo.sendAccessibilityEvent(cardRef.current, 'focus');
-    const phase = navSession.getState().phase;
-    if (phase === 'active' || phase === 'starting') return;
     let active = true;
+    const unsubscribe = navigation.addListener('removed', () => {
+      void navSession.leave();
+    });
     void (async () => {
+      const { phase } = navSession.getState();
+      if (phase === 'active' || phase === 'starting') return;
       const trip = tripStore.getState().destination;
       const requested =
         trip?.lat !== undefined && trip.lng !== undefined ? { lat: trip.lat, lng: trip.lng } : null;
@@ -310,9 +314,10 @@ export default function Navigate() {
     })();
     return () => {
       active = false;
+      // Expo Router emits `removed` just after the screen unmounts.
+      queueMicrotask(unsubscribe);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [navigation, practiceParam]);
 
   useEffect(() => {
     if (view.phase === 'arrived' || view.phase === 'ended') {

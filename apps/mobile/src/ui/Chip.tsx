@@ -13,6 +13,7 @@ export function Chip(props: {
   selected?: boolean;
   role?: 'button' | 'tab';
   accessibilityLabel?: string;
+  tabIndex?: 0 | -1;
   testID?: string;
 }) {
   return (
@@ -22,6 +23,7 @@ export function Chip(props: {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={props.selected === undefined ? undefined : { selected: props.selected }}
       aria-selected={props.selected}
+      tabIndex={props.tabIndex}
       onPress={props.onPress}
       style={({ pressed }) => ({
         ...(props.onMap

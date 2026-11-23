@@ -32,5 +32,4 @@ export const stations = {
   'station.arrivals_express': '급행',
   'station.arrivals_stops_away': '{count}정거장 전 · {station}',
   'station.arrivals_previous_station': '직전 역 {status}',
-  'station.arrivals_source': '출처 서울 열린데이터광장',
 } as const satisfies CopyTable;

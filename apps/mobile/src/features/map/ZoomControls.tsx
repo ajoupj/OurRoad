@@ -1,6 +1,6 @@
 import { t } from '@modu/copy';
 import { colorAt, radius, size, space } from '@modu/ui';
-import { Animated, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { floatSurface } from '../../ui/float.ts';
 import { Icon } from '../../ui/Icon.tsx';
 
@@ -9,17 +9,15 @@ export function ZoomControls(props: {
   canZoomOut: boolean;
   onZoomIn: () => void;
   onZoomOut: () => void;
-  bottom?: number;
-  offsetY?: Animated.AnimatedInterpolation<number> | undefined;
+  bottom: number;
 }) {
   return (
-    <Animated.View
+    <View
       style={{
         ...floatSurface(),
         position: 'absolute',
         right: space['4'],
-        bottom: props.bottom ?? space['5'],
-        transform: props.offsetY ? [{ translateY: props.offsetY }] : undefined,
+        bottom: props.bottom,
         borderRadius: radius.control,
         overflow: 'hidden',
         zIndex: 10,
@@ -44,7 +42,7 @@ export function ZoomControls(props: {
         enabled={props.canZoomOut}
         onPress={props.onZoomOut}
       />
-    </Animated.View>
+    </View>
   );
 }
 

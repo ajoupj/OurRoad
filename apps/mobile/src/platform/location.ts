@@ -33,16 +33,34 @@ export function toNavFix(loc: Location.LocationObject): NavFix | null {
   };
 }
 
-let sink: ((fix: NavFix) => void) | null = null;
-let generation = 0;
+interface Tracker {
+  sink: ((fix: NavFix) => void) | null;
+  watch: Location.LocationSubscription | null;
+  detachAbort: () => void;
+}
+
+let active: Tracker | null = null;
+let taskQueue = Promise.resolve();
+
+// Both navigation modes share one native background task.
+function changeBackgroundTask<T>(operation: () => Promise<T>): Promise<T> {
+  const result = taskQueue.then(operation);
+  taskQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
 
 TaskManager.defineTask<{ locations?: Location.LocationObject[] }>(
   NAV_LOCATION_TASK,
   async ({ data, error }) => {
-    if (error || !sink) return;
+    const tracker = active;
+    if (error || !tracker?.sink) return;
     for (const loc of data?.locations ?? []) {
+      if (active !== tracker) break;
       const fix = toNavFix(loc);
-      if (fix) sink(fix);
+      if (fix) tracker.sink(fix);
     }
   },
 );
@@ -57,17 +75,19 @@ async function stopTask(): Promise<void> {
   }
 }
 
-async function foregroundGranted(): Promise<boolean> {
+async function foregroundGranted(current: () => boolean): Promise<boolean> {
   let perm = await Location.getForegroundPermissionsAsync();
+  if (!current()) return false;
   if (perm.status !== 'granted' && perm.canAskAgain) {
     perm = await Location.requestForegroundPermissionsAsync();
   }
   return perm.status === 'granted';
 }
 
-async function backgroundGranted(): Promise<boolean> {
+async function backgroundGranted(current: () => boolean): Promise<boolean> {
   try {
     let perm = await Location.getBackgroundPermissionsAsync();
+    if (!current()) return false;
     if (perm.status !== 'granted' && perm.canAskAgain) {
       perm = await Location.requestBackgroundPermissionsAsync();
     }
@@ -80,71 +100,101 @@ async function backgroundGranted(): Promise<boolean> {
 export interface TrackingOptions {
   activity?: 'walk' | 'vehicle';
   notice?: { title: string; body: string };
+  signal?: AbortSignal;
 }
 
 export async function startNavTracking(
   onFix: (fix: NavFix) => void,
   opts: TrackingOptions = {},
 ): Promise<TrackingResult> {
-  await stopNavTracking();
-  const gen = ++generation;
-  if (!(await foregroundGranted())) return { status: 'denied' };
-
-  let watch: Location.LocationSubscription | null = null;
-  let stopped = false;
+  const { signal } = opts;
+  if (signal?.aborted) return { status: 'denied' };
+  const previousStopped = stopNavTracking();
+  const current = () => active === tracker;
   const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    if (sink === onFix) sink = null;
-    watch?.remove();
-    watch = null;
-    if (gen === generation) await stopTask();
+    if (current()) await stopNavTracking();
   };
+  const abort = () => void stop();
+  const tracker: Tracker = {
+    sink: null,
+    watch: null,
+    detachAbort: () => signal?.removeEventListener('abort', abort),
+  };
+  active = tracker;
+  signal?.addEventListener('abort', abort, { once: true });
 
-  if (await backgroundGranted()) {
-    sink = onFix;
-    try {
-      await Location.startLocationUpdatesAsync(NAV_LOCATION_TASK, {
+  try {
+    await previousStopped;
+    if (!current() || !(await foregroundGranted(current))) {
+      await stop();
+      return { status: 'denied' };
+    }
+    if (!current()) return { status: 'denied' };
+    const background = await backgroundGranted(current);
+    if (!current()) return { status: 'denied' };
+
+    if (background) {
+      const started = await changeBackgroundTask(async () => {
+        if (!current()) return false;
+        tracker.sink = onFix;
+        try {
+          await Location.startLocationUpdatesAsync(NAV_LOCATION_TASK, {
+            accuracy: Location.Accuracy.BestForNavigation,
+            distanceInterval: 0,
+            timeInterval: 1000,
+            activityType:
+              opts.activity === 'vehicle'
+                ? Location.ActivityType.AutomotiveNavigation
+                : Location.ActivityType.Fitness,
+            pausesUpdatesAutomatically: false,
+            showsBackgroundLocationIndicator: true,
+            foregroundService: {
+              notificationTitle: opts.notice?.title ?? t('nav.bg.title'),
+              notificationBody: opts.notice?.body ?? t('nav.bg.body'),
+              killServiceOnDestroy: true,
+            },
+          });
+          return true;
+        } catch {
+          tracker.sink = null;
+          return false;
+        }
+      });
+      if (!current()) return { status: 'denied' };
+      if (started) return { status: 'ok', mode: 'background', stop };
+    }
+
+    tracker.sink = onFix;
+    const watch = await watchPosition(
+      {
         accuracy: Location.Accuracy.BestForNavigation,
         distanceInterval: 0,
         timeInterval: 1000,
-        activityType:
-          opts.activity === 'vehicle'
-            ? Location.ActivityType.AutomotiveNavigation
-            : Location.ActivityType.Fitness,
-        pausesUpdatesAutomatically: false,
-        showsBackgroundLocationIndicator: true,
-        foregroundService: {
-          notificationTitle: opts.notice?.title ?? t('nav.bg.title'),
-          notificationBody: opts.notice?.body ?? t('nav.bg.body'),
-          killServiceOnDestroy: true,
-        },
-      });
-      return { status: 'ok', mode: 'background', stop };
-    } catch {
-      sink = null;
+        mayShowUserSettingsDialog: false,
+      },
+      (loc) => {
+        const fix = toNavFix(loc);
+        if (fix && current()) onFix(fix);
+      },
+    );
+    if (!current()) {
+      watch.remove();
+      return { status: 'denied' };
     }
+    tracker.watch = watch;
+    return { status: 'ok', mode: 'foreground', stop };
+  } catch {
+    await stop();
+    return { status: 'denied' };
   }
-  sink = onFix;
-  watch = await watchPosition(
-    {
-      accuracy: Location.Accuracy.BestForNavigation,
-      distanceInterval: 0,
-      timeInterval: 1000,
-      mayShowUserSettingsDialog: false,
-    },
-    (loc) => {
-      const fix = toNavFix(loc);
-      if (fix && sink === onFix) onFix(fix);
-    },
-  );
-  if (stopped) watch.remove();
-  return { status: 'ok', mode: 'foreground', stop };
 }
 
-export async function stopNavTracking(): Promise<void> {
-  sink = null;
-  await stopTask();
+export function stopNavTracking(): Promise<void> {
+  const tracker = active;
+  active = null;
+  tracker?.detachAbort();
+  tracker?.watch?.remove();
+  return changeBackgroundTask(stopTask);
 }
 
-export const isNavTrackingActive = (): boolean => sink !== null;
+export const isNavTrackingActive = (): boolean => !!active?.sink;

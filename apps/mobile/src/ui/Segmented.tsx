@@ -2,6 +2,7 @@ import { colorAt, radius, space } from '@modu/ui';
 import { AppText } from '@modu/ui/native';
 import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
+import { choiceTabIndex, radioGroupKeys } from './web-choice-keys.ts';
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -23,6 +24,7 @@ export function Segmented<T extends string>(props: {
       testID={props.testID}
       accessibilityRole="radiogroup"
       accessibilityLabel={props.label}
+      {...radioGroupKeys}
       style={{
         flexDirection: 'row',
         gap: space['1'],
@@ -41,6 +43,7 @@ export function Segmented<T extends string>(props: {
             accessibilityLabel={o.speech}
             accessibilityState={{ checked: selected }}
             aria-checked={selected}
+            {...choiceTabIndex(selected)}
             onPress={() => props.onChange(o.value)}
             style={{
               flex: 1,

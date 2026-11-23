@@ -1,12 +1,17 @@
 import { t } from '@modu/copy';
-import { colorAt, size } from '@modu/ui';
-import { AppText, useIsLargeLayout } from '@modu/ui/native';
+import { colorAt, renderedFontSize, size, typeRole } from '@modu/ui';
+import { AppText, useTextScale } from '@modu/ui/native';
 import { useIsFocused } from 'expo-router';
 import { Tabs } from 'expo-router/tabs';
-import type { ReactNode } from 'react';
-import { Platform, View, type ViewStyle } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Platform, StyleSheet, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '../../src/ui/Icon.tsx';
+
+const TAB_ICON_HEIGHT = 30;
+const BAR_PADDING = 6;
+const TAB_BUTTON_PADDING = 5; // Expo Router pads its below-icon tab buttons by 5 on each side.
+type TabTitle = 'tab.map' | 'tab.bus' | 'tab.favorites' | 'tab.settings';
 
 const icon =
   (outline: IconName, filled: IconName) =>
@@ -14,7 +19,7 @@ const icon =
     <View
       style={{
         width: 56,
-        height: 30,
+        height: TAB_ICON_HEIGHT,
         borderRadius: 999,
         alignItems: 'center',
         justifyContent: 'center',
@@ -30,13 +35,15 @@ const icon =
   );
 
 const label =
-  (key: 'tab.map' | 'tab.bus' | 'tab.favorites' | 'tab.settings') =>
+  (key: TabTitle, onHeight: (key: TabTitle, height: number) => void) =>
   ({ focused }: { focused: boolean }) => (
     <AppText
       variant="label"
       scaleRole="compact"
       weight={focused ? 700 : 500}
       tone={focused ? 'brand.route-ink' : 'ink.600'}
+      onLayout={({ nativeEvent }) => onHeight(key, nativeEvent.layout.height)}
+      style={{ alignSelf: 'stretch', flexShrink: 0, textAlign: 'center' }}
     >
       {t(key)}
     </AppText>
@@ -57,8 +64,24 @@ function WebTabScreen({ children }: { children: ReactNode }) {
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
-  const large = useIsLargeLayout();
-  const bar = size['tab-bar'] + (large ? 14 : 0);
+  const scale = useTextScale();
+  const { fontScale } = useWindowDimensions();
+  const [labelHeights, setLabelHeights] = useState<Partial<Record<TabTitle, number>>>({});
+  const onLabelHeight = (key: TabTitle, height: number) => {
+    const rounded = Math.ceil(height);
+    setLabelHeights((current) =>
+      current[key] === rounded ? current : { ...current, [key]: rounded },
+    );
+  };
+  const lineHeight = renderedFontSize(typeRole('label').line, scale, 'compact', fontScale);
+  const labelHeight = Math.ceil(Math.max(lineHeight, ...Object.values(labelHeights)));
+  const bar = Math.max(
+    size['tab-bar'],
+    TAB_ICON_HEIGHT +
+      labelHeight +
+      2 * (BAR_PADDING + TAB_BUTTON_PADDING) +
+      StyleSheet.hairlineWidth,
+  );
   return (
     <Tabs
       backBehavior="history"
@@ -69,10 +92,12 @@ export default function TabsLayout() {
       }
       screenOptions={{
         headerShown: false,
+        tabBarLabelPosition: 'below-icon',
+        tabBarIconStyle: { height: TAB_ICON_HEIGHT },
         tabBarStyle: {
           height: bar + insets.bottom,
-          paddingTop: 6,
-          paddingBottom: Math.max(insets.bottom, 6),
+          paddingTop: BAR_PADDING,
+          paddingBottom: BAR_PADDING + insets.bottom,
           backgroundColor: colorAt('surface.card'),
           borderTopColor: colorAt('line.divider'),
         },
@@ -83,7 +108,7 @@ export default function TabsLayout() {
         name="map"
         options={{
           title: t('tab.map'),
-          tabBarLabel: label('tab.map'),
+          tabBarLabel: label('tab.map', onLabelHeight),
           tabBarIcon: icon('map-outline', 'map'),
         }}
       />
@@ -91,7 +116,7 @@ export default function TabsLayout() {
         name="bus"
         options={{
           title: t('tab.bus'),
-          tabBarLabel: label('tab.bus'),
+          tabBarLabel: label('tab.bus', onLabelHeight),
           tabBarIcon: icon('bus', 'bus'),
         }}
       />
@@ -99,7 +124,7 @@ export default function TabsLayout() {
         name="favorites"
         options={{
           title: t('tab.favorites'),
-          tabBarLabel: label('tab.favorites'),
+          tabBarLabel: label('tab.favorites', onLabelHeight),
           tabBarIcon: icon('star-outline', 'star'),
         }}
       />
@@ -107,7 +132,7 @@ export default function TabsLayout() {
         name="settings"
         options={{
           title: t('tab.settings'),
-          tabBarLabel: label('tab.settings'),
+          tabBarLabel: label('tab.settings', onLabelHeight),
           tabBarIcon: icon('cog-outline', 'cog'),
         }}
       />

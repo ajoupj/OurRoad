@@ -3,6 +3,7 @@ import { AppText, useMotionDuration } from '@modu/ui/native';
 import type { ReactNode } from 'react';
 import { I18nManager, Platform, Pressable, View, type ViewStyle } from 'react-native';
 import { Icon, type IconName } from './Icon.tsx';
+import { spaceActivationKeys } from './web-choice-keys.ts';
 
 export type TileTone = 'blue' | 'teal' | 'coral' | 'neutral' | 'danger';
 const TILE: Record<TileTone, { bg: string; fg: string }> = {
@@ -35,7 +36,7 @@ export function SectionCard(props: { title?: string; children: ReactNode; testID
   return (
     <View testID={props.testID} style={{ gap: space['2'] }}>
       {props.title ? (
-        <AppText variant="label" tone="ink.600" accessibilityRole="header">
+        <AppText variant="headline" accessibilityRole="header">
           {props.title}
         </AppText>
       ) : null}
@@ -146,6 +147,7 @@ export function ToggleRow(props: {
       accessibilityLabel={props.detail ? `${props.title}, ${props.detail}` : props.title}
       accessibilityState={{ checked: props.value }}
       aria-checked={props.value}
+      {...spaceActivationKeys}
       onPress={() => props.onChange(!props.value)}
       style={{ ...rowStyle(), minHeight: size['touch-min-android-dp'] + 16 }}
     >

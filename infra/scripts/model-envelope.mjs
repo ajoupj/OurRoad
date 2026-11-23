@@ -5,7 +5,8 @@ const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 const TAG_OFFSET = MAGIC.length + NONCE_BYTES;
 const CIPHERTEXT_OFFSET = TAG_OFFSET + TAG_BYTES;
-const MAX_ENVELOPE_BYTES = 64 * 1024 * 1024;
+const ANDROID_QA_MAX_ENVELOPE_BYTES = 64 * 1024 * 1024;
+const INVALID_ENVELOPE = 'The encrypted model format is invalid.';
 
 export function encryptModel(bytes, key) {
   if (
@@ -24,16 +25,12 @@ export function encryptModel(bytes, key) {
   return Buffer.concat([MAGIC, nonce, cipher.getAuthTag(), ciphertext]);
 }
 
-export function decryptModel(bytes, key) {
+export function openModelEnvelope(bytes, key, invalidEnvelopeMessage = INVALID_ENVELOPE) {
   if (
-    !Buffer.isBuffer(key) ||
-    key.length !== 32 ||
-    !(bytes instanceof Uint8Array) ||
     bytes.length <= CIPHERTEXT_OFFSET ||
-    bytes.length > MAX_ENVELOPE_BYTES ||
     !Buffer.from(bytes.subarray(0, MAGIC.length)).equals(MAGIC)
   ) {
-    throw new Error('The encrypted model format is invalid.');
+    throw new Error(invalidEnvelopeMessage);
   }
 
   const nonce = bytes.subarray(MAGIC.length, TAG_OFFSET);
@@ -51,4 +48,16 @@ export function decryptModel(bytes, key) {
     chunk?.fill(0);
     tail?.fill(0);
   }
+}
+
+export function decryptModel(bytes, key) {
+  if (
+    !Buffer.isBuffer(key) ||
+    key.length !== 32 ||
+    !(bytes instanceof Uint8Array) ||
+    bytes.length > ANDROID_QA_MAX_ENVELOPE_BYTES
+  ) {
+    throw new Error(INVALID_ENVELOPE);
+  }
+  return openModelEnvelope(bytes, key);
 }

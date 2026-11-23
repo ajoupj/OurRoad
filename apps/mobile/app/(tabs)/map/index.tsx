@@ -15,16 +15,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { interestName } from '../../../src/features/facilities/present.ts';
-import { fetchEnvMeta } from '../../../src/features/map/api.ts';
-import { envLayers } from '../../../src/features/map/env-layers.ts';
 import { homeScene } from '../../../src/features/map/favorites-scene.ts';
 import { useHere } from '../../../src/features/map/here.ts';
+import { Chip as FavChip, FavoritesBar } from '../../../src/features/map/home.tsx';
 import {
-  Chip as FavChip,
-  EnvLegend,
-  FavoritesBar,
-  type MetaState,
-} from '../../../src/features/map/home.tsx';
+  MAP_LOCATE_CLEARANCE,
+  MapLocateButton,
+} from '../../../src/features/map/MapLocateButton.tsx';
 import { MapView, type MapAvailability } from '../../../src/features/map/MapView.tsx';
 import { useMapDragSheet } from '../../../src/features/map/useMapDragSheet.ts';
 import { INTEREST_ICON, INTEREST_ICON_TONE } from '../../../src/features/map/interest-icons.ts';
@@ -36,7 +33,6 @@ import { useSettings } from '../../../src/features/settings/index.ts';
 import { announce } from '../../../src/platform/a11y.ts';
 import { Chip } from '../../../src/ui/Chip.tsx';
 import { floatSurface } from '../../../src/ui/float.ts';
-import { FloatButton } from '../../../src/ui/FloatButton.tsx';
 import { HorizontalStrip } from '../../../src/ui/HorizontalStrip.tsx';
 import { mapSearchRowStyle, RoundAction, SearchPill } from '../../../src/ui/SearchPill.tsx';
 import { Sheet } from '../../../src/ui/Sheet.tsx';
@@ -71,17 +67,6 @@ export default function MapHome() {
   const [belowCollapsed, setBelowCollapsed] = useState(false);
   const wasBelowCollapsed = useRef(false);
   const web = Platform.OS === 'web';
-  const zoomOffset = useMemo(
-    () =>
-      web
-        ? sheetMotion.interpolate({
-            inputRange: [0, collapsedH],
-            outputRange: [0, -collapsedH],
-            extrapolate: 'clamp',
-          })
-        : undefined,
-    [collapsedH, sheetMotion, web],
-  );
 
   useEffect(() => {
     if (!web) return;
@@ -93,11 +78,6 @@ export default function MapHome() {
     });
     return () => sheetMotion.removeListener(subscription);
   }, [collapsedH, sheetMotion, web]);
-  const layers = useMemo(() => envLayers(settings?.preferences ?? []), [settings?.preferences]);
-  const hasEnvLayers = layers.length > 0;
-  const [metaAttempt, setMetaAttempt] = useState(0);
-  const [meta, setMeta] = useState<{ attempt: number; state: MetaState } | null>(null);
-  const metaState: MetaState = meta?.attempt === metaAttempt ? meta.state : { kind: 'loading' };
 
   useEffect(() => {
     if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
@@ -109,25 +89,6 @@ export default function MapHome() {
       alive = false;
     };
   }, [setExpanded]);
-
-  useEffect(() => {
-    if (!hasEnvLayers) return undefined;
-    let alive = true;
-    const attempt = metaAttempt;
-    fetchEnvMeta().then(
-      (m) => {
-        if (alive) setMeta({ attempt, state: { kind: 'ready', meta: m } });
-      },
-      () => {
-        if (!alive) return;
-        setMeta({ attempt, state: { kind: 'failed' } });
-        announce(t('env.failed'));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [hasEnvLayers, metaAttempt]);
 
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
   const meLat = fix?.lat;
@@ -289,19 +250,11 @@ export default function MapHome() {
             }}
           />
         </HorizontalStrip>
-        <View
-          pointerEvents="box-none"
-          style={{ alignItems: 'flex-end', paddingHorizontal: space['4'], gap: space['2'] }}
-        >
-          <FloatButton
-            testID="home-locate"
-            icon="crosshairs-gps"
-            label={t('home.locate')}
-            accessibilityLabel={tSpeech('home.locate')}
-            busy={here.kind === 'locating'}
-            onPress={() => setLocateAttempt((n) => n + 1)}
-          />
-          {locationStatus || satelliteNoticeVisible ? (
+        {locationStatus || satelliteNoticeVisible ? (
+          <View
+            pointerEvents="box-none"
+            style={{ alignItems: 'flex-end', paddingHorizontal: space['4'] }}
+          >
             <View
               style={{
                 ...floatSurface(),
@@ -338,9 +291,18 @@ export default function MapHome() {
                 </AppText>
               ) : null}
             </View>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
       </SafeAreaView>
+
+      {!mapUncovered ? (
+        <MapLocateButton
+          testID="home-locate"
+          sheetHeight={sheetMotion}
+          busy={here.kind === 'locating'}
+          onPress={() => setLocateAttempt((n) => n + 1)}
+        />
+      ) : null}
 
       <Sheet
         testID="home-sheet"
@@ -350,9 +312,9 @@ export default function MapHome() {
         lowered={lowered}
         onLoweredChange={setLowered}
         onLoweredHeight={setLoweredH}
-        animatedHeight={web ? sheetMotion : undefined}
+        animatedHeight={sheetMotion}
         collapsedHeight={collapsedH}
-        maxHeight={Math.max(collapsedH, screenH - Math.max(topH, 132))}
+        maxHeight={Math.max(collapsedH, screenH - Math.max(topH, 132) - MAP_LOCATE_CLEARANCE)}
         presentation={presentation}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 4 }}
       >
@@ -369,7 +331,6 @@ export default function MapHome() {
             />
           }
         />
-        <EnvLegend layers={layers} meta={metaState} onRetry={() => setMetaAttempt((n) => n + 1)} />
       </Sheet>
 
       <MapView
@@ -384,9 +345,8 @@ export default function MapHome() {
         onShowList={() => router.push('/map/list')}
         overlayInsetTop={Math.max(topH, MAP_TOP_CLEARANCE)}
         overlayInsetBottom={mapUncovered ? 0 : sheetH}
-        overlayOffsetY={mapUncovered ? undefined : zoomOffset}
         onlineMapBottomInset={mapUncovered ? 0 : onlineMapInset}
-        hideZoomControls={mapUncovered || lowered}
+        hideZoomControls
         keepScreenPositionOnResize
         style={[StyleSheet.absoluteFill, { zIndex: 0 }]}
       />

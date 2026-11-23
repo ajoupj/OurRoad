@@ -12,7 +12,9 @@ export {
 } from './Choice.tsx';
 export { fontFamilyFor, PRETENDARD_FONT_ASSETS, type FontWeight } from './fonts.ts';
 export {
+  ColorModeProvider,
   TextScaleProvider,
+  useColorMode,
   useIsLargeLayout,
   useLayoutScale,
   useMotionDuration,

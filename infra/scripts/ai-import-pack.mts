@@ -1,13 +1,13 @@
-import { createDecipheriv, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { openModelEnvelope } from './model-envelope.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MODELS = join(ROOT, 'engines/models');
-const MAGIC = Buffer.from('ORRMOD01', 'ascii');
 
 interface ImportItem {
   folder: string;
@@ -100,12 +100,7 @@ interface Delivery {
 }
 
 export function openModel(enc: Uint8Array, key: Buffer): Buffer {
-  if (enc.length <= 36 || !Buffer.from(enc.subarray(0, 8)).equals(MAGIC))
-    throw new Error('not ORRMOD01');
-  const d = createDecipheriv('aes-256-gcm', key, enc.subarray(8, 20), { authTagLength: 16 });
-  d.setAAD(MAGIC);
-  d.setAuthTag(enc.subarray(20, 36));
-  return Buffer.concat([d.update(enc.subarray(36)), d.final()]);
+  return openModelEnvelope(enc, key, 'not ORRMOD01');
 }
 
 function keyFor(role: string): Buffer {

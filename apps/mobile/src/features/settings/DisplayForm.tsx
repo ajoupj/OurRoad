@@ -11,6 +11,7 @@ import { TileGrid, ToggleTile } from '../../ui/Tile.tsx';
 import type { IconName } from '../../ui/Icon.tsx';
 import { SectionCard, ToggleRow } from '../../ui/ListRow.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
+import { radioGroupKeys } from '../../ui/web-choice-keys.ts';
 import { displayOf, type DeviceSettings, type DisplaySettings, type SpeechRate } from './schema.ts';
 
 const RATES: readonly SpeechRate[] = ['SLOW', 'NORMAL', 'FAST'];
@@ -147,8 +148,9 @@ export function DisplayForm(props: {
       </View>
       <View
         testID="speech-rate"
-        accessibilityRole="radiogroup"
-        accessibilityLabel={t('view.rate.title')}
+        accessibilityRole={quiet ? undefined : 'radiogroup'}
+        accessibilityLabel={quiet ? undefined : t('view.rate.title')}
+        {...(quiet ? {} : radioGroupKeys)}
         style={{ gap: space['2'] }}
       >
         <AppText variant="headline" accessibilityRole="header">

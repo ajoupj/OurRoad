@@ -2,7 +2,14 @@ import { t } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, useReduceMotion } from '@modu/ui/native';
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentRef } from 'react';
-import { AccessibilityInfo, Modal, Pressable, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Modal,
+  Pressable,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 
 export interface DialogButton {
   text?: string;
@@ -14,6 +21,7 @@ interface DialogRequest {
   title: string;
   message?: string;
   buttons: DialogButton[];
+  selectableMessage?: boolean;
 }
 
 let current: DialogRequest | null = null;
@@ -22,11 +30,17 @@ const emit = () => subs.forEach((f) => f());
 
 export const webDialog = {
   get: (): DialogRequest | null => current,
-  show(title: string, message?: string, buttons?: DialogButton[]) {
+  show(
+    title: string,
+    message?: string,
+    buttons?: DialogButton[],
+    options?: { selectableMessage?: boolean },
+  ) {
     current = {
       title: String(title ?? ''),
       ...(message ? { message: String(message) } : {}),
       buttons: buttons?.length ? buttons : [{ text: t('common.ok') }],
+      selectableMessage: options?.selectableMessage,
     };
     emit();
   },
@@ -55,6 +69,7 @@ export function pressDialogButton(
 export function WebDialogHost() {
   const req = useSyncExternalStore(webDialog.subscribe, webDialog.get, webDialog.get);
   const reduceMotion = useReduceMotion();
+  const { height } = useWindowDimensions();
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const cancel = req?.buttons.find((b) => b.style === 'cancel');
   useLayoutEffect(() => {
@@ -124,12 +139,23 @@ export function WebDialogHost() {
           <View
             ref={titleRef}
             accessible
-            accessibilityLabel={req.message ? `${req.title}. ${req.message}` : req.title}
+            accessibilityLabel={
+              req.message && !req.selectableMessage ? `${req.title}. ${req.message}` : req.title
+            }
             style={{ gap: space['2'] }}
           >
             <AppText variant="headline">{req.title}</AppText>
-            {req.message ? <AppText tone="ink.600">{req.message}</AppText> : null}
+            {req.message && !req.selectableMessage ? (
+              <AppText tone="ink.600">{req.message}</AppText>
+            ) : null}
           </View>
+          {req.message && req.selectableMessage ? (
+            <ScrollView style={{ maxHeight: height * 0.4 }}>
+              <AppText selectable tone="ink.600">
+                {req.message}
+              </AppText>
+            </ScrollView>
+          ) : null}
           <View style={{ gap: space['2'] }}>
             {ordered.map((b, i) => {
               const primary = i === 0 && b.style !== 'cancel';

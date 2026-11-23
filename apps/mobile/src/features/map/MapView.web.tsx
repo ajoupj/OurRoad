@@ -40,7 +40,6 @@ export function MapView(props: MapViewProps) {
     config,
     overlayInsetTop = 0,
     overlayInsetBottom = 0,
-    overlayOffsetY,
     onlineMapBottomInset = 0,
     hideZoomControls = false,
     keepScreenPositionOnResize,
@@ -262,8 +261,7 @@ export function MapView(props: MapViewProps) {
         </View>
       ) : hideZoomControls ? null : (
         <ZoomControls
-          bottom={space['5'] + (overlayOffsetY ? 0 : overlayInsetBottom)}
-          offsetY={overlayOffsetY}
+          bottom={space['5'] + overlayInsetBottom}
           canZoomIn={status.level > MAP_LEVEL.min}
           canZoomOut={status.level < MAP_LEVEL.max}
           onZoomIn={() => zoom('in')}
