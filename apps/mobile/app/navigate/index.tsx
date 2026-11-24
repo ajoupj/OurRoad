@@ -9,6 +9,7 @@ import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MapView } from '../../src/features/map/MapView.tsx';
 import { distanceM } from '../../src/features/map/geo.ts';
+import { useLocationSettingsRetry } from '../../src/features/map/here.ts';
 import { useHeading } from '../../src/features/navigate/heading.ts';
 import { navScene } from '../../src/features/navigate/map-scene.ts';
 import { routeCache } from '../../src/features/navigate/route-cache.ts';
@@ -28,10 +29,10 @@ import { useEarphoneReplay } from '../../src/features/device/useEarphoneReplay.t
 import { VoiceButton } from '../../src/features/device/VoiceButton.tsx';
 import type { VoiceCommand } from '../../src/features/device/voice-commands.ts';
 import { displayOf, useSettings } from '../../src/features/settings/index.ts';
+import { announce } from '../../src/platform/a11y.ts';
 import { voiceAvailable } from '../../src/platform/voice.ts';
 import { maneuverText } from '../../src/features/navigate/direction.ts';
 import { guidanceOutput } from '../../src/guidance-output/index.ts';
-import { isOfflineRouteId } from '../../src/features/offline/solver.ts';
 import { GuidanceModal, MAP_FILL, Tag } from '../../src/ui/Guidance.tsx';
 import { Icon } from '../../src/ui/Icon.tsx';
 import { MapSheetScreen, type MapInset } from '../../src/ui/MapSheetScreen.tsx';
@@ -53,12 +54,15 @@ const ARROW: Record<ManeuverType, string> = {
 
 const SAME_DESTINATION_M = 10;
 const ROUTE_DRAW_STEP_M = 5;
+type CameraMode = 'follow' | 'overview' | 'manual';
 
 function GuidanceMap({
   points,
   trackedMarker,
   scene,
-  overview,
+  mode,
+  recenterKey,
+  onDragStart,
   heading,
   summary,
   inset,
@@ -66,12 +70,15 @@ function GuidanceMap({
   points: LatLng[];
   trackedMarker: MapMarker | null;
   scene: MapScene | undefined;
-  overview: boolean;
+  mode: CameraMode;
+  recenterKey: number;
+  onDragStart: () => void;
   heading: number | null;
   summary: string;
   inset: MapInset;
 }) {
   const { top, bottom } = inset;
+  const overview = mode === 'overview';
   const fit = useMemo(
     () =>
       overview
@@ -91,12 +98,16 @@ function GuidanceMap({
       fit={fit}
       center={overview ? start : (trackedMarker?.position ?? start)}
       trackedMarker={trackedMarker}
-      followGuidance={!overview}
+      followGuidance={mode === 'follow'}
+      preserveCamera={mode === 'manual'}
+      recenterKey={recenterKey}
+      onDragStart={onDragStart}
       heading={heading}
       summary={summary}
       style={MAP_FILL}
       overlayInsetTop={top}
       overlayInsetBottom={bottom}
+      hideZoomControls
     />
   );
 }
@@ -216,6 +227,11 @@ function BannerBox({
             {t('nav.reroute_failed')}
           </AppText>
           <Button
+            testID="nav-reroute-retry"
+            label={t('nav.reroute')}
+            onPress={() => void navSession.reroute()}
+          />
+          <Button
             testID="nav-continue"
             variant="secondary"
             label={t('nav.continue')}
@@ -228,8 +244,6 @@ function BannerBox({
 
 export default function Navigate() {
   const view = useNavSession();
-  const localRoute = isOfflineRouteId(view.route?.route_id ?? '');
-  const offlineLabel = localRoute ? 'nav.offline_local' : 'nav.offline';
   const { practice: practiceParam } = useLocalSearchParams<{ practice?: string }>();
   const navigation = useNavigation();
   const [dim, setDim] = useState(false);
@@ -240,9 +254,20 @@ export default function Navigate() {
   const haptic = view.hapticOverride ?? settings?.accessibility.haptic ?? false;
   const [missing, setMissing] = useState(false);
   const [bigOverride, setBigOverride] = useState<boolean | null>(null);
-  const [showOverview, setShowOverview] = useState(false);
+  const [cameraMode, setCameraMode] = useState<CameraMode>('follow');
+  const [recenterKey, setRecenterKey] = useState(0);
+  const handleMapDrag = useCallback(() => setCameraMode('manual'), []);
+  const changeCameraMode = () => {
+    if (cameraMode === 'follow') {
+      setCameraMode('overview');
+    } else {
+      setRecenterKey((value) => value + 1);
+      setCameraMode('follow');
+    }
+  };
   const big = bigOverride ?? displayOf(settings).big_guide;
   const cardRef = useRef<ComponentRef<typeof View>>(null);
+  const focused = useRef(false);
   const route = view.route;
   const cautionSpans = useMemo(() => (route ? routeCautionSpans(route) : []), [route]);
   const along = Math.floor((view.snapshot?.along ?? 0) / ROUTE_DRAW_STEP_M) * ROUTE_DRAW_STEP_M;
@@ -331,14 +356,20 @@ export default function Navigate() {
   const confirmEnd = useCallback(() => setEndOpen(true), []);
   useFocusEffect(
     useCallback(() => {
-      if (Platform.OS !== 'android') return undefined;
-      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        const { phase } = navSession.getState();
-        if (phase !== 'active' && phase !== 'starting') return false;
-        confirmEnd();
-        return true;
-      });
-      return () => subscription.remove();
+      focused.current = true;
+      const subscription =
+        Platform.OS === 'android'
+          ? BackHandler.addEventListener('hardwareBackPress', () => {
+              const { phase } = navSession.getState();
+              if (phase !== 'active' && phase !== 'starting') return false;
+              confirmEnd();
+              return true;
+            })
+          : undefined;
+      return () => {
+        focused.current = false;
+        subscription?.remove();
+      };
     }, [confirmEnd]),
   );
   const closeEnd = () => setEndOpen(false);
@@ -380,8 +411,33 @@ export default function Navigate() {
     }
   };
 
+  const trackingFailure = view.phase === 'denied' ? view.trackingFailure : undefined;
+  const retryTracking = () => {
+    const current = navSession.getState();
+    if (!focused.current || current.phase !== 'denied' || !current.route || !current.destination)
+      return;
+    void navSession.start(current.route, current.destination, {
+      practice: current.practice,
+      level: current.level,
+    });
+  };
+  const openLocationSettings = useLocationSettingsRetry(
+    trackingFailure === 'services-disabled'
+      ? 'services-disabled'
+      : trackingFailure === 'permission-blocked'
+        ? 'denied'
+        : 'idle',
+    retryTracking,
+  );
+
   if (missing || view.phase === 'denied') {
-    const key: CopyKey = view.phase === 'denied' ? 'nav.location_denied' : 'nav.no_session';
+    const key: CopyKey = missing
+      ? 'nav.no_session'
+      : trackingFailure === 'services-disabled'
+        ? 'map.location.services_disabled'
+        : trackingFailure === 'permission-denied' || trackingFailure === 'permission-blocked'
+          ? 'nav.location_denied'
+          : 'map.location.unavailable';
     return (
       <SafeAreaView
         edges={['top', 'bottom']}
@@ -395,13 +451,24 @@ export default function Navigate() {
         <View accessible accessibilityRole="header" testID="nav-unavailable">
           <AppText variant="title">{t(key)}</AppText>
         </View>
+        {openLocationSettings ? (
+          <Button
+            testID="nav-location-settings"
+            label={t('map.location.open_settings')}
+            onPress={() => void openLocationSettings().catch(() => announce(t(key)))}
+          />
+        ) : !missing && route && view.destination ? (
+          <Button testID="nav-retry" label={t('route.retry')} onPress={retryTracking} />
+        ) : null}
         <Button
           testID="nav-back-to-routes"
+          variant={missing ? 'primary' : 'secondary'}
           label={t('nav.back_to_routes')}
           onPress={() => {
+            focused.current = false;
             navSession.reset();
             if (router.canGoBack()) router.back();
-            else router.replace('/map');
+            else router.replace('/routes');
           }}
         />
       </SafeAreaView>
@@ -563,11 +630,6 @@ export default function Navigate() {
         </View>
         {view.practice ? <PracticeTag /> : null}
         {cautionNotice}
-        {view.offline || localRoute ? (
-          <View testID="nav-offline" accessible accessibilityLabel={tSpeech(offlineLabel)}>
-            <Tag icon="wifi-off">{t(offlineLabel)}</Tag>
-          </View>
-        ) : null}
         {view.banner ? (
           <BannerBox
             banner={view.banner}
@@ -734,39 +796,19 @@ export default function Navigate() {
           points={routePoints}
           trackedMarker={trackedMarker}
           scene={scene}
-          overview={showOverview}
+          mode={cameraMode}
+          recenterKey={recenterKey}
+          onDragStart={handleMapDrag}
           heading={heading}
           summary={t(partly ? 'nav.map.a11y_partly' : 'nav.map.a11y')}
           inset={inset}
         />
       )}
       top={
-        view.offline || localRoute || view.banner || view.practice || cautionNotice ? (
+        view.banner || view.practice || cautionNotice ? (
           <>
             {view.practice ? <PracticeTag /> : null}
             {cautionNotice}
-            {view.offline || localRoute ? (
-              <View
-                testID="nav-offline"
-                accessible
-                accessibilityLabel={tSpeech(offlineLabel)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: space['2'],
-                  backgroundColor: colorAt('ink.900'),
-                  paddingVertical: space['2'],
-                  paddingHorizontal: space['3'],
-                  borderRadius: radius.pill,
-                  alignSelf: 'flex-start',
-                }}
-              >
-                <Icon name="wifi-off" size={18} tone="ink.inverse" />
-                <AppText tone="ink.inverse" variant="label" weight={700}>
-                  {t(offlineLabel)}
-                </AppText>
-              </View>
-            ) : null}
             {view.banner ? (
               <BannerBox
                 banner={view.banner}
@@ -797,8 +839,8 @@ export default function Navigate() {
           <View style={{ flex: 2 }}>
             <Button
               testID="nav-map-mode"
-              label={t(showOverview ? 'nav.map.follow' : 'nav.map.overview')}
-              onPress={() => setShowOverview((value) => !value)}
+              label={t(cameraMode === 'follow' ? 'nav.map.overview' : 'nav.map.follow')}
+              onPress={changeCameraMode}
               variant="secondary"
               disabled={!route}
             />

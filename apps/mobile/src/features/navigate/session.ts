@@ -22,9 +22,11 @@ import {
 import {
   startNavTracking,
   type NavFix,
+  type TrackingFailureReason,
   type TrackingMode,
   type TrackingResult,
 } from '../../platform/location.ts';
+import { isNetworkDisconnected } from '../../platform/network.ts';
 import { distancePhrase, routeCautionSpans } from '../routes/present.ts';
 import { startPracticeTracking } from './practice.ts';
 import { buildWalkRequest, calculateWalkRoutes, type Coord } from '../routes/request.ts';
@@ -56,6 +58,7 @@ export interface NavView {
   banner: NavBanner;
   offline: boolean;
   tracking: TrackingMode | null;
+  trackingFailure?: TrackingFailureReason;
   voiceOverride: boolean | null;
   hapticOverride: boolean | null;
   practice: boolean;
@@ -140,9 +143,6 @@ export const reroutingKey = (level: RouteLevel | null): CopyKey =>
 
 export const rerouteNoneKey = (level: RouteLevel | null): CopyKey =>
   level === null || level === 'ADVANCED' ? 'nav.reroute_no_verified' : 'nav.reroute_none_any';
-
-const isOffline = (s: Network.NetworkState) =>
-  s.isConnected === false || s.isInternetReachable === false;
 
 function createNavSession() {
   let view: NavView = IDLE;
@@ -335,7 +335,7 @@ function createNavSession() {
     violationDone = new Set();
     setGuidanceOverride(null);
     guidanceOutput.setLocationUncertain(false);
-    await Promise.all([stop?.(), routeCache.clear()]);
+    await Promise.allSettled([stop?.(), routeCache.clear()]);
   }
 
   async function finish(kind: 'arrived' | 'ended' | 'idle'): Promise<void> {
@@ -427,7 +427,9 @@ function createNavSession() {
         const cleaningDenied = cleanup();
         const deniedGen = generation;
         await cleaningDenied;
-        if (deniedGen === generation) set({ phase: 'denied' });
+        if (deniedGen === generation) {
+          set({ phase: 'denied', trackingFailure: tracking.reason ?? 'failed' });
+        }
         return view.phase;
       }
       clockT = 0;
@@ -457,8 +459,8 @@ function createNavSession() {
           }
           set({ offline });
         };
-        onNetwork(isOffline(state));
-        netSub = Network.addNetworkStateListener((s) => onNetwork(isOffline(s)));
+        onNetwork(isNetworkDisconnected(state));
+        netSub = Network.addNetworkStateListener((s) => onNetwork(isNetworkDisconnected(s)));
       } catch {
         /* 무시 */
       }
@@ -469,7 +471,14 @@ function createNavSession() {
     leave: () => finish('idle'),
 
     async reroute(): Promise<'rerouted' | 'no_verified' | 'failed' | 'skipped'> {
-      if (!navigator || view.banner?.kind !== 'off_route' || !view.destination) return 'skipped';
+      const banner = view.banner?.kind;
+      if (
+        !navigator ||
+        navigator.snapshot().state !== 'OFF_ROUTE' ||
+        (banner !== 'off_route' && banner !== 'reroute_failed') ||
+        !view.destination
+      )
+        return 'skipped';
       const gen = generation;
       handle(navigator.requestReroute(), { banner: { kind: 'rerouting' } });
       guidanceOutput.say('nav.rerouting', text(reroutingKey(view.level)));
@@ -511,12 +520,14 @@ function createNavSession() {
           level,
           walked: segmentIdsOf(route, view.walked),
         });
-        await routeCache.save({
-          route,
-          destination: view.destination,
-          started_at: new Date().toISOString(),
-          level,
-        });
+        await routeCache
+          .save({
+            route,
+            destination: view.destination,
+            started_at: new Date().toISOString(),
+            level,
+          })
+          .catch(() => undefined);
         return 'rerouted';
       }
       handle(navigator.rerouteResult(null));

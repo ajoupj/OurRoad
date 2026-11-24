@@ -11,6 +11,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -361,32 +362,53 @@ class OurRoadVisionModule : Module() {
   companion object { init { System.loadLibrary("ourroadvision") } }
 }
 
-internal object ModelEnvelope {
+object ModelEnvelope {
   private val magic = "ORRMOD01".toByteArray(Charsets.US_ASCII)
+  private const val HEADER_BYTES = 36
   private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
     .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
 
   fun decrypt(envelope: ByteArray, key: ByteArray, expectedBytes: Int, hash: String): ByteArray {
-    if (key.size != 32 || expectedBytes !in 1..MAX_MODEL_BYTES || !HEX.matches(hash) ||
-      envelope.size != expectedBytes + 36 || !envelope.copyOfRange(0, minOf(8, envelope.size)).contentEquals(magic)) {
+    if (expectedBytes !in 1..MAX_MODEL_BYTES || envelope.size != expectedBytes + HEADER_BYTES) {
       throw VisionFailure("E_MODEL_INTEGRITY", "The encrypted model metadata is invalid.")
     }
-    // ORRMOD01 stores tag before ciphertext; Java GCM accepts ciphertext then tag.
-    val sealed = ByteArray(expectedBytes + 16)
-    envelope.copyInto(sealed, 0, 36)
-    envelope.copyInto(sealed, expectedBytes, 20, 36)
-    var plaintext: ByteArray? = null
-    try {
-      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, envelope, 8, 12))
-      cipher.updateAAD(magic)
-      plaintext = cipher.doFinal(sealed)
-      if (plaintext.size != expectedBytes || sha256(plaintext) != hash) {
-        throw VisionFailure("E_MODEL_INTEGRITY", "The decrypted model hash does not match this pack.")
-      }
-      return plaintext.also { plaintext = null }
-    } catch (error: VisionFailure) { throw error }
-    catch (_: Exception) { throw VisionFailure("E_MODEL_INTEGRITY", "The encrypted model could not be authenticated.") }
-    finally { sealed.fill(0); plaintext?.fill(0) }
+    return decrypt(envelope.inputStream(), key, expectedBytes, hash)
   }
+
+  fun decrypt(stream: InputStream, key: ByteArray, expectedBytes: Int, hash: String): ByteArray =
+    DataInputStream(stream).use { input ->
+      if (key.size != 32 || expectedBytes !in 1..MAX_MODEL_BYTES || !HEX.matches(hash)) {
+        throw VisionFailure("E_MODEL_INTEGRITY", "The encrypted model metadata is invalid.")
+      }
+      // ORRMOD01 stores tag before ciphertext; Java GCM accepts ciphertext then tag.
+      val header = ByteArray(HEADER_BYTES)
+      val sealed = ByteArray(expectedBytes + 16)
+      var plaintext: ByteArray? = null
+      try {
+        input.readFully(header)
+        if (!header.copyOfRange(0, magic.size).contentEquals(magic)) {
+          throw VisionFailure("E_MODEL_INTEGRITY", "The encrypted model metadata is invalid.")
+        }
+        input.readFully(sealed, 0, expectedBytes)
+        if (input.read() != -1) {
+          throw VisionFailure("E_MODEL_INTEGRITY", "The encrypted model metadata is invalid.")
+        }
+        header.copyInto(sealed, expectedBytes, 20, HEADER_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, header, 8, 12))
+        cipher.updateAAD(magic)
+        plaintext = cipher.doFinal(sealed)
+        if (plaintext.size != expectedBytes || sha256(plaintext) != hash) {
+          throw VisionFailure("E_MODEL_INTEGRITY", "The decrypted model hash does not match this pack.")
+        }
+        plaintext.also { plaintext = null }
+      } catch (error: VisionFailure) {
+        throw error
+      } catch (_: Exception) {
+        throw VisionFailure("E_MODEL_INTEGRITY", "The encrypted model could not be authenticated.")
+      } finally {
+        sealed.fill(0)
+        plaintext?.fill(0)
+      }
+    }
 }

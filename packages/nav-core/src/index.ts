@@ -10,3 +10,4 @@ export * from './bus-stop-positions.ts';
 export * from './alighting.ts';
 export * from './shortest-path.ts';
 export * from './walking-maneuvers.ts';
+export * from './seoul-subway.ts';

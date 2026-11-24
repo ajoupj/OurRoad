@@ -9,6 +9,7 @@
     "userInterfaceStyle": "light",
     "platforms": ["ios", "android", "web"],
     "ios": {
+      "bundleIdentifier": "life.ourroad.app",
       "supportsTablet": false
     },
     "android": {
@@ -55,16 +56,16 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "[말로 하기]를 누르면 한 문장만 마이크로 들어요. 녹음은 저장하지 않아요.",
-          "recordAudioAndroid": false,
+          "microphonePermission": "말로 장소를 검색하거나 길 안내를 조작할 때 마이크를 사용해요.",
+          "recordAudioAndroid": true,
           "enableBackgroundPlayback": true
         }
       ],
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "[말로 하기]를 누르면 한 문장만 마이크로 들어요. 녹음은 저장하지 않아요.",
-          "speechRecognitionPermission": "[말로 하기]에서 한 말을 글자로 바꾸려고 음성 인식을 써요. 녹음은 저장하지 않아요."
+          "microphonePermission": "말로 장소를 검색하거나 길 안내를 조작할 때 마이크를 사용해요.",
+          "speechRecognitionPermission": "말한 장소 이름이나 길 안내 명령을 글자로 바꾸려고 음성 인식을 사용해요."
         }
       ]
     ],

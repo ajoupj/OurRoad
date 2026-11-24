@@ -1,0 +1,6 @@
+{
+    global:
+        Java_expo_modules_ourroadplacewhisper_OurRoadPlaceWhisperModule_*;
+    local:
+        *;
+};

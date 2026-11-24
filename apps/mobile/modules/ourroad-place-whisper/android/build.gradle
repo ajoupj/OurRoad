@@ -1,0 +1,73 @@
+import groovy.json.JsonSlurper
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.ourroadplacewhisper'
+version = '0.1.0'
+
+def nativeAbis = providers.gradleProperty('reactNativeArchitectures').getOrElse('arm64-v8a')
+  .split(',').collect { it.trim() }.findAll { it }
+
+def qaMode = System.getenv('OURROAD_ANDROID_QA')
+def pointer = file('.bundled-models/active-pack.txt')
+def modelAssets
+def keyHeader
+if (pointer.isFile()) {
+  def packId = pointer.getText('UTF-8').trim()
+  if (!(packId ==~ /[a-f0-9]{32}/)) {
+    throw new GradleException('Invalid bundled Whisper model pack. Stage it again.')
+  }
+  def pack = file(".bundled-models/${packId}")
+  modelAssets = new File(pack, 'assets')
+  keyHeader = new File(pack, 'WhisperModelMaterial.hpp')
+  def manifestFile = new File(modelAssets, 'ourroad-place-whisper/model.json')
+  def modelFile = new File(modelAssets, 'ourroad-place-whisper/whisper.model')
+  if (!manifestFile.isFile() || !modelFile.isFile() || !keyHeader.isFile()) {
+    throw new GradleException('The bundled Whisper model pack is incomplete. Stage it again.')
+  }
+  def manifest = new JsonSlurper().parse(manifestFile)
+  if (manifest.packId != packId || !(manifest.modelBytes instanceof Integer) ||
+      manifest.modelBytes <= 0 || modelFile.length() != manifest.modelBytes + 36L) {
+    throw new GradleException('Invalid bundled Whisper model metadata. Stage it again.')
+  }
+} else if (qaMode in ['1', 'release']) {
+  throw new GradleException('Stage Whisper Tiny Q4_1 with infra/scripts/android-whisper-model.mjs.')
+}
+
+android {
+  namespace 'expo.modules.ourroadplacewhisper'
+  ndkVersion rootProject.ext.ndkVersion
+  buildFeatures { buildConfig true }
+
+  defaultConfig {
+    buildConfigField 'boolean', 'BUNDLED_WHISPER_MODEL', (modelAssets != null).toString()
+    consumerProguardFiles 'consumer-rules.pro'
+    ndk {
+      abiFilters.clear()
+      abiFilters.addAll(nativeAbis)
+    }
+    externalNativeBuild {
+      cmake {
+        arguments '-DANDROID_STL=c++_shared'
+        if (keyHeader != null) arguments "-DOURROAD_WHISPER_KEY_HEADER=${keyHeader.canonicalPath.replace('\\', '/')}"
+        targets 'ourroadplacewhisper'
+      }
+    }
+  }
+
+  if (modelAssets != null) sourceSets.main.assets.srcDir(modelAssets)
+
+  externalNativeBuild {
+    cmake {
+      path 'src/main/cpp/CMakeLists.txt'
+      version '4.1.2'
+    }
+  }
+}
+
+dependencies {
+  implementation project(':modu-ourroad-vision')
+}

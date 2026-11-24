@@ -54,3 +54,4 @@ playwright-report/
 /engines/models/*-int8/sample_result.json
 /engines/models/*-fp32/sample.*
 /engines/models/*-fp32/sample_result.json
+/apps/mobile/modules/ourroad-place-whisper/android/.bundled-models/

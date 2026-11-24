@@ -13,9 +13,9 @@ import { MAX_FACILITY_LOCATION_ERROR_M } from '../../src/features/map/api.ts';
 import { busStopsAtTap } from '../../src/features/map/bus-stop-tap.ts';
 import { homeScene } from '../../src/features/map/favorites-scene.ts';
 import { distanceText } from '../../src/features/map/geo.ts';
-import { useHere } from '../../src/features/map/here.ts';
+import { useHere, useLocationSettingsRetry } from '../../src/features/map/here.ts';
 import { MAP_LOCATE_CLEARANCE, MapLocateButton } from '../../src/features/map/MapLocateButton.tsx';
-import { MapView } from '../../src/features/map/MapView.tsx';
+import { MapView, type MapAvailability } from '../../src/features/map/MapView.tsx';
 import { useMapDragSheet } from '../../src/features/map/useMapDragSheet.ts';
 import { rememberRouteOrigin } from '../../src/features/routes/request.ts';
 import { tripStore, useTrip } from '../../src/features/search/stores.ts';
@@ -74,7 +74,9 @@ export default function BusHome() {
   const [screenHeight, setScreenHeight] = useState(640);
   const [topHeight, setTopHeight] = useState(0);
   const [sheetHeight, setSheetHeight] = useState(SHEET_DEFAULT_HEIGHT);
-  const [sheetMotion] = useState(() => new Animated.Value(0));
+  const [sheetTargetHeight, setSheetTargetHeight] = useState(0);
+  const initialSheetHeight = Platform.OS === 'android' ? SHEET_DEFAULT_HEIGHT : undefined;
+  const [sheetMotion] = useState(() => new Animated.Value(initialSheetHeight ?? 0));
   const [belowCollapsed, setBelowCollapsed] = useState(false);
   const wasBelowCollapsed = useRef(false);
   const [arrivalPreviewHeight, setArrivalPreviewHeight] = useState(0);
@@ -121,11 +123,18 @@ export default function BusHome() {
     center: busCenter,
     stationId,
     active: active && !subway,
+    arrivalsVisible: !lowered && stopSelection === undefined,
   });
   const loadingBoard =
     !subway && (board.stopsStatus === 'loading' || board.arrivalsStatus === 'loading');
 
   const { presentation, mapUncovered, onDragStart, onDragEnd } = useMapDragSheet(loadingBoard);
+  const handleMapAvailability = useCallback(
+    (availability: MapAvailability) => {
+      if (availability !== 'online') onDragEnd();
+    },
+    [onDragEnd],
+  );
   const visibleSheetHeight = lowered && loweredHeight > 0 ? loweredHeight : sheetHeight;
   const onlineSheetHeight =
     belowCollapsed && loweredHeight > 0 ? loweredHeight : visibleSheetHeight;
@@ -309,14 +318,27 @@ export default function BusHome() {
     setRecenterKey((value) => value + 1);
     setLocateAttempt((value) => value + 1);
   };
+  const servicesDisabled = here.kind === 'unavailable' && here.reason === 'services-disabled';
   const locateProblem =
     locateAttempt > 0 && (here.kind === 'denied' || here.kind === 'unavailable');
+  const openLocationSettings = useLocationSettingsRetry(
+    active && locateProblem
+      ? here.kind === 'denied'
+        ? 'denied'
+        : servicesDisabled
+          ? 'services-disabled'
+          : 'failed'
+      : 'idle',
+    locate,
+  );
   const locationText = t(
     here.kind === 'denied'
       ? Platform.OS === 'web'
         ? 'map.location.web_denied'
         : 'map.location.denied'
-      : 'search.current_location_failed',
+      : servicesDisabled
+        ? 'map.location.services_disabled'
+        : 'search.current_location_failed',
   );
 
   return (
@@ -363,17 +385,26 @@ export default function BusHome() {
             pointerEvents="box-none"
             style={{ alignItems: 'flex-end', paddingHorizontal: space['4'] }}
           >
-            <AppText
-              variant="label"
-              accessibilityLiveRegion="polite"
+            <View
               style={{
                 padding: space['2'],
                 borderRadius: radius.inner,
                 backgroundColor: colorAt('surface.card'),
+                gap: space['1'],
               }}
             >
-              {locationText}
-            </AppText>
+              <AppText variant="label" accessibilityLiveRegion="polite">
+                {locationText}
+              </AppText>
+              {openLocationSettings ? (
+                <Button
+                  testID="bus-open-location-settings"
+                  variant="secondary"
+                  label={t('map.location.open_settings')}
+                  onPress={() => void openLocationSettings().catch(() => announce(locationText))}
+                />
+              ) : null}
+            </View>
           </View>
         ) : null}
       </SafeAreaView>
@@ -395,9 +426,10 @@ export default function BusHome() {
         onMapPress={handleMapPress}
         onDragStart={onDragStart}
         onDragEnd={handleDragEnd}
+        onAvailabilityChange={handleMapAvailability}
         summary={t(subway ? 'station.nearby' : 'bus.nearby_stops.speech')}
         overlayInsetTop={Math.max(MAP_TOP_CLEARANCE, topHeight)}
-        overlayInsetBottom={mapUncovered ? 0 : visibleSheetHeight}
+        overlayInsetBottom={mapUncovered ? 0 : sheetTargetHeight || visibleSheetHeight}
         onlineMapBottomInset={mapUncovered ? 0 : onlineSheetHeight}
         hideZoomControls
         keepScreenPositionOnResize
@@ -412,10 +444,12 @@ export default function BusHome() {
         lowered={lowered}
         onLoweredChange={setLowered}
         onLoweredHeight={setLoweredHeight}
+        initialCollapsedHeight={initialSheetHeight}
         collapsedBodyHeight={subway ? 0 : arrivalPreviewHeight}
         maxCollapsedHeight={maxSheetHeight - size['touch-min-android-dp']}
         bodyKey={choosingStop ? 'stop-selection' : mode}
         onCollapsedHeight={setSheetHeight}
+        onTargetHeightChange={setSheetTargetHeight}
         animatedHeight={sheetMotion}
         maxHeight={maxSheetHeight}
         presentation={presentation}
@@ -531,7 +565,7 @@ export default function BusHome() {
             <BusArrivalList
               board={board}
               arrivals={visibleArrivals}
-              active={active && !mapUncovered}
+              active={active && !mapUncovered && !lowered}
               lowFloorOnly={lowFloorOnly}
               wheelchair={wheelchair}
               onLowFloorChange={setLowFloorFilter}
@@ -703,7 +737,7 @@ function BusArrivalList({
   wheelchair: boolean;
   onLowFloorChange: (value: boolean) => void;
 }) {
-  const { station, arrivalsStatus, stopsStatus, refresh } = board;
+  const { station, arrivalsStatus, stopsStatus, localStops, refresh } = board;
   const visible = arrivalsStatus === 'live' && arrivals.length > 0;
   let status = t('bus.home.arrival_loading');
   if (stopsStatus === 'error') status = t('bus.home.stop_error');
@@ -716,7 +750,10 @@ function BusArrivalList({
     status = t(lowFloorOnly ? 'bus.home.low_floor_arrival_unknown' : 'bus.home.arrival_none');
 
   const retry =
-    stopsStatus === 'error' || arrivalsStatus === 'error' || arrivalsStatus === 'unavailable';
+    localStops ||
+    stopsStatus === 'error' ||
+    arrivalsStatus === 'error' ||
+    arrivalsStatus === 'unavailable';
   return (
     <View testID="bus-home-arrivals" style={{ gap: space['2'] }}>
       <BusArrivalHeader
@@ -779,16 +816,29 @@ function TransitNotice({
           accessibilityRole="button"
           accessibilityLabel={t('bus.retry')}
           onPress={onRetry}
-          style={({ pressed }) => ({
-            minWidth: size['touch-min-android-dp'],
-            minHeight: size['touch-min-android-dp'],
+          style={{
+            width: size['touch-min-android-dp'],
+            height: size['touch-min-android-dp'],
+            flexShrink: 0,
             alignItems: 'center',
             justifyContent: 'center',
             borderRadius: radius.inner,
-            backgroundColor: colorAt(pressed ? 'surface.selected' : 'surface.card'),
-          })}
+          }}
         >
-          <Icon name="refresh" size={20} tone="brand.route-ink" />
+          {({ pressed }) => (
+            <View
+              style={{
+                width: space['8'],
+                height: space['8'],
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: radius.pill,
+                backgroundColor: colorAt(pressed ? 'surface.selected' : 'surface.card'),
+              }}
+            >
+              <Icon name="refresh" size={18} tone="brand.route-ink" />
+            </View>
+          )}
         </Pressable>
       ) : null}
     </View>

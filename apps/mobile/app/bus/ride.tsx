@@ -46,6 +46,7 @@ function RideLeg() {
   const [confirmed] = useState(riding);
   const [stops, setStops] = useState<RouteStopsResponse | null>(cached);
   const [failed, setFailed] = useState(false);
+  const [stopsAttempt, setStopsAttempt] = useState(0);
   const [view, setView] = useState<RideView | null>(null);
   const [dismissed, setDismissed] = useState<Record<Dismissible, boolean>>({
     passed: false,
@@ -87,7 +88,7 @@ function RideLeg() {
     return () => {
       alive = false;
     };
-  }, [confirmed, stops, selected]);
+  }, [confirmed, stops, selected, stopsAttempt]);
 
   const usable =
     !!selected &&
@@ -185,6 +186,16 @@ function RideLeg() {
           {t('bus.ride.error')}
         </AppText>
         <AppText testID="ride-notice">{t('bus.ride.notice')}</AppText>
+        {failed ? (
+          <Button
+            testID="ride-stops-retry"
+            label={t('bus.retry')}
+            onPress={() => {
+              setFailed(false);
+              setStopsAttempt((attempt) => attempt + 1);
+            }}
+          />
+        ) : null}
         <Button
           variant="secondary"
           label={t('bus.ride.to_map')}
@@ -210,11 +221,11 @@ function RideLeg() {
     key: 'bus.ride.alert_info',
   };
   if (!ride) status = { key: 'bus.ride.loading' };
-  else if (view?.tracking === 'denied') status = { key: 'bus.ride.location_denied', alert: true };
   else if (ended)
     status = next
       ? { key: 'bus.ride.ended_transfer', params: { route: next.route_no } }
       : { key: 'bus.ride.ended' };
+  else if (view?.tracking === 'denied') status = { key: 'bus.ride.location_denied', alert: true };
   else if (ride.lost) status = { key: 'bus.ride.lost', alert: true };
   else if (ride.locating) status = { key: 'bus.ride.locating' };
   else if (ride.passed) status = { key: 'bus.ride.passed', alert: true };
@@ -296,6 +307,7 @@ function RideLeg() {
     <>
       <MapSheetScreen
         testID="bus-ride"
+        initialSheetHeight={300}
         title={t('bus.ride.title')}
         backTo="/bus/approach"
         onBack={cancel}
@@ -308,6 +320,7 @@ function RideLeg() {
             style={MAP_FILL}
             overlayInsetTop={inset.top}
             overlayInsetBottom={inset.bottom}
+            hideZoomControls
           />
         )}
         top={banners}

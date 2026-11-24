@@ -28,11 +28,20 @@ import { guardClickAfterDrag } from './web-drag-click.ts';
 
 const FLING_VY = 0.5;
 const DRAG_SLOP = 6;
+const SETTLE_GRACE_MS = 100;
 const SHEET_EASING = Easing.bezier(0.2, 0, 0, 1);
 const WEB_NO_SELECT = { userSelect: 'none' } as unknown as ViewStyle;
 const WEB_HIDDEN = { visibility: 'hidden' } as unknown as ViewStyle;
 const WEB_CLIP = { top: 0, overflow: 'clip' } as unknown as ViewStyle;
+const NATIVE_CLIP = { top: 0, overflow: 'hidden' } as const;
 const WEB_SCROLL = { overscrollBehavior: 'contain' } as unknown as ViewStyle;
+const CLIPPED_CONTENT = { flex: 1, minHeight: 0, overflow: 'hidden' } as const;
+const BODY_CONTENT = {
+  paddingHorizontal: space['5'],
+  paddingTop: space['1'],
+  paddingBottom: space['6'],
+  gap: space['5'],
+};
 const HIDDEN = {
   importantForAccessibility: 'no-hide-descendants' as const,
   accessibilityElementsHidden: true,
@@ -64,8 +73,9 @@ class SheetDrag {
   duration = 0;
   current = 0;
   scrollY = 0;
-  private gesture: { start: number; min: number; max: number } | null = null;
-  private destination: number | null = null;
+  private gesture: { start: number; min: number; max: number; moved: boolean } | null = null;
+  private destination: { height: number } | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
   readonly clickGuard = { dragged: false };
   private onLevel: (level: number) => void = () => undefined;
   get min() {
@@ -80,14 +90,17 @@ class SheetDrag {
   readonly header: PanResponderInstance;
   readonly body: PanResponderInstance;
 
-  constructor(readonly height: Animated.Value) {
+  constructor(
+    readonly height: Animated.Value,
+    private readonly nativeMotion: boolean,
+  ) {
     this.header = this.pan(() => true);
     this.body = this.pan((dy) => !this.expanded || (this.scrollY <= 0 && dy > 0));
   }
 
   trackHeight() {
     const subscription = this.height.addListener(({ value }) => {
-      this.current = value;
+      if (!this.gesture?.moved) this.current = value;
     });
     return () => this.height.removeListener(subscription);
   }
@@ -119,27 +132,51 @@ class SheetDrag {
 
   private placed = false;
 
+  private cancelSettle() {
+    this.destination = null;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+  }
+
   settle(to: number, snap = false) {
     if (this.gesture) return;
     const immediate = snap || this.duration === 0 || !this.placed;
-    if (this.destination === to && (!immediate || this.current === to)) return;
-    this.destination = to;
+    if (this.destination?.height === to && (!immediate || this.current === to)) return;
+    this.cancelSettle();
+    const destination = { height: to };
+    this.destination = destination;
     if (immediate || this.current === to) {
       this.placed = to > 0;
       this.height.setValue(to);
       return;
     }
-    Animated.timing(this.height, {
+    const motion = Animated.timing(this.height, {
       toValue: to,
       duration: this.duration,
       easing: SHEET_EASING,
-      useNativeDriver: false,
-    }).start();
+      useNativeDriver: this.nativeMotion,
+    });
+    if (!this.nativeMotion) {
+      motion.start();
+      return;
+    }
+    let completed = false;
+    const complete = (finished: boolean) => {
+      if (completed || this.destination !== destination) return;
+      completed = true;
+      clearTimeout(this.settleTimer);
+      this.settleTimer = undefined;
+      this.current = to;
+      if (!finished) this.height.setValue(to);
+    };
+    // An interrupted native animation must not leave the panel between its available heights.
+    this.settleTimer = setTimeout(() => complete(false), this.duration + SETTLE_GRACE_MS);
+    motion.start(({ finished }) => complete(finished));
   }
 
   stop() {
     this.gesture = null;
-    this.destination = null;
+    this.cancelSettle();
     this.height.stopAnimation();
   }
 
@@ -151,18 +188,25 @@ class SheetDrag {
       onMoveShouldSetPanResponder: (_e, g) => shouldClaim(g.dx, g.dy),
       onPanResponderGrant: () => {
         this.clickGuard.dragged = true;
-        this.destination = null;
+        this.cancelSettle();
         const { min, max } = this;
+        const gesture = { start: this.current, min, max, moved: false };
+        this.gesture = gesture;
         this.height.stopAnimation((start) => {
+          // The native value can arrive after a gesture has already moved or ended.
+          if (this.gesture !== gesture || gesture.moved) return;
           this.current = start;
-          this.gesture = { start, min, max };
+          gesture.start = start;
         });
       },
       onPanResponderMove: (_e, g) => {
         if (!this.gesture) return;
         const { start, min, max } = this.gesture;
+        this.gesture.moved = true;
         const next = Math.min(max, Math.max(min, start - g.dy));
-        if (next !== this.current) this.height.setValue(next);
+        if (next === this.current) return;
+        this.current = next;
+        this.height.setValue(next);
       },
       onPanResponderRelease: (_e, g) => {
         if (!this.gesture) return;
@@ -191,6 +235,7 @@ export function Sheet(props: {
   animatedHeight?: Animated.Value | undefined;
   presentation?: { progress: Animated.Value; phase: 'idle' | 'hidden' | 'restoring' };
   collapsedHeight?: number;
+  initialCollapsedHeight?: number | undefined;
   collapsedBodyHeight?: number;
   maxCollapsedHeight?: number;
   bodyKey?: string;
@@ -199,41 +244,69 @@ export function Sheet(props: {
   peek?: ReactNode;
   footer?: ReactNode;
   onCollapsedHeight?: (h: number) => void;
+  onTargetHeightChange?: (h: number) => void;
   maxHeight: number;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }) {
-  const { onExpandedChange, onCollapsedHeight, onLoweredChange, onLoweredHeight } = props;
+  const {
+    onExpandedChange,
+    onCollapsedHeight,
+    onLoweredChange,
+    onLoweredHeight,
+    onTargetHeightChange,
+  } = props;
   const lowerable = onLoweredChange !== undefined;
   const [headerH, setHeaderH] = useState(0);
   const [peekH, setPeekH] = useState(0);
   const [footerH, setFooterH] = useState(0);
   const [contentH, setContentH] = useState(0);
   const auto = props.collapsedHeight === undefined;
-  const fixedHeight = headerH + (props.peek ? peekH : 0) + (props.footer ? footerH : 0);
-  const previewLimit = Math.min(props.maxHeight, props.maxCollapsedHeight ?? props.maxHeight);
+  const absolute = StyleSheet.flatten(props.style)?.position === 'absolute';
+  const webOverlay = Platform.OS === 'web' && absolute;
+  const nativeOverlay = Platform.OS === 'android' && absolute;
+  const fixedOverlay = webOverlay || nativeOverlay;
+  const controlsHeight = headerH + (props.footer ? footerH : 0);
+  const peekHeight = props.peek ? peekH : 0;
+  const fixedHeight = controlsHeight + peekHeight;
+  // Keep the header, footer and a scrollable touch target usable on short Android screens.
+  const maxHeight =
+    nativeOverlay && headerH > 0
+      ? Math.max(
+          props.maxHeight,
+          controlsHeight + Math.min(peekHeight, size['touch-min-android-dp']),
+        )
+      : props.maxHeight;
+  const scrollPeek = nativeOverlay && peekHeight > 0 && fixedHeight > maxHeight;
+  const previewLimit = Math.min(maxHeight, props.maxCollapsedHeight ?? maxHeight);
   const previewHeight = Math.max(
     0,
     Math.min(props.collapsedBodyHeight ?? 0, previewLimit - fixedHeight),
   );
-  const collapsedHeight = auto
-    ? headerH
-      ? fixedHeight + previewHeight
-      : 0
-    : props.collapsedHeight!;
+  const measuredHeight = headerH
+    ? nativeOverlay
+      ? Math.min(maxHeight, fixedHeight + previewHeight)
+      : fixedHeight + previewHeight
+    : 0;
+  const layoutPending =
+    headerH === 0 || Boolean(props.peek && peekH === 0) || Boolean(props.footer && footerH === 0);
+  const collapsedHeight =
+    props.collapsedHeight ??
+    (layoutPending && props.initialCollapsedHeight !== undefined
+      ? Math.max(0, Math.min(props.initialCollapsedHeight, previewLimit))
+      : measuredHeight);
   const expandedHeight = Math.max(
     collapsedHeight,
-    Math.min(props.maxHeight, fixedHeight + contentH || props.maxHeight),
+    Math.min(maxHeight, fixedHeight + contentH || maxHeight),
   );
-  const webOverlay =
-    Platform.OS === 'web' && StyleSheet.flatten(props.style)?.position === 'absolute';
   const webLowerable = webOverlay && lowerable;
   const canExpand = !webLowerable || expandedHeight > collapsedHeight;
   const expanded = props.expanded && canExpand;
   const lowered = lowerable && props.lowered === true && !expanded;
   const toggleExpanded = canExpand ? expanded : !lowered;
   const bodyAvailable = expanded || (!lowered && (!auto || previewHeight > 0));
+  const scrollAvailable = bodyAvailable || (scrollPeek && !lowered);
   const clippedPreview = auto && !expanded && previewHeight < (props.collapsedBodyHeight ?? 0);
   useEffect(() => {
     if (auto && collapsedHeight > 0) onCollapsedHeight?.(collapsedHeight);
@@ -266,6 +339,7 @@ export function Sheet(props: {
     () =>
       new SheetDrag(
         props.animatedHeight ?? new Animated.Value(expanded ? expandedHeight : collapsedHeight),
+        nativeOverlay,
       ),
   );
   useLayoutEffect(() => drag.scrolled(0), [drag, props.bodyKey]);
@@ -273,20 +347,23 @@ export function Sheet(props: {
   const toggle = useRef<ComponentRef<typeof Pressable>>(null);
   const focusToggleOnLower = useRef(false);
   const target = stops[level] ?? collapsedHeight;
+  useEffect(() => {
+    if (target > 0) onTargetHeightChange?.(target);
+  }, [onTargetHeightChange, target]);
   const { phase: presentationPhase = 'idle', progress: presentationProgress } =
     props.presentation ?? {};
   const previousPresentationPhase = useRef<typeof presentationPhase>('idle');
   const [presentationTravel] = useState(() => new Animated.Value(0));
-  // Keep web layout fixed while the sheet moves. Countertranslate its footer against the viewport.
-  const webMotion = useMemo(
+  // Keep the sheet layout fixed while it moves and pin the footer to the viewport.
+  const overlayMotion = useMemo(
     () =>
-      webOverlay
+      fixedOverlay
         ? {
             sheet: Animated.subtract(expandedHeight, drag.height),
             footer: Animated.subtract(drag.height, expandedHeight),
           }
         : null,
-    [drag, expandedHeight, webOverlay],
+    [drag, expandedHeight, fixedOverlay],
   );
 
   useEffect(() => {
@@ -336,21 +413,36 @@ export function Sheet(props: {
 
   const presentationStyle = useMemo(
     () =>
+      presentationPhase !== 'idle' &&
       presentationProgress && {
         transform: [{ translateY: Animated.multiply(presentationProgress, presentationTravel) }],
       },
-    [presentationProgress, presentationTravel],
+    [presentationPhase, presentationProgress, presentationTravel],
   );
   const hiddenProps =
     presentationPhase !== 'idle'
       ? { ...HIDDEN, pointerEvents: 'none' as const, ...(webOverlay ? { inert: true } : null) }
       : null;
   const loweredProps = lowered ? { ...HIDDEN, ...(webOverlay ? { inert: true } : null) } : null;
+  const peek = props.peek ? (
+    <View
+      {...(!scrollPeek ? drag.header.panHandlers : null)}
+      {...loweredProps}
+      pointerEvents={lowered ? 'none' : 'auto'}
+      onLayout={(e) => setPeekH(e.nativeEvent.layout.height)}
+      style={[
+        { paddingHorizontal: space['5'], paddingBottom: space['3'], gap: space['3'] },
+        Platform.OS === 'web' ? WEB_DRAG : null,
+      ]}
+    >
+      {props.peek}
+    </View>
+  ) : null;
   const sheet = (
     <Animated.View
       ref={surface}
       testID={props.testID}
-      {...(!webMotion ? hiddenProps : null)}
+      {...(!overlayMotion ? hiddenProps : null)}
       style={[
         {
           overflow: 'hidden',
@@ -362,14 +454,14 @@ export function Sheet(props: {
           borderColor: colorAt('line.card'),
           boxShadow: elevation.sheet,
         },
-        webMotion
+        overlayMotion
           ? {
               position: 'absolute',
               left: 0,
               right: 0,
               bottom: 0,
               height: expandedHeight,
-              transform: [{ translateY: webMotion.sheet }],
+              transform: [{ translateY: overlayMotion.sheet }],
             }
           : [{ height: drag.height }, props.style, presentationStyle],
       ]}
@@ -466,83 +558,78 @@ export function Sheet(props: {
           </View>
         </View>
       </View>
-      {props.peek ? (
-        <View
-          {...drag.header.panHandlers}
-          {...loweredProps}
-          pointerEvents={lowered ? 'none' : 'auto'}
-          onLayout={(e) => setPeekH(e.nativeEvent.layout.height)}
-          style={[
-            { paddingHorizontal: space['5'], paddingBottom: space['3'], gap: space['3'] },
-            Platform.OS === 'web' ? WEB_DRAG : null,
-          ]}
-        >
-          {props.peek}
+      <View style={CLIPPED_CONTENT}>
+        <View style={CLIPPED_CONTENT}>
+          {!scrollPeek ? peek : null}
+          <View
+            testID={props.testID ? `${props.testID}-body` : undefined}
+            style={[
+              CLIPPED_CONTENT,
+              Platform.OS === 'web'
+                ? bodyAvailable || webLowerable
+                  ? WEB_NO_SELECT
+                  : WEB_HIDDEN
+                : null,
+            ]}
+            {...(!scrollPeek ? drag.body.panHandlers : null)}
+            {...(!scrollAvailable ? HIDDEN : null)}
+            {...(webLowerable && !bodyAvailable ? { inert: true } : null)}
+            pointerEvents={scrollAvailable ? 'auto' : 'none'}
+          >
+            <ScrollView
+              key={props.bodyKey}
+              style={[{ flex: 1 }, webOverlay && WEB_SCROLL]}
+              scrollEnabled={expanded || (scrollPeek && !lowered)}
+              showsVerticalScrollIndicator={expanded || (scrollPeek && !lowered)}
+              scrollEventThrottle={16}
+              onScroll={(e) => {
+                drag.scrolled(e.nativeEvent.contentOffset.y);
+              }}
+              onContentSizeChange={(_w, h) => setContentH(h)}
+              contentContainerStyle={scrollPeek ? undefined : BODY_CONTENT}
+            >
+              {scrollPeek ? (
+                <>
+                  {peek}
+                  <View style={[BODY_CONTENT, !bodyAvailable && { display: 'none' }]}>
+                    {props.children}
+                  </View>
+                </>
+              ) : (
+                props.children
+              )}
+            </ScrollView>
+          </View>
         </View>
-      ) : null}
-      <View
-        testID={props.testID ? `${props.testID}-body` : undefined}
-        style={[
-          { flex: 1, minHeight: 0, overflow: 'hidden' },
-          Platform.OS === 'web'
-            ? bodyAvailable || webLowerable
-              ? WEB_NO_SELECT
-              : WEB_HIDDEN
-            : null,
-        ]}
-        {...drag.body.panHandlers}
-        {...(!bodyAvailable ? HIDDEN : null)}
-        {...(webLowerable && !bodyAvailable ? { inert: true } : null)}
-        pointerEvents={bodyAvailable ? 'auto' : 'none'}
-      >
-        <ScrollView
-          key={props.bodyKey}
-          style={[{ flex: 1 }, webMotion && WEB_SCROLL]}
-          scrollEnabled={expanded}
-          showsVerticalScrollIndicator={expanded}
-          scrollEventThrottle={16}
-          onScroll={(e) => {
-            drag.scrolled(e.nativeEvent.contentOffset.y);
-          }}
-          onContentSizeChange={(_w, h) => setContentH(h)}
-          contentContainerStyle={{
-            paddingHorizontal: space['5'],
-            paddingTop: space['1'],
-            paddingBottom: space['6'],
-            gap: space['5'],
-          }}
-        >
-          {props.children}
-        </ScrollView>
+        {props.footer ? (
+          <Animated.View
+            {...loweredProps}
+            pointerEvents={lowered ? 'none' : 'auto'}
+            onLayout={(e) => setFooterH(e.nativeEvent.layout.height)}
+            style={[
+              {
+                paddingHorizontal: space['5'],
+                paddingVertical: space['3'],
+                gap: space['2'],
+                borderTopWidth: 1,
+                borderTopColor: colorAt('line.divider'),
+                backgroundColor: colorAt('surface.card'),
+              },
+              overlayMotion && { transform: [{ translateY: overlayMotion.footer }] },
+              lowered && overlayMotion && (webOverlay ? WEB_HIDDEN : { opacity: 0 }),
+            ]}
+          >
+            {props.footer}
+          </Animated.View>
+        ) : null}
       </View>
-      {props.footer ? (
-        <Animated.View
-          {...loweredProps}
-          pointerEvents={lowered ? 'none' : 'auto'}
-          onLayout={(e) => setFooterH(e.nativeEvent.layout.height)}
-          style={[
-            {
-              paddingHorizontal: space['5'],
-              paddingVertical: space['3'],
-              gap: space['2'],
-              borderTopWidth: 1,
-              borderTopColor: colorAt('line.divider'),
-              backgroundColor: colorAt('surface.card'),
-            },
-            webMotion && { transform: [{ translateY: webMotion.footer }] },
-            lowered && webMotion && WEB_HIDDEN,
-          ]}
-        >
-          {props.footer}
-        </Animated.View>
-      ) : null}
     </Animated.View>
   );
-  return webMotion ? (
+  return overlayMotion ? (
     <Animated.View
       pointerEvents="box-none"
       {...hiddenProps}
-      style={[WEB_CLIP, props.style, presentationStyle]}
+      style={[webOverlay ? WEB_CLIP : NATIVE_CLIP, props.style, presentationStyle]}
     >
       {sheet}
     </Animated.View>

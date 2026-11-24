@@ -1,10 +1,11 @@
 import * as Network from 'expo-network';
 import { ApiError } from '../../api/client.ts';
+import { isNetworkDisconnected } from '../../platform/network.ts';
 
 export async function isOffline(): Promise<boolean> {
   try {
     const state = await Network.getNetworkStateAsync();
-    return state.isConnected === false || state.isInternetReachable === false;
+    return isNetworkDisconnected(state);
   } catch {
     return false;
   }

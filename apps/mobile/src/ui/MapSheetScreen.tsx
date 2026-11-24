@@ -1,9 +1,10 @@
 import { colorAt, radius, size, space } from '@modu/ui';
-import { AppText } from '@modu/ui/native';
+import { AppText, useLayoutScale } from '@modu/ui/native';
 import type { Href } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { AccessibilityInfo, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isScreenReaderEnabled } from '../platform/a11y.ts';
 import { BackButton } from './BackButton.tsx';
 import { floatSurface } from './float.ts';
 import { Sheet } from './Sheet.tsx';
@@ -24,25 +25,37 @@ export function MapSheetScreen(props: {
   sheetTitle: string;
   peek: ReactNode;
   footer?: ReactNode;
+  initialSheetHeight?: number;
   children?: ReactNode;
   testID?: string;
   expandForScreenReader?: boolean;
 }) {
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const layoutScale = useLayoutScale();
   const [expanded, setExpanded] = useState(false);
-  const [screenH, setScreenH] = useState(0);
+  const [measuredScreenH, setScreenH] = useState(0);
   const [headH, setHeadH] = useState(0);
   const [topH, setTopH] = useState(0);
-  const [sheetH, setSheetH] = useState(0);
-  const onCollapsedHeight = useCallback((h: number) => setSheetH(h), []);
+  const [measuredSheetH, setSheetH] = useState<number>();
+  const maxHeight = Math.max(
+    0,
+    (measuredScreenH || windowHeight) -
+      (headH || insets.top + size['touch-min-android-dp']) -
+      space['2'],
+  );
+  const initialCollapsedHeight = Math.min(
+    maxHeight,
+    Math.ceil((props.initialSheetHeight ?? 216) * layoutScale) + insets.bottom,
+  );
 
   useEffect(() => {
     if (titleRef.current && !props.head) {
       AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
     }
     let alive = true;
-    void AccessibilityInfo.isScreenReaderEnabled().then((on) => {
+    void isScreenReaderEnabled().then((on) => {
       if (alive && on && props.expandForScreenReader !== false) setExpanded(true);
     });
     return () => {
@@ -57,7 +70,7 @@ export function MapSheetScreen(props: {
       style={{ flex: 1, backgroundColor: colorAt('surface.map-base') }}
       onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}
     >
-      {props.map({ top: topH, bottom: sheetH })}
+      {props.map({ top: topH, bottom: measuredSheetH ?? initialCollapsedHeight })}
 
       <SafeAreaView
         edges={['top']}
@@ -127,8 +140,9 @@ export function MapSheetScreen(props: {
         title={props.sheetTitle}
         expanded={expanded}
         onExpandedChange={setExpanded}
-        onCollapsedHeight={onCollapsedHeight}
-        maxHeight={Math.max(0, screenH - headH - space['2'])}
+        onCollapsedHeight={setSheetH}
+        initialCollapsedHeight={initialCollapsedHeight}
+        maxHeight={maxHeight}
         peek={props.peek}
         footer={
           props.footer ? (

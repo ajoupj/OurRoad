@@ -1,9 +1,13 @@
-import { SubwayArrivalsResponse } from '@modu/contracts';
+import type { SubwayArrivalsResponse } from '@modu/contracts';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { api, ApiError } from '../../api/client.ts';
+import { ApiError } from '../../api/client.ts';
 import { arrivalPollWindow, type ArrivalPollDeadline } from '../bus/arrival-poll-window.ts';
+import { fetchSubwayArrivals } from './subway-arrivals';
 import type { SubwayStation } from './subway.ts';
+
+const LIVE_POLL_MS = 45_000;
+const REFRESH_GRACE_MS = 4_000;
 
 function getForeground(): boolean {
   return AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
@@ -19,12 +23,24 @@ export function useSubwayArrivals(station: SubwayStation | undefined, active: bo
   const [snapshot, setSnapshot] = useState<{
     key: string;
     response: SubwayArrivalsResponse;
+    expiresAt: number | null;
   }>();
   const [attempt, setAttempt] = useState(0);
   const nextPoll = useRef<ArrivalPollDeadline | null>(null);
   const name = station?.name;
   const linesKey = station?.lines.join('\u001f');
   const key = JSON.stringify([name, linesKey]);
+
+  useEffect(() => {
+    if (!snapshot || snapshot.expiresAt === null) return undefined;
+    const timer = setTimeout(
+      () => {
+        setSnapshot((current) => (current === snapshot ? undefined : current));
+      },
+      Math.max(0, snapshot.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [snapshot]);
 
   useEffect(() => {
     const enabled = active && foreground;
@@ -44,10 +60,8 @@ export function useSubwayArrivals(station: SubwayStation | undefined, active: bo
     const poll = async () => {
       let response: SubwayArrivalsResponse;
       try {
-        response = await api.post(
-          '/v1/stations/arrivals',
+        response = await fetchSubwayArrivals(
           { station: name, lines: linesKey.split('\u001f') },
-          SubwayArrivalsResponse,
           request.signal,
         );
       } catch (error) {
@@ -57,11 +71,19 @@ export function useSubwayArrivals(station: SubwayStation | undefined, active: bo
             : { status: 'error', groups: [], poll_after_s: 90 };
       }
       if (request.signal.aborted) return;
-      setSnapshot({ key, response });
       const delay = response.poll_after_s === null ? null : response.poll_after_s * 1000;
+      const now = Date.now();
+      setSnapshot({
+        key,
+        response,
+        expiresAt:
+          response.status === 'live'
+            ? now + Math.min(delay ?? LIVE_POLL_MS, LIVE_POLL_MS) + REFRESH_GRACE_MS
+            : null,
+      });
       nextPoll.current =
         delay !== null && (response.status === 'live' || response.status === 'none')
-          ? { key, at: Date.now() + delay }
+          ? { key, at: now + delay }
           : null;
       if (delay !== null) timer = setTimeout(poll, delay);
     };

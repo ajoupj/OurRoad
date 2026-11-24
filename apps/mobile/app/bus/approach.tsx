@@ -279,6 +279,7 @@ function ApproachLeg() {
   return (
     <MapSheetScreen
       testID="bus-approach"
+      initialSheetHeight={256}
       title={t('bus.approach_title', { route: selected.route_no })}
       backTo="/bus/options"
       map={(inset) => (
@@ -289,6 +290,7 @@ function ApproachLeg() {
           style={MAP_FILL}
           overlayInsetTop={inset.top}
           overlayInsetBottom={inset.bottom}
+          hideZoomControls
         />
       )}
       top={banners}

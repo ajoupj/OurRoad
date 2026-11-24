@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { AppState, Linking, Platform } from 'react-native';
 
 const FIX_TIMEOUT_MS = 15_000;
 const CURRENT_MAX_AGE_MS = 10_000;
@@ -22,6 +23,42 @@ export type Here =
   | { kind: 'unavailable'; reason?: 'services-disabled' };
 
 type Located = Exclude<Here, { kind: 'locating' }>;
+
+export type LocationRequestStatus = 'idle' | 'locating' | 'denied' | 'failed' | 'services-disabled';
+
+export function useLocationSettingsRetry(status: LocationRequestStatus, retry: () => void) {
+  const returningFromSettings = useRef(false);
+  const retryAfterReturn = useEffectEvent(retry);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !returningFromSettings.current) return;
+      returningFromSettings.current = false;
+      retryAfterReturn();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  if (Platform.OS !== 'android' || (status !== 'denied' && status !== 'services-disabled')) {
+    return undefined;
+  }
+
+  return async () => {
+    if (returningFromSettings.current) return;
+    returningFromSettings.current = true;
+    try {
+      if (status === 'services-disabled') {
+        await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS');
+      } else {
+        await Linking.openSettings();
+      }
+    } catch (error) {
+      returningFromSettings.current = false;
+      throw error;
+    }
+  };
+}
 
 function positionFix(position: Location.LocationObject): HereFix | null {
   const { latitude, longitude, accuracy } = position.coords;

@@ -47,9 +47,24 @@ pnpm -F @modu/mobile web:build      # 시민 웹 빌드
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Expo 웹에서 로컬 API 연결 | `EXPO_PUBLIC_API_BASE_URL=http://localhost:8000`과 실제 웹 주소에 맞는 `CITIZEN_WEB_ORIGINS`를 설정합니다. 웹이 8082 포트면 `CITIZEN_WEB_ORIGINS=http://localhost:8082`를 사용합니다. |
 | 카카오 지도               | `KAKAO_MAP_JS_KEY`를 설정합니다.                                                                                                                                                      |
+| Android 카카오 지도 SDK   | `KAKAO_MAP_ANDROID_NATIVE_KEY`를 설정하고 카카오디벨로퍼스의 네이티브 앱 키에 패키지명과 APK 서명 키 해시를 등록합니다. 설정 후 Expo prebuild와 Android 빌드를 다시 실행합니다.       |
+| 앱 내 웹 지도             | `KAKAO_MAP_WEBVIEW_ORIGIN`에 도메인을 설정하고 해당 도메인에 등록된 JavaScript 키를 `KAKAO_MAP_WEBVIEW_JS_KEY`에 넣습니다.                                                            |
 | 카카오 장소 검색          | `POI_PROVIDER=kakao`와 `KAKAO_REST_API_KEY`를 API 서버에 설정합니다.                                                                                                                  |
 | 경기버스 실시간 도착      | `TRANSIT_PROVIDER=gbis`와 `GBIS_SERVICE_KEY`를 API 서버에 설정합니다.                                                                                                                 |
 | 지하철 실시간 도착        | `SEOUL_SUBWAY_API_KEY`를 API 서버에 설정합니다.                                                                                                                                       |
+
+## Mac에서 iOS 앱 테스트하기
+
+Xcode와 iOS 시뮬레이터, Node 24, pnpm 10을 설치합니다. 지도까지 확인하려면 저장소 루트의 로컬 `.env`에 `KAKAO_MAP_WEBVIEW_ORIGIN`과 해당 도메인에 등록한 `KAKAO_MAP_WEBVIEW_JS_KEY`를 설정합니다. 도착 정보와 장소 검색은 기존 API 서버를 사용합니다.
+
+저장소 루트에서 실행합니다. 처음 빌드할 때 Expo가 `apps/mobile/ios` 프로젝트를 생성합니다.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm -F @modu/mobile ios
+```
+
+개인 iPhone에서 테스트할 때는 iPhone을 Mac에 연결하고 개발자 모드를 켭니다. Xcode의 **Signing & Capabilities**에서 Apple 계정의 **Personal Team**을 선택한 뒤 `pnpm -F @modu/mobile ios --device`로 실행합니다. [Expo 로컬 빌드](https://docs.expo.dev/guides/local-app-development/) · [Apple Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
 ## 지하철 실시간 도착 정보
 
@@ -61,7 +76,7 @@ Android 테스트 앱의 **대중교통 → 버스 번호 읽기**에서 카메�
 
 Node.js, Android SDK·NDK, CMake 4.1.2와 Expo 앱의 의존성을 설치합니다. 모델을 포함한 릴리즈 APK를 만들 때에는 학습 모델을 내보낸 로컬 OurRoadAI 저장소의 경로를 지정합니다. 아래 예시에서는 OurRoad가 OurRoadAI 폴더 바로 아래에 있습니다. 설치용 APK는 별도의 테스트 릴리즈 키로 서명합니다. [Android APK 서명](https://developer.android.com/tools/apksigner)
 
-같은 모델 팩을 쓰는 후속 빌드에서는 `stage`를 생략합니다. 모델 팩과 네이티브 설정을 그대로 쓰면 CMake가 기존 컴파일 결과를 재사용합니다.
+처음 빌드할 때는 아래 비전 모델 준비 명령과 [Whisper Tiny Q4_1 모델 준비](apps/mobile/assets/speech/README.md)를 각각 실행합니다. 같은 모델 팩을 쓰는 후속 빌드에서는 준비 단계를 생략할 수 있습니다. 모델 팩과 네이티브 설정을 그대로 쓰면 CMake가 기존 컴파일 결과를 재사용합니다.
 
 ```powershell
 $ourRoadAiRoot = (Resolve-Path ..).Path
@@ -76,7 +91,7 @@ Set-Location android
 .\gradlew.bat -I ../../../infra/scripts/android-vision-qa-windows.init.gradle :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-PourroadHardwareAcceleration=true' '-Pexpo.useLegacyPackaging=true' --max-workers=4
 ```
 
-릴리즈 APK에는 JS 번들과 암호화 모델 3개가 들어갑니다. CPU 추론에는 앱에 할당된 코어를 쓰고, 가속 빌드는 Android 10 이상에서 호환되는 모델 연산을 NNAPI 또는 WebGPU로 실행할 수 있습니다. 가속 경로를 사용할 수 없으면 OpenCV CPU로 실행합니다. ARM64 휴대폰에 직접 설치하거나, 서명한 APK를 `ourroad-release.apk`로 저장한 폴더에서 다음 명령을 실행합니다.
+릴리즈 APK에는 JS 번들, 암호화된 비전 모델 3개, 한국어 음성 검색용 `whisper.model`이 들어갑니다. CPU 추론에는 앱에 할당된 코어를 쓰고, 가속 빌드는 Android 10 이상에서 호환되는 비전 모델 연산을 NNAPI 또는 WebGPU로 실행할 수 있습니다. 가속 경로를 사용할 수 없으면 OpenCV CPU로 실행합니다. ARM64 휴대폰에 직접 설치하거나, 서명한 APK를 `ourroad-release.apk`로 저장한 폴더에서 다음 명령을 실행합니다.
 
 ```powershell
 adb install -r .\ourroad-release.apk

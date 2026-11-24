@@ -32,13 +32,23 @@ import { interestName } from '../facilities/present.ts';
 import { rememberRouteOrigin } from '../routes/request.ts';
 import { distanceParts, SEARCH_DEBOUNCE_MS, searchPlaces, shouldSearch } from '../search/places.ts';
 import { PlaceSearchInput } from '../search/PlaceSearchInput.tsx';
+import {
+  PlaceVoiceButton,
+  PlaceVoiceStatus,
+  usePlaceVoiceInput,
+} from '../search/PlaceVoiceInput.tsx';
 import { favoritesStore, tripStore, useFavorites } from '../search/stores.ts';
 import { stationSession } from '../stations/stations.ts';
 import { isFacilityOutsideArea, MAX_FACILITY_LOCATION_ERROR_M } from './api.ts';
 import { BusRouteSearch } from './BusRouteSearch.tsx';
 import { busStopsAtTap } from './bus-stop-tap.ts';
 import { distanceM } from './geo.ts';
-import { locateOnce, type HereFix } from './here.ts';
+import {
+  locateOnce,
+  useLocationSettingsRetry,
+  type HereFix,
+  type LocationRequestStatus,
+} from './here.ts';
 import { INTEREST_ICON } from './interest-icons.ts';
 import { MapView, type MapFit } from './MapView.tsx';
 import {
@@ -67,6 +77,12 @@ const FIT_DISTANCE_M = 5_000;
 const NEARBY_STOP_LIST_LIMIT = 12;
 const FACILITY_FILTERS = ['ALL', ...MAP_FACILITY_INTERESTS] as const;
 const EMPTY_RESULTS: MapSearchResult[] = [];
+const LOCATION_COPY = {
+  locating: 'map.location.locating',
+  denied: Platform.OS === 'web' ? 'map.location.web_denied' : 'map.location.denied',
+  'services-disabled': 'map.location.services_disabled',
+  failed: 'search.current_location_failed',
+} as const;
 
 const facilityFilterName = (filter: MapFacilityFilter) => {
   if (filter === 'ALL') return t('map.list.filter.all');
@@ -105,8 +121,7 @@ export function MapSearchScreen() {
   const [tapStopIds, setTapStopIds] = useState<string[]>();
   const [selection, setSelection] = useState<string>();
   const [here, setHere] = useState<HereFix>();
-  const [locating, setLocating] = useState(false);
-  const [locationMessage, setLocationMessage] = useState<string>();
+  const [locationStatus, setLocationStatus] = useState<LocationRequestStatus>('idle');
   const [camera, setCamera] = useState<{
     key: number;
     pinned: boolean;
@@ -295,21 +310,22 @@ export function MapSearchScreen() {
     if (!lead) return undefined;
     const points = listedResults.filter((item) => distanceM(lead, item) <= FIT_DISTANCE_M);
     const coordinates = points.map(({ lat, lng }) => `${lat},${lng}`).sort();
-    return { lead, points, key: `${tab}:${coordinates.join(';')}` };
+    const key =
+      tab === 'places' ? `places:${lead.lat},${lead.lng}` : `${tab}:${coordinates.join(';')}`;
+    return { lead, points, key };
   }, [listedResults, tab]);
   // A refresh with the same map extents should also preserve the user's pan and zoom.
   if (framing && !camera.pinned && camera.framed !== framing.key) {
     const top = Math.max(46, headerHeight + space['5']);
     const { key, lead, points } = framing;
-    if (points.length <= 1 || mapHeight >= top + 120) {
+    const fitResults = tab !== 'places' && points.length > 1;
+    if (!fitResults || mapHeight >= top + 120) {
       setCamera({
         ...camera,
+        key: camera.key + 1,
         framed: key,
         center: { lat: lead.lat, lng: lead.lng },
-        fit:
-          points.length > 1
-            ? { points, padding: { top, right: 62, bottom: 54, left: 48 } }
-            : undefined,
+        fit: fitResults ? { points, padding: { top, right: 62, bottom: 54, left: 48 } } : undefined,
       });
     }
   }
@@ -324,8 +340,17 @@ export function MapSearchScreen() {
     setSelection(undefined);
     setCamera((prev) => ({ ...prev, center: prev.center ?? baseCenter, pinned: false }));
   };
+  const voice = usePlaceVoiceInput((value) => {
+    updateQuery(value);
+    setList(true);
+  });
+  const enterQuery = (value: string) => {
+    voice.clear();
+    updateQuery(value);
+  };
   const chooseTab = (next: Tab) => {
     if (next === tab) return;
+    voice.clear();
     Keyboard.dismiss();
     setTab(next);
     setTapStopIds(undefined);
@@ -333,28 +358,27 @@ export function MapSearchScreen() {
     setList(false);
     resumeResultCamera();
   };
-  const chooseResult = (item: MapSearchResult, centerOnItem = false) => {
+  const chooseResult = (item: MapSearchResult) => {
+    voice.clear();
     Keyboard.dismiss();
     setTapStopIds(undefined);
     setSelection(item.id);
     setList(false);
-    if (centerOnItem) {
-      setCamera((prev) => ({
-        ...prev,
-        key: prev.key + 1,
-        pinned: true,
-        center: { lat: item.lat, lng: item.lng },
-        fit: undefined,
-        framed: undefined,
-      }));
-    }
+    setCamera((prev) => ({
+      ...prev,
+      key: prev.key + 1,
+      pinned: true,
+      center: { lat: item.lat, lng: item.lng },
+      fit: undefined,
+      framed: undefined,
+    }));
     announce(item.name);
   };
   const handleMapPress = (press: MapPress) => {
     if (tab !== 'stops' || showingList) return;
     const matches = busStopsAtTap(press, results);
     if (matches.length === 1) {
-      chooseResult(matches[0]!, true);
+      chooseResult(matches[0]!);
     } else if (matches.length > 1) {
       Keyboard.dismiss();
       setTapStopIds(matches.map((item) => item.id));
@@ -365,14 +389,13 @@ export function MapSearchScreen() {
   };
   const locate = async () => {
     setTapStopIds(undefined);
-    setLocating(true);
-    setLocationMessage(t('map.location.locating'));
+    setLocationStatus('locating');
+    if (Platform.OS !== 'web') announce(t('map.location.locating'));
     const result = await locateOnce(true);
-    setLocating(false);
     if (result.kind === 'ok') {
       setBrowseSuwon(false);
       setHere(result);
-      setLocationMessage(undefined);
+      setLocationStatus('idle');
       setCamera((prev) => ({
         ...prev,
         key: prev.key + 1,
@@ -383,15 +406,18 @@ export function MapSearchScreen() {
       }));
       announce(t('home.locate.done'));
     } else {
-      const message = t(
-        result.kind === 'denied' && Platform.OS === 'web'
-          ? 'map.location.web_denied'
-          : 'search.current_location_failed',
-      );
-      setLocationMessage(message);
-      if (Platform.OS !== 'web') announce(message);
+      const status =
+        result.kind === 'denied'
+          ? 'denied'
+          : result.reason === 'services-disabled'
+            ? 'services-disabled'
+            : 'failed';
+      setLocationStatus(status);
+      if (Platform.OS !== 'web') announce(t(LOCATION_COPY[status]));
     }
   };
+  const openLocationSettings = useLocationSettingsRetry(locationStatus, () => void locate());
+  const locationMessage = locationStatus === 'idle' ? undefined : t(LOCATION_COPY[locationStatus]);
   const directions = (item: MapSearchResult) => {
     Keyboard.dismiss();
     const origin = tripStore.getState().origin;
@@ -492,7 +518,8 @@ export function MapSearchScreen() {
               testID="search-map-field"
               style={{
                 ...searchPillStyle(),
-                paddingRight: query ? space['1'] : space['4'],
+                minWidth: 0,
+                paddingRight: space['1'],
                 ...(focused ? { borderColor: colorAt('focus.ring') } : null),
               }}
             >
@@ -501,14 +528,14 @@ export function MapSearchScreen() {
                 testID="search-map-input"
                 autoFocus={params.tab !== 'subway'}
                 value={query}
-                onChangeText={updateQuery}
+                onChangeText={enterQuery}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 onSubmitEditing={Keyboard.dismiss}
                 placeholder={t(subway ? 'search.map.subway_placeholder' : 'search.map.placeholder')}
                 placeholderTextColor={colorAt('ink.600')}
                 accessibilityLabel={t('search.map.title')}
-                accessibilityHint={t('search.dictation')}
+                accessibilityHint={t('search.voice.input_hint', { label: t('search.voice.start') })}
                 autoCorrect={false}
                 returnKeyType="search"
                 maxLength={PLACE_QUERY_MAX}
@@ -529,11 +556,17 @@ export function MapSearchScreen() {
                   testID="search-map-clear"
                   icon="close"
                   label={t('search.clear_input')}
-                  onPress={() => updateQuery('')}
+                  onPress={() => enterQuery('')}
                 />
               ) : null}
+              <PlaceVoiceButton
+                voice={voice}
+                testID="search-map-voice"
+                label={t('search.voice.start')}
+              />
             </View>
           </View>
+          <PlaceVoiceStatus voice={voice} testID="search-map-voice-status" />
           <View
             accessibilityRole="tablist"
             accessibilityLabel={t('search.map.title')}
@@ -633,6 +666,8 @@ export function MapSearchScreen() {
               overlayInsetTop={headerHeight}
               overlayInsetBottom={tab === 'bus' ? 0 : footerHeight}
               onlineMapBottomInset={tab === 'bus' ? 0 : footerHeight}
+              centerInVisibleArea={Boolean(camera.center && !camera.fit)}
+              hideZoomControls
               keepScreenPositionOnResize
               summary={t('search.map.title')}
               onMapPress={handleMapPress}
@@ -663,22 +698,36 @@ export function MapSearchScreen() {
                 label={t('home.locate')}
                 accessibilityLabel={tSpeech('home.locate')}
                 onPress={() => void locate()}
-                busy={locating}
+                busy={locationStatus === 'locating'}
               />
               {locationMessage ? (
-                <AppText
-                  testID="search-map-location-status"
-                  accessibilityLiveRegion="polite"
-                  variant="label"
-                  tone="ink.600"
+                <View
                   style={{
                     padding: space['2'],
                     borderRadius: radius.inner,
                     backgroundColor: colorAt('surface.card'),
+                    gap: space['1'],
                   }}
                 >
-                  {locationMessage}
-                </AppText>
+                  <AppText
+                    testID="search-map-location-status"
+                    accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+                    variant="label"
+                    tone="ink.600"
+                  >
+                    {locationMessage}
+                  </AppText>
+                  {openLocationSettings ? (
+                    <Button
+                      testID="search-map-open-location-settings"
+                      variant="secondary"
+                      label={t('map.location.open_settings')}
+                      onPress={() =>
+                        void openLocationSettings().catch(() => announce(locationMessage))
+                      }
+                    />
+                  ) : null}
+                </View>
               ) : null}
             </View>
           </View>
@@ -707,7 +756,7 @@ export function MapSearchScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={[item.name, item.detail].filter(Boolean).join(', ')}
                       accessibilityHint={t('search.map.show_map')}
-                      onPress={() => chooseResult(item, true)}
+                      onPress={() => chooseResult(item)}
                       style={({ pressed }) => ({
                         minHeight: size['touch-min-android-dp'],
                         flexDirection: 'row',

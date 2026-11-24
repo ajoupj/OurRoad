@@ -5,7 +5,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { File } from 'expo-file-system';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo,
   AppState,
@@ -35,6 +35,11 @@ import { announce } from '../../src/platform/a11y.ts';
 import { BackButton } from '../../src/ui/BackButton.tsx';
 import { Icon } from '../../src/ui/Icon.tsx';
 import { ReadAloud } from '../../src/ui/ReadAloud.tsx';
+
+const LIVE_PREVIEW_TIMEOUT_MS = 12_000;
+const LIVE_FIRST_RESULT_TIMEOUT_MS = 25_000;
+type CameraMode = 'live' | 'photo';
+type CameraSession = { id: number; mode: CameraMode };
 
 function discardCapture(uri: string | null) {
   if (Platform.OS === 'web' || !uri?.startsWith('file://')) return;
@@ -104,14 +109,16 @@ export default function BusNumberRecognition() {
   const revision = useRef(0);
   const pending = useRef(false);
   const activeCamera = useRef(false);
-  const openAfterResume = useRef<number | null>(null);
+  const openAfterResume = useRef<CameraSession | null>(null);
   const captureUri = useRef<string | null>(null);
+  const photoInferenceUsed = useRef(false);
   const speechKeys = useRef(new Set<string>());
   const liveSpeech = useRef<string | null>(null);
   const [LiveBusCameraView] = useState(getLiveBusCameraView);
   const [liveRouteTracker] = useState(createLiveBusRouteTracker);
-  const [cameraSession, setCameraSession] = useState<number | null>(null);
+  const [cameraSession, setCameraSession] = useState<CameraSession | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
+  const [offerPhoto, setOfferPhoto] = useState(false);
   const [busy, setBusy] = useState<'permission' | 'capture' | 'recognition' | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
   const [error, setError] = useState<CopyKey | null>(null);
@@ -126,6 +133,7 @@ export default function BusNumberRecognition() {
     openAfterResume.current = null;
     setCameraSession(null);
     setCameraReady(false);
+    setOfferPhoto(false);
     setBusy(null);
     setError(null);
     setRecognition(null);
@@ -135,22 +143,48 @@ export default function BusNumberRecognition() {
     liveSpeech.current = null;
     for (const key of speechKeys.current) guidanceOutput.cancelInfo(key);
     speechKeys.current.clear();
+    if (!LiveBusCameraView || photoInferenceUsed.current)
+      void releaseNativeVision().catch(() => undefined);
+    photoInferenceUsed.current = false;
     discardCapture(captureUri.current);
     captureUri.current = null;
     setPhoto(null);
-    if (!LiveBusCameraView) void releaseNativeVision().catch(() => undefined);
   }, [LiveBusCameraView, liveRouteTracker]);
 
-  const openCamera = useCallback((id: number) => {
-    if (revision.current !== id) return;
+  const openCamera = useCallback((session: CameraSession) => {
+    if (revision.current !== session.id) return;
     openAfterResume.current = null;
     discardCapture(captureUri.current);
     captureUri.current = null;
     setPhoto(null);
     setCameraReady(false);
     activeCamera.current = true;
-    setCameraSession(id);
+    setCameraSession(session);
   }, []);
+
+  const failCamera = useCallback(
+    (session: CameraSession, copy: CopyKey) => {
+      if (revision.current !== session.id) return;
+      stop();
+      setOfferPhoto(session.mode === 'live' && copy !== 'bus.recognize.permission');
+      setError(copy);
+    },
+    [stop],
+  );
+
+  const receivedLiveFrame = recognition !== null;
+  useEffect(() => {
+    if (cameraSession?.mode !== 'live' || receivedLiveFrame) return;
+    const timeout = setTimeout(
+      () =>
+        failCamera(
+          cameraSession,
+          cameraReady ? 'bus.recognize.live_error' : 'bus.recognize.camera_error',
+        ),
+      cameraReady ? LIVE_FIRST_RESULT_TIMEOUT_MS : LIVE_PREVIEW_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timeout);
+  }, [cameraSession, cameraReady, failCamera, receivedLiveFrame]);
 
   useFocusEffect(
     useCallback(() => {
@@ -170,11 +204,12 @@ export default function BusNumberRecognition() {
     }, [checkPermission, openCamera, stop]),
   );
 
-  async function start() {
+  async function start(mode: CameraMode = LiveBusCameraView && !photo ? 'live' : 'photo') {
     if (pending.current) return;
     for (const key of speechKeys.current) guidanceOutput.cancelInfo(key);
     speechKeys.current.clear();
     const id = ++revision.current;
+    const session = { id, mode };
     pending.current = true;
     setBusy('permission');
     setError(null);
@@ -184,6 +219,7 @@ export default function BusNumberRecognition() {
         const response = await requestPermission();
         if (revision.current !== id) return;
         if (!response.granted) {
+          setOfferPhoto(false);
           setError(
             Platform.OS === 'web' ? 'bus.recognize.web_permission' : 'bus.recognize.permission',
           );
@@ -191,9 +227,9 @@ export default function BusNumberRecognition() {
         }
       }
       if (AppState.currentState === 'background' || AppState.currentState === 'inactive') {
-        openAfterResume.current = id;
+        openAfterResume.current = session;
       } else {
-        openCamera(id);
+        openCamera(session);
       }
     } catch {
       if (revision.current === id) setError('bus.recognize.camera_error');
@@ -216,6 +252,7 @@ export default function BusNumberRecognition() {
       speech: t('bus.recognize.reading'),
     });
     try {
+      photoInferenceUsed.current = true;
       const result = await recognizeBusPhoto(uri);
       if (revision.current !== id) return;
       setRecognition(result);
@@ -277,24 +314,19 @@ export default function BusNumberRecognition() {
   }
 
   function handleCameraReady() {
-    if (revision.current !== cameraSession || cameraReady) return;
+    if (revision.current !== cameraSession?.id || cameraReady) return;
     setCameraReady(true);
+    if (cameraSession.mode === 'live') setOfferPhoto(false);
     announce(t('bus.recognize.ready'));
   }
 
-  function handleCameraError(copy: CopyKey) {
-    if (revision.current !== cameraSession) return;
-    stop();
-    setError(copy);
-  }
-
   function handleLiveFrame(json: string) {
-    if (revision.current !== cameraSession) return;
+    if (revision.current !== cameraSession?.id) return;
     let frame: NativeBusPhotoResult;
     try {
       frame = parseNativeBusPhotoResult(json);
     } catch {
-      handleCameraError('bus.recognize.live_error');
+      failCamera(cameraSession, 'bus.recognize.live_error');
       return;
     }
     setRecognition(frame);
@@ -302,24 +334,27 @@ export default function BusNumberRecognition() {
     setLiveRoutes(visible);
     if (added.length === 0) return;
     if (liveSpeech.current) guidanceOutput.cancelInfo(liveSpeech.current);
-    liveSpeech.current = `bus-live:${cameraSession}:${added.join(',')}`;
+    liveSpeech.current = `bus-live:${cameraSession.id}:${added.join(',')}`;
     const text = routeAnnouncement(added);
     guidanceOutput.say(liveSpeech.current, { screen: text, speech: text });
   }
 
   const cameraOpen = cameraSession !== null;
+  const liveCamera =
+    cameraSession?.mode === 'live' ||
+    (!cameraOpen && !photo && !offerPhoto && LiveBusCameraView !== null);
   const web = Platform.OS === 'web';
   const settingsRequired =
     Platform.OS !== 'web' && permission?.canAskAgain === false && !permission.granted;
   const cameraStatus = cameraOpen ? t('bus.recognize.opening') : t('bus.recognize.off');
   const chrome = colorAt('camera.chrome');
-  const routes = LiveBusCameraView ? liveRoutes : recognition ? busRoutes(recognition) : [];
+  const routes = liveCamera ? liveRoutes : recognition ? busRoutes(recognition) : [];
   const resultText = routes.length
     ? routeAnnouncement(routes)
-    : recognition && !LiveBusCameraView
+    : recognition && !liveCamera
       ? t('bus.recognize.no_number')
       : null;
-  const nativeStatus = LiveBusCameraView
+  const nativeStatus = liveCamera
     ? cameraReady
       ? recognition
         ? 'bus.recognize.live_scanning'
@@ -328,7 +363,7 @@ export default function BusNumberRecognition() {
     : busy === 'recognition'
       ? 'bus.recognize.reading'
       : 'bus.recognize.native_hint';
-  const captureAction = !LiveBusCameraView ? (
+  const captureAction = !liveCamera ? (
     <Button
       testID="bus-camera-capture"
       label={t(nativeAvailable ? 'bus.recognize.capture_read' : 'bus.recognize.capture')}
@@ -359,6 +394,16 @@ export default function BusNumberRecognition() {
       onPress={() => void start()}
     />
   );
+  const photoAction =
+    offerPhoto && !photo && !settingsRequired ? (
+      <Button
+        testID="bus-camera-photo-fallback"
+        label={t('bus.recognize.capture_read')}
+        variant="secondary"
+        busy={busy === 'permission'}
+        onPress={() => void start('photo')}
+      />
+    ) : null;
 
   return (
     <View style={[styles.screen, { backgroundColor: chrome }]}>
@@ -374,21 +419,23 @@ export default function BusNumberRecognition() {
             style={StyleSheet.absoluteFill}
           />
         ) : null}
-        {cameraOpen && LiveBusCameraView ? (
+        {cameraSession?.mode === 'live' && LiveBusCameraView ? (
           <LiveBusCameraView
-            key={cameraSession}
+            key={cameraSession.id}
             active
             testID="bus-camera-preview"
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
             style={StyleSheet.absoluteFill}
             onCameraReady={handleCameraReady}
-            onCameraError={({ nativeEvent: { code } }) => handleCameraError(liveCameraError(code))}
+            onCameraError={({ nativeEvent: { code } }) =>
+              failCamera(cameraSession, liveCameraError(code))
+            }
             onBusResult={({ nativeEvent: { json } }) => handleLiveFrame(json)}
           />
         ) : cameraOpen ? (
           <CameraView
-            key={cameraSession}
+            key={cameraSession.id}
             ref={camera}
             testID="bus-camera-preview"
             facing="back"
@@ -396,12 +443,10 @@ export default function BusNumberRecognition() {
             importantForAccessibility="no-hide-descendants"
             style={StyleSheet.absoluteFill}
             onCameraReady={handleCameraReady}
-            onMountError={() => handleCameraError('bus.recognize.camera_error')}
+            onMountError={() => failCamera(cameraSession, 'bus.recognize.camera_error')}
           />
         ) : null}
-        {cameraOpen && LiveBusCameraView && recognition ? (
-          <LiveBusDetections frame={recognition} />
-        ) : null}
+        {cameraOpen && liveCamera && recognition ? <LiveBusDetections frame={recognition} /> : null}
       </View>
 
       <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
@@ -458,7 +503,7 @@ export default function BusNumberRecognition() {
             ) : null}
             {nativeAvailable ? (
               <>
-                {LiveBusCameraView && resultText ? null : (
+                {liveCamera && resultText ? null : (
                   <AppText testID="bus-camera-native-status" variant="label" tone="camera.caption">
                     {t(nativeStatus)}
                   </AppText>
@@ -512,7 +557,10 @@ export default function BusNumberRecognition() {
                 {stopAction}
               </>
             ) : (
-              startAction
+              <>
+                {startAction}
+                {photoAction}
+              </>
             )}
           </View>
         </ScrollView>

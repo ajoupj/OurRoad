@@ -85,6 +85,7 @@ export default function TabsLayout() {
   return (
     <Tabs
       backBehavior="history"
+      detachInactiveScreens={Platform.OS === 'android' ? false : undefined}
       screenLayout={
         Platform.OS === 'web'
           ? ({ children }) => <WebTabScreen>{children}</WebTabScreen>
@@ -95,6 +96,7 @@ export default function TabsLayout() {
         tabBarLabelPosition: 'below-icon',
         tabBarIconStyle: { height: TAB_ICON_HEIGHT },
         tabBarStyle: {
+          zIndex: 1,
           height: bar + insets.bottom,
           paddingTop: BAR_PADDING,
           paddingBottom: BAR_PADDING + insets.bottom,
@@ -116,6 +118,7 @@ export default function TabsLayout() {
         name="bus"
         options={{
           title: t('tab.bus'),
+          tabBarButtonTestID: 'tab-transit',
           tabBarLabel: label('tab.bus', onLabelHeight),
           tabBarIcon: icon('bus', 'bus'),
         }}

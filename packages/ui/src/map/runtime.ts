@@ -154,7 +154,7 @@ export interface ModuMapController {
   zoomIn(): number;
   zoomOut(): number;
   getLevel(): number;
-  setCenter(center: LatLng): void;
+  setCenter(center: LatLng, padding?: MapPadding): void;
   setFollowCamera(camera: MapFollowCamera): void;
   fitTo(points: LatLng[], padding?: MapPadding): void;
   clear(): void;
@@ -168,6 +168,7 @@ export interface MapFollowCamera {
   insetTop: number;
   insetBottom: number;
   recenterKey?: number;
+  allowPan?: boolean;
 }
 
 export type MapCommand =
@@ -175,7 +176,7 @@ export type MapCommand =
   | { type: 'zoomOut' }
   | { type: 'setScene'; scene: MapScene }
   | { type: 'setTrackedMarker'; marker: MapMarker | null }
-  | { type: 'setCenter'; center: LatLng }
+  | { type: 'setCenter'; center: LatLng; padding?: MapPadding }
   | { type: 'setFollowCamera'; camera: MapFollowCamera }
   | { type: 'fitTo'; points: LatLng[]; padding?: MapPadding }
   | { type: 'setSatellite'; on: boolean }
@@ -712,6 +713,8 @@ export function createModuMap(
   });
   map.setCopyrightPosition(kakao.maps.CopyrightPosition.BOTTOMLEFT, false);
   let followCamera: MapFollowCamera | null = null;
+  let suspendedFollow: { recenterKey: number | undefined } | null = null;
+  let paddedCenter: { center: LatLng; padding: MapPadding } | null = null;
   let destroyed = false;
 
   function centerOn(target: KakaoLatLng): void {
@@ -746,6 +749,10 @@ export function createModuMap(
       map.relayout();
       if (followCamera) {
         applyFollowCenter(followCamera);
+        return;
+      }
+      if (paddedCenter) {
+        applyPaddedCenter(paddedCenter.center, paddedCenter.padding);
         return;
       }
       const Point = kakao.maps.Point;
@@ -828,6 +835,8 @@ export function createModuMap(
   kakao.maps.event.addListener(map, 'zoom_changed', drawHazards);
 
   const { onMapPress, onDragStart, onDragEnd } = options;
+  const reportDragProgress = onDragStart !== undefined && onDragEnd !== undefined;
+  let lastDragSignal: number | null = null;
   const reportMapPress: KakaoEventHandler = (event) => {
     const at = event?.latLng;
     const projection = map.getProjection?.();
@@ -850,10 +859,28 @@ export function createModuMap(
       onMapPress?.({ lat, lng, metersPerPixel });
   };
   function reportDragEnd(): void {
+    lastDragSignal = null;
     const center = map.getCenter();
     onDragEnd?.({ lat: center.getLat(), lng: center.getLng() });
   }
-  if (onDragStart) kakao.maps.event.addListener(map, 'dragstart', onDragStart);
+  const handleDragStart = () => {
+    paddedCenter = null;
+    if (reportDragProgress) lastDragSignal = Date.now();
+    if (followCamera?.allowPan) {
+      suspendedFollow = { recenterKey: followCamera.recenterKey };
+      endFollow();
+    }
+    onDragStart?.();
+  };
+  const handleDrag = () => {
+    if (lastDragSignal === null) return;
+    const now = Date.now();
+    if (now - lastDragSignal < 500) return;
+    lastDragSignal = now;
+    onDragStart?.();
+  };
+  kakao.maps.event.addListener(map, 'dragstart', handleDragStart);
+  if (reportDragProgress) kakao.maps.event.addListener(map, 'drag', handleDrag);
   if (onDragEnd) kakao.maps.event.addListener(map, 'dragend', reportDragEnd);
   if (onMapPress) kakao.maps.event.addListener(map, 'click', reportMapPress);
 
@@ -902,7 +929,8 @@ export function createModuMap(
     destroyed = true;
     resizeObserver?.disconnect();
     kakao.maps.event.removeListener(map, 'zoom_changed', drawHazards);
-    if (onDragStart) kakao.maps.event.removeListener(map, 'dragstart', onDragStart);
+    kakao.maps.event.removeListener(map, 'dragstart', handleDragStart);
+    if (reportDragProgress) kakao.maps.event.removeListener(map, 'drag', handleDrag);
     if (onDragEnd) kakao.maps.event.removeListener(map, 'dragend', reportDragEnd);
     if (onMapPress) kakao.maps.event.removeListener(map, 'click', reportMapPress);
     clear();
@@ -1159,6 +1187,7 @@ export function createModuMap(
 
   function fitTo(points: LatLng[], padding?: MapPadding): void {
     if (points.length === 0) return;
+    paddedCenter = null;
     endFollow();
     if (points.length === 1) {
       centerOn(toLatLng(kakao, points[0]!));
@@ -1170,6 +1199,25 @@ export function createModuMap(
     });
     const pad = padding || { top: 48, right: 48, bottom: 48, left: 48 };
     map.setBounds(bounds, pad.top, pad.right, pad.bottom, pad.left);
+  }
+
+  function applyPaddedCenter(position: LatLng, padding: MapPadding): void {
+    const center = toLatLng(kakao, position);
+    const projection = map.getProjection?.();
+    const Point = kakao.maps.Point;
+    if (!projection || !Point) {
+      centerOn(center);
+      return;
+    }
+    const target = projection.containerPointFromCoords(center);
+    centerOn(
+      projection.coordsFromContainerPoint(
+        new Point(
+          target.x + (padding.right - padding.left) / 2,
+          target.y + (padding.bottom - padding.top) / 2,
+        ),
+      ),
+    );
   }
 
   function applyFollowCenter(camera: MapFollowCamera): void {
@@ -1189,7 +1237,13 @@ export function createModuMap(
   }
 
   function setFollowCamera(camera: MapFollowCamera): void {
-    if (!followCamera) map.setDraggable?.(false);
+    const allowPan = camera.allowPan === true;
+    // Ignore tracking updates still in flight when the user moved the map.
+    if (allowPan && suspendedFollow && camera.recenterKey === suspendedFollow.recenterKey) return;
+    suspendedFollow = null;
+    paddedCenter = null;
+    if (!followCamera || (followCamera.allowPan === true) !== allowPan)
+      map.setDraggable?.(allowPan);
     const recenter = !followCamera || followCamera.recenterKey !== camera.recenterKey;
     if (recenter && options.level !== map.getLevel()) {
       map.setLevel(options.level, { animate: false });
@@ -1200,8 +1254,8 @@ export function createModuMap(
 
   function endFollow(): void {
     if (!followCamera) return;
+    if (!followCamera.allowPan) map.setDraggable?.(true);
     followCamera = null;
-    map.setDraggable?.(true);
   }
 
   function zoomTo(level: number): number {
@@ -1228,9 +1282,11 @@ export function createModuMap(
     zoomOut: function () {
       return zoomTo(map.getLevel() + 1);
     },
-    setCenter: function (center: LatLng) {
+    setCenter: function (center: LatLng, padding?: MapPadding) {
       endFollow();
-      centerOn(toLatLng(kakao, center));
+      paddedCenter = padding ? { center, padding } : null;
+      if (padding) applyPaddedCenter(center, padding);
+      else centerOn(toLatLng(kakao, center));
     },
     setFollowCamera: setFollowCamera,
     fitTo: fitTo,
@@ -1310,7 +1366,7 @@ export function applyMapCommand(controller: ModuMapController, command: MapComma
   if (command.type === 'zoomOut') return controller.zoomOut();
   if (command.type === 'setScene') controller.setScene(command.scene);
   if (command.type === 'setTrackedMarker') controller.setTrackedMarker(command.marker);
-  if (command.type === 'setCenter') controller.setCenter(command.center);
+  if (command.type === 'setCenter') controller.setCenter(command.center, command.padding);
   if (command.type === 'setFollowCamera') controller.setFollowCamera(command.camera);
   if (command.type === 'fitTo') controller.fitTo(command.points, command.padding);
   if (command.type === 'setSatellite') controller.setSatellite(command.on);

@@ -4,8 +4,10 @@ import { useNetworkState } from 'expo-network';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ApiError } from '../../api/client.ts';
+import { isNetworkDisconnected } from '../../platform/network.ts';
 import { fetchStationArrivals } from './api.ts';
 import { arrivalPollWindow, type ArrivalPollDeadline } from './arrival-poll-window.ts';
+import { LOW_FLOOR_ARRIVAL_MAX_AGE_MS } from './low-floor-plans.ts';
 import { fetchNearbyBusBoard } from '../map/api.ts';
 
 interface NearbyArrivalStop extends LatLng {
@@ -25,6 +27,7 @@ type ArrivalsLoad = {
   status: 'live' | 'none' | 'unavailable' | 'error';
   items: TransitStationArrivalsResponse['items'];
   fetchedAt: string | null;
+  expiresAt?: number;
 };
 
 const MIN_POLL_SECONDS = 30;
@@ -33,8 +36,11 @@ const NEARBY_STOP_CACHE_MS = MIN_POLL_SECONDS * 1_000;
 const EMPTY_STOPS: NearbyArrivalStop[] = [];
 const EMPTY_ARRIVALS: TransitStationArrivalsResponse['items'] = [];
 
-async function loadStops(center: LatLng): Promise<Omit<StopsLoad, 'centerKey'>> {
-  const { items, offline } = await fetchNearbyBusBoard(center);
+async function loadStops(
+  center: LatLng,
+  signal: AbortSignal,
+): Promise<Omit<StopsLoad, 'centerKey'>> {
+  const { items, offline } = await fetchNearbyBusBoard(center, undefined, signal);
   return {
     stops: items.map((stop) => ({
       id: stop.station_id,
@@ -52,17 +58,20 @@ export function useNearbyArrivals({
   center,
   stationId,
   active,
+  arrivalsVisible = true,
 }: {
   center: LatLng | null | undefined;
   stationId: string | null | undefined;
   active: boolean;
+  arrivalsVisible?: boolean;
 }) {
   const network = useNetworkState();
-  const offline = network.isConnected === false || network.isInternetReachable === false;
+  const offline = isNetworkDisconnected(network);
   const [foreground, setForeground] = useState(
     () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
   );
   const enabled = active && foreground;
+  const pollingEnabled = enabled && arrivalsVisible;
   const lat = center?.lat;
   const lng = center?.lng;
   const centerKey = lat !== undefined && lng !== undefined ? `${lat}:${lng}` : null;
@@ -80,7 +89,6 @@ export function useNearbyArrivals({
   const [stopRetry, setStopRetry] = useState(0);
   const [loadedArrivals, setLoadedArrivals] = useState<ArrivalsLoad>();
   const lastStopsLoad = useRef<{ key: string; at: number } | null>(null);
-  const pendingStops = useRef(new Map<string, Promise<Omit<StopsLoad, 'centerKey'>>>());
   const nextArrivalPoll = useRef<ArrivalPollDeadline | null>(null);
   const stopsKey = enabled && centerKey ? `${centerKey}:${request.revision}:${stopRetry}` : null;
 
@@ -96,27 +104,20 @@ export function useNearbyArrivals({
     const cacheKey = `${centerKey}:${offline}:${stopRetry}`;
     const cached = lastStopsLoad.current;
     if (cached?.key === cacheKey && Date.now() - cached.at < NEARBY_STOP_CACHE_MS) return undefined;
-    const requests = pendingStops.current;
-    let pending = requests.get(cacheKey);
-    if (!pending) {
-      pending = loadStops({ lat, lng }).finally(() => requests.delete(cacheKey));
-      requests.set(cacheKey, pending);
-    }
-    let current = true;
-    void pending.then(
+    const request = new AbortController();
+    const { signal } = request;
+    void loadStops({ lat, lng }, signal).then(
       (result) => {
-        if (!current) return;
+        if (signal.aborted) return;
         lastStopsLoad.current =
           result.offline === offline ? { key: cacheKey, at: Date.now() } : null;
         setLoadedStops({ centerKey, ...result });
       },
       () => {
-        if (current) setFailedStopsKey(stopsKey);
+        if (!signal.aborted) setFailedStopsKey(stopsKey);
       },
     );
-    return () => {
-      current = false;
-    };
+    return () => request.abort();
   }, [centerKey, lat, lng, offline, stopRetry, stopsKey]);
 
   // Stop coordinates stay usable during a same-location refresh, unlike arrival times.
@@ -131,7 +132,7 @@ export function useNearbyArrivals({
   const stops = stopResult?.stops ?? EMPTY_STOPS;
   const station = stops.find((stop) => stop.id === stationId) ?? stops[0] ?? null;
   const currentStationId = station?.id;
-  const localStops = stopResult?.offline;
+  const localStops = stopResult?.offline === true;
   // Focus controls polling. The station ID identifies the display data across tab switches.
   const arrivalScope =
     !offline && currentStationId && (!localStops || /^\d+$/.test(currentStationId))
@@ -144,13 +145,24 @@ export function useNearbyArrivals({
   const arrivalsKey = arrivalScope ? `${arrivalScope}:${arrivalRequest.revision}` : null;
 
   useEffect(() => {
+    if (loadedArrivals?.expiresAt === undefined) return undefined;
+    const timer = setTimeout(
+      () => {
+        setLoadedArrivals((current) => (current === loadedArrivals ? undefined : current));
+      },
+      Math.max(0, loadedArrivals.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [loadedArrivals]);
+
+  useEffect(() => {
     if (!arrivalsKey || !currentStationId) return undefined;
     const cached = arrivalPollWindow(
       nextArrivalPoll,
       (key) => setLoadedArrivals((previous) => (previous?.key === key ? undefined : previous)),
       arrivalsKey,
     );
-    if (!enabled) {
+    if (!pollingEnabled) {
       if (!cached) return undefined;
       const expiry = setTimeout(cached.expire, cached.wait);
       return () => clearTimeout(expiry);
@@ -174,12 +186,18 @@ export function useNearbyArrivals({
           });
           return;
         }
-        const items = response.status === 'live' ? response.items : EMPTY_ARRIVALS;
+        const now = Date.now();
+        const expiresAt =
+          response.status === 'live'
+            ? Math.min(Date.parse(response.fetched_at), now) + LOW_FLOOR_ARRIVAL_MAX_AGE_MS
+            : undefined;
+        const status = expiresAt === undefined || expiresAt > now ? response.status : 'unavailable';
         setLoadedArrivals({
           key: arrivalsKey,
-          status: response.status,
-          items,
+          status,
+          items: status === 'live' ? response.items : EMPTY_ARRIVALS,
           fetchedAt: response.fetched_at,
+          ...(status === 'live' && expiresAt !== undefined ? { expiresAt } : null),
         });
         errorDelay = MIN_POLL_SECONDS;
         const minimum = response.status === 'unavailable' ? 60 : MIN_POLL_SECONDS;
@@ -215,19 +233,19 @@ export function useNearbyArrivals({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [arrivalsKey, currentStationId, enabled]);
+  }, [arrivalsKey, currentStationId, pollingEnabled]);
 
   const arrivalResult = loadedArrivals?.key === arrivalsKey ? loadedArrivals : undefined;
   const arrivalsStatus: ArrivalsStatus =
-    arrivalsKey && (enabled || arrivalResult)
+    arrivalsKey && (pollingEnabled || arrivalResult)
       ? (arrivalResult?.status ?? 'loading')
       : station && (offline || localStops)
         ? 'offline'
         : 'idle';
   const refresh = useCallback(() => {
-    if (stopsStatus === 'error') setStopRetry((current) => current + 1);
-    else setArrivalRequest((current) => ({ ...current, revision: current.revision + 1 }));
-  }, [stopsStatus]);
+    if (stopsStatus === 'error' || localStops) setStopRetry((current) => current + 1);
+    setArrivalRequest((current) => ({ ...current, revision: current.revision + 1 }));
+  }, [localStops, stopsStatus]);
 
   return {
     stops,
@@ -236,6 +254,7 @@ export function useNearbyArrivals({
     arrivals: arrivalResult?.items ?? EMPTY_ARRIVALS,
     arrivalFetchedAt: arrivalResult?.fetchedAt ?? null,
     arrivalsStatus,
+    localStops,
     refresh,
   };
 }

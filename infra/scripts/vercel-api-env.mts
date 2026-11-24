@@ -73,11 +73,14 @@ const pair = (provider: string, on: string, keyName: string) => {
     process.exit(2);
   }
   vars.push({ name: provider, value: on, sensitive: false });
-  vars.push({ name: keyName, value: env[keyName], sensitive: true });
+  if (!vars.some(({ name }) => name === keyName)) {
+    vars.push({ name: keyName, value: env[keyName], sensitive: true });
+  }
 };
 pair('TRANSIT_PROVIDER', 'gbis', 'GBIS_SERVICE_KEY');
 pair('POI_PROVIDER', 'tmap', 'TMAP_APP_KEY');
 pair('POI_PROVIDER', 'kakao', 'KAKAO_REST_API_KEY');
+pair('TRANSIT_JOURNEY_PROVIDER', 'kakao', 'KAKAO_REST_API_KEY');
 const subwayApiKey = env.SEOUL_SUBWAY_API_KEY?.trim();
 if (subwayApiKey) {
   vars.push({ name: 'SEOUL_SUBWAY_API_KEY', value: subwayApiKey, sensitive: true });

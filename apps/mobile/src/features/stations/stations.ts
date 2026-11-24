@@ -1,12 +1,17 @@
 import {
   STATION_NEARBY_RADIUS,
   StationsNearbyResponse,
+  SubwayArrivalsResponse,
   type StationElevator,
   type StationGuide,
   type StationTransfer,
+  type SubwayArrivalsRequest,
 } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { api, type ApiClient } from '../../api/client.ts';
+
+export const fetchSubwayArrivalsFromServer = (input: SubwayArrivalsRequest, signal: AbortSignal) =>
+  api.post('/v1/stations/arrivals', input, SubwayArrivalsResponse, signal);
 
 export const fetchNearbyStations = (
   p: { lat: number; lng: number },

@@ -63,22 +63,37 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   let pendingToken: Promise<string> | null = null;
 
   type Method = 'POST' | 'GET' | 'DELETE';
+  type DecodedResponse = { ok: boolean; status: number; json: unknown };
 
   async function request(
     path: string,
     body: unknown,
     headers: Record<string, string>,
-    method: Method = 'POST',
-    signal?: AbortSignal,
-  ): Promise<Response> {
+    {
+      method = 'POST',
+      signal,
+      readSuccessBody = true,
+      retryUnauthorized = false,
+    }: {
+      method?: Method;
+      signal?: AbortSignal | undefined;
+      readSuccessBody?: boolean;
+      retryUnauthorized?: boolean;
+    } = {},
+  ): Promise<DecodedResponse> {
     assertNotAborted(signal);
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const form = typeof FormData !== 'undefined' && body instanceof FormData;
-    try {
-      return await doFetch(`${base()}${path}`, {
+    const timer = setTimeout(abort, timeoutMs);
+    const canceled = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(new Error('aborted')), {
+        once: true,
+      });
+    });
+    const receive = async () => {
+      const form = typeof FormData !== 'undefined' && body instanceof FormData;
+      const response = await doFetch(`${base()}${path}`, {
         method,
         headers:
           method === 'POST' && !form
@@ -87,6 +102,13 @@ export function createApiClient(opts: ApiClientOptions = {}) {
         ...(method === 'POST' ? { body: form ? (body as FormData) : JSON.stringify(body) } : {}),
         signal: controller.signal,
       });
+      const readBody =
+        (!response.ok || readSuccessBody) && !(retryUnauthorized && response.status === 401);
+      const json: unknown = readBody ? await response.json().catch(() => null) : null;
+      return { ok: response.ok, status: response.status, json };
+    };
+    try {
+      return await Promise.race([receive(), canceled]);
     } catch {
       throw new ApiError(0, signal?.aborted ? 'aborted' : 'network');
     } finally {
@@ -102,9 +124,8 @@ export function createApiClient(opts: ApiClientOptions = {}) {
       { platform: Platform.OS === 'ios' ? 'ios' : 'android', app_version: version },
       {},
     );
-    const json: unknown = await res.json().catch(() => null);
-    if (res.status !== 201) throw responseError(res.status, json);
-    const token = DeviceRegisterResponse.parse(json).device_token;
+    if (res.status !== 201) throw responseError(res.status, res.json);
+    const token = DeviceRegisterResponse.parse(res.json).device_token;
     await store.set(STORAGE_KEYS.deviceToken, token);
     return token;
   }
@@ -124,28 +145,29 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     method: Method,
     path: string,
     body: unknown,
-    extra: Record<string, string> = {},
-    signal?: AbortSignal,
-  ): Promise<Response> {
+    {
+      extra = {},
+      signal,
+      readSuccessBody = true,
+    }: {
+      extra?: Record<string, string>;
+      signal?: AbortSignal | undefined;
+      readSuccessBody?: boolean;
+    } = {},
+  ): Promise<DecodedResponse> {
     assertNotAborted(signal);
     let token = await deviceToken();
+    const options = { method, signal, readSuccessBody };
     let res = await request(
       path,
       body,
       { ...extra, authorization: `Device ${token}` },
-      method,
-      signal,
+      { ...options, retryUnauthorized: true },
     );
     if (res.status === 401) {
       assertNotAborted(signal);
       token = await deviceToken(true);
-      res = await request(
-        path,
-        body,
-        { ...extra, authorization: `Device ${token}` },
-        method,
-        signal,
-      );
+      res = await request(path, body, { ...extra, authorization: `Device ${token}` }, options);
     }
     return res;
   }
@@ -158,11 +180,10 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     extra: Record<string, string> = {},
     signal?: AbortSignal,
   ): Promise<z.infer<S>> {
-    const res = await send(method, path, body, extra, signal);
-    const json: unknown = await res.json().catch(() => null);
+    const res = await send(method, path, body, { extra, signal });
     assertNotAborted(signal);
-    if (!res.ok) throw responseError(res.status, json);
-    return schema.parse(json);
+    if (!res.ok) throw responseError(res.status, res.json);
+    return schema.parse(res.json);
   }
 
   const postForm = <S extends z.ZodType>(
@@ -173,17 +194,15 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   ) => call('POST', path, form, schema, headers);
 
   async function del(path: string): Promise<void> {
-    const res = await send('DELETE', path, undefined);
+    const res = await send('DELETE', path, undefined, { readSuccessBody: false });
     if (res.ok) return;
-    const json: unknown = await res.json().catch(() => null);
-    throw responseError(res.status, json);
+    throw responseError(res.status, res.json);
   }
 
   async function postNoContent(path: string, body: unknown): Promise<void> {
-    const res = await send('POST', path, body);
+    const res = await send('POST', path, body, { readSuccessBody: false });
     if (res.ok) return;
-    const json: unknown = await res.json().catch(() => null);
-    throw responseError(res.status, json);
+    throw responseError(res.status, res.json);
   }
 
   const post = <S extends z.ZodType>(

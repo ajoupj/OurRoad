@@ -5,7 +5,14 @@ import { EMPTY_SCENE } from '@modu/ui/map';
 import { AppText, Button, useIsLargeLayout, useLayoutScale } from '@modu/ui/native';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, Pressable, Share, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  Share,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client.ts';
 import { withFavorites } from '../../src/features/map/favorites-scene.ts';
@@ -71,6 +78,8 @@ import { Sheet } from '../../src/ui/Sheet.tsx';
 import { radioGroupKeys } from '../../src/ui/web-choice-keys.ts';
 
 const FACILITY_SHEET_RATIO = 0.55;
+const ANDROID_INITIAL_SHEET_HEIGHT = 320;
+const MAP_TOP_CLEARANCE = 200;
 const FOCUS_BOX_DEG = 0.0013;
 const FAILS_BEFORE_WAIT = 3;
 const LOADING_ANNOUNCE_MS = 3_000;
@@ -111,10 +120,13 @@ export default function RouteResult() {
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const listRef = useRef<ComponentRef<typeof View>>(null);
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const initialSheetHeight = Platform.OS === 'android' ? ANDROID_INITIAL_SHEET_HEIGHT : undefined;
   const [expandedState, setExpanded] = useState<boolean | null>(null);
-  const [screenH, setScreenH] = useState(0);
+  const [measuredScreenH, setScreenH] = useState(0);
+  const screenH = measuredScreenH || windowHeight;
   const [topH, setTopH] = useState(0);
-  const [sheetH, setSheetH] = useState(0);
+  const [sheetH, setSheetH] = useState(initialSheetHeight ?? 260);
 
   const asked = useMemo(
     () => (settings ? withExtraConstraints(settings, companion) : null),
@@ -242,6 +254,7 @@ export default function RouteResult() {
   const { items: favorites } = useFavorites();
   const focus = useFacilityFocus();
   const onFacilities = tab === 'facilities';
+  const expanded = expandedState ?? screenReader === true;
   const facilityLayer = useMemo(
     () => (onFacilities ? facilityMapLayer(focus.items, focus.selectedId) : null),
     [onFacilities, focus.items, focus.selectedId],
@@ -263,6 +276,8 @@ export default function RouteResult() {
   }, [load, selected?.rank, favorites, facilityLayer]);
 
   const facilitySheetH = Math.round(screenH * FACILITY_SHEET_RATIO);
+  const mapTop = topH || MAP_TOP_CLEARANCE;
+  const mapBottom = onFacilities ? facilitySheetH : sheetH;
   const picked = onFacilities ? focus.items.find((i) => i.facility_id === focus.selectedId) : null;
   const fit = useMemo(
     () =>
@@ -272,20 +287,19 @@ export default function RouteResult() {
               { lat: picked.lat - FOCUS_BOX_DEG, lng: picked.lng - FOCUS_BOX_DEG },
               { lat: picked.lat + FOCUS_BOX_DEG, lng: picked.lng + FOCUS_BOX_DEG },
             ],
-            padding: { top: topH + 16, right: 40, bottom: facilitySheetH + 16, left: 40 },
+            padding: { top: mapTop + 16, right: 40, bottom: mapBottom + 16, left: 40 },
           }
-        : selected
+        : (onFacilities || !expanded) && selected && load.kind === 'ready'
           ? {
-              points: selected.geometry.coordinates.map(([lng, lat]) => ({ lat, lng })),
-              padding: {
-                top: 200,
-                right: 40,
-                bottom: onFacilities ? facilitySheetH + 16 : 260,
-                left: 40,
-              },
+              points: [
+                load.origin,
+                ...selected.geometry.coordinates.map(([lng, lat]) => ({ lat, lng })),
+                load.destination,
+              ],
+              padding: { top: mapTop + 16, right: 40, bottom: mapBottom + 16, left: 40 },
             }
           : undefined,
-    [picked, selected, topH, facilitySheetH, onFacilities],
+    [picked, selected, load, mapTop, mapBottom, onFacilities, expanded],
   );
 
   const changeTab = (next: RouteTab) => {
@@ -307,7 +321,6 @@ export default function RouteResult() {
     .join(', ');
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/map'));
 
-  const expanded = expandedState ?? screenReader === true;
   const selectedSummary =
     res && selected
       ? {
@@ -494,7 +507,7 @@ export default function RouteResult() {
         scene={scene}
         fit={fit}
         center={
-          load.kind === 'ready' && !selected
+          load.kind === 'ready'
             ? load.origin
             : !hasDestination && here.kind === 'ok'
               ? { lat: here.lat, lng: here.lng }
@@ -510,7 +523,8 @@ export default function RouteResult() {
           const r = routes.find((x) => x.route_id === id);
           if (r) pickRoute(r.rank);
         }}
-        overlayInsetBottom={sheetH}
+        overlayInsetBottom={mapBottom}
+        hideZoomControls
       />
 
       <SafeAreaView
@@ -647,7 +661,8 @@ export default function RouteResult() {
         }
         expanded={expanded}
         onExpandedChange={setExpanded}
-        onCollapsedHeight={setSheetH}
+        onTargetHeightChange={setSheetH}
+        initialCollapsedHeight={initialSheetHeight}
         maxHeight={Math.max(0, onFacilities ? facilitySheetH : screenH - topH)}
         peek={
           <>

@@ -72,6 +72,12 @@ export default function SimpleHome() {
           }
         />
         <BigButton
+          testID="simple-transit"
+          icon="bus"
+          label={t('tab.bus')}
+          onPress={() => router.navigate('/(tabs)/bus')}
+        />
+        <BigButton
           testID="simple-toilet"
           icon="toilet"
           tone="brand.teal"

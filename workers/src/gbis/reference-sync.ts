@@ -52,7 +52,7 @@ export interface ShapeStats {
 export interface SyncResult {
   status: 'SUCCEEDED' | 'SKIPPED_DUPLICATE';
   ingestRunId: number;
-  stats: SyncStats | { snapshot_sha: string; changes: 0 };
+  stats: SyncStats | { snapshot_sha: string; changes: 0; kept_routes: string[] };
   shapes: ShapeStats;
 }
 
@@ -241,7 +241,7 @@ export async function syncGbisReference(
         ? res.stats.route_changes.filter((c) => c.kind !== 'removed').map((c) => c.route_id)
         : [],
     );
-    const kept = new Set('kept_routes' in res.stats ? res.stats.kept_routes : []);
+    const kept = new Set(res.stats.kept_routes);
     const ids = snap.routes.map((x) => x.info.route_id).filter((id) => !kept.has(id));
     const shapes = await syncShapes(pool, source, ids, changed, now);
     await pool.query(
@@ -276,6 +276,21 @@ async function apply(
   },
 ): Promise<SyncResult> {
   const { regionId, dataSourceId, runId, sha, snap, now } = a;
+  const fresh = new Map<string, RefStation & { lng: number; lat: number }>();
+  const noCoord = new Set<string>();
+  const add = (s: RefStation) => {
+    if (s.lng === null || s.lat === null) noCoord.add(s.station_id);
+    else fresh.set(s.station_id, s as RefStation & { lng: number; lat: number });
+  };
+  snap.aoi.forEach(add);
+  for (const rt of snap.routes) rt.stations.forEach((x) => add(x.station));
+  for (const id of fresh.keys()) noCoord.delete(id);
+  const kept = snap.routes
+    .filter((rt) => rt.stations.some((x) => noCoord.has(x.station.station_id)))
+    .map((rt) => rt.info.route_id);
+  const keptSet = new Set(kept);
+  const completeRoutes = snap.routes.filter((rt) => !keptSet.has(rt.info.route_id));
+
   const last = await pool.query<{ sha: string | null }>(
     `select stats->>'snapshot_sha' as sha from ops.ingest_run
       where data_source_id = $1 and job_name = $2 and status = 'SUCCEEDED'
@@ -283,11 +298,57 @@ async function apply(
     [dataSourceId, GBIS_SYNC_JOB_NAME],
   );
   if (last.rows[0]?.sha === sha) {
-    const stats = { snapshot_sha: sha, changes: 0 as const };
-    await pool.query(
-      `update ops.ingest_run set status = 'SKIPPED_DUPLICATE', finished_at = now(), record_count = 0, stats = $2 where id = $1`,
-      [runId, JSON.stringify(stats)],
-    );
+    const stats = { snapshot_sha: sha, changes: 0 as const, kept_routes: kept };
+    await inTx(pool, async (c) => {
+      if (completeRoutes.length > 0) {
+        const observed = completeRoutes.map(({ info, stations }) => ({
+          ...info,
+          stops: stations.map(({ station, turn_point }, i) => ({
+            ...fresh.get(station.station_id)!,
+            seq: i + 1,
+            turn_point,
+          })),
+        }));
+        // Overlapping regions can sync the same routes. Check the persisted details after locking.
+        await c.query(
+          `select route_id from core.bus_route where route_id = any($1::text[])
+            order by route_id for update`,
+          [observed.map((route) => route.route_id)],
+        );
+        await c.query(
+          `update core.bus_route r set synced_at = $3::timestamptz
+             from jsonb_to_recordset($1::jsonb) as observed(
+               route_id text, route_no text, route_type text,
+               start_station_id text, end_station_id text, stops jsonb)
+            where r.route_id = observed.route_id and r.synced_at < $3::timestamptz
+              and r.route_no = observed.route_no and r.route_type = observed.route_type
+              and r.start_station_id is not distinct from observed.start_station_id
+              and r.end_station_id is not distinct from observed.end_station_id
+              and exists (select 1 from core.bus_route_station rs
+                            join core.bus_station s on s.station_id = rs.station_id
+                           where rs.route_id = r.route_id and s.region_id = $2)
+              and (select count(*) from core.bus_route_station rs where rs.route_id = r.route_id)
+                  = jsonb_array_length(observed.stops)
+              and not exists (
+                select 1 from jsonb_to_recordset(observed.stops) as stop(
+                  seq int, station_id text, turn_point boolean, name text, mobile_no text,
+                  lng double precision, lat double precision)
+                 left join core.bus_route_station rs on rs.route_id = r.route_id and rs.seq = stop.seq
+                 left join core.bus_station s on s.station_id = rs.station_id
+                where rs.station_id is distinct from stop.station_id
+                   or rs.turn_point is distinct from stop.turn_point
+                   or s.name is distinct from stop.name
+                   or s.mobile_no is distinct from stop.mobile_no
+                   or st_x(s.geom) is distinct from stop.lng
+                   or st_y(s.geom) is distinct from stop.lat)`,
+          [JSON.stringify(observed), regionId, now],
+        );
+      }
+      await c.query(
+        `update ops.ingest_run set status = 'SKIPPED_DUPLICATE', finished_at = now(), record_count = 0, stats = $2 where id = $1`,
+        [runId, JSON.stringify(stats)],
+      );
+    });
     return { status: 'SKIPPED_DUPLICATE', ingestRunId: runId, stats, shapes: NO_SHAPES };
   }
 
@@ -311,20 +372,6 @@ async function apply(
     [regionId],
   );
   const oldRoute = new Map(dbSeq.rows.map((x) => [x.route_id, x.seqs]));
-
-  const fresh = new Map<string, RefStation & { lng: number; lat: number }>();
-  const noCoord = new Set<string>();
-  const add = (s: RefStation) => {
-    if (s.lng === null || s.lat === null) noCoord.add(s.station_id);
-    else fresh.set(s.station_id, s as RefStation & { lng: number; lat: number });
-  };
-  snap.aoi.forEach(add);
-  for (const rt of snap.routes) rt.stations.forEach((x) => add(x.station));
-  for (const id of fresh.keys()) noCoord.delete(id);
-  const kept = snap.routes
-    .filter((rt) => rt.stations.some((x) => noCoord.has(x.station.station_id)))
-    .map((rt) => rt.info.route_id);
-  const keptSet = new Set(kept);
 
   const stats: SyncStats = {
     snapshot_sha: sha,
@@ -356,9 +403,8 @@ async function apply(
     }
   });
 
-  for (const rt of snap.routes) {
+  for (const rt of completeRoutes) {
     const id = rt.info.route_id;
-    if (keptSet.has(id)) continue;
     const next = rt.stations.map((x) => ({ s: x.station.station_id, t: x.turn_point }));
     const prev = oldRoute.get(id);
     const same = prev !== undefined && JSON.stringify(prev) === JSON.stringify(next);
@@ -424,11 +470,7 @@ async function apply(
   );
   stats.stations.removed = del.rowCount ?? 0;
 
-  const recordCount =
-    fresh.size +
-    snap.routes
-      .filter((x) => !keptSet.has(x.info.route_id))
-      .reduce((acc, x) => acc + x.stations.length, 0);
+  const recordCount = fresh.size + completeRoutes.reduce((acc, x) => acc + x.stations.length, 0);
   const dup = await pool.query(
     `select 1 from ops.ingest_run where data_source_id = $1 and status = 'SUCCEEDED' and input_checksum = $2`,
     [dataSourceId, sha],

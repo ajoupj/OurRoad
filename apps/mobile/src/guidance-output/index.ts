@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import { settingsStore } from '../features/settings/index.ts';
-import { announce } from '../platform/a11y.ts';
+import { announce, isScreenReaderEnabled } from '../platform/a11y.ts';
 import { hapticsPort } from '../platform/haptics.ts';
 import { speechPort } from '../platform/speech.ts';
 import { createGuidanceOutput, type BannerState } from './output.ts';
@@ -35,16 +35,17 @@ export const guidanceOutput = createGuidanceOutput(
 export const isScreenReaderOn = (): boolean => screenReader;
 
 export function startGuidanceOutput(): () => void {
-  let alive = true;
-  void AccessibilityInfo.isScreenReaderEnabled().then((on) => {
-    if (alive) screenReader = on;
-  });
+  let useInitialValue = true;
   const sub = AccessibilityInfo.addEventListener('screenReaderChanged', (on: boolean) => {
+    useInitialValue = false;
     screenReader = on;
+  });
+  void isScreenReaderEnabled().then((on) => {
+    if (useInitialValue) screenReader = on;
   });
   void guidanceOutput.init();
   return () => {
-    alive = false;
+    useInitialValue = false;
     sub.remove();
   };
 }

@@ -8,23 +8,23 @@ import { failedBox } from './failed-box.ts';
 export function MapLoadFailure({
   style,
   overlayInsetTop,
+  overlayInsetBottom,
   onlineMapBottomInset,
   onRetry,
   onShowList,
 }: {
   style?: StyleProp<ViewStyle>;
   overlayInsetTop: number;
+  overlayInsetBottom: number;
   onlineMapBottomInset: number;
   onRetry?: (() => void) | undefined;
   onShowList?: (() => void) | undefined;
 }) {
   if (onlineMapBottomInset > 0) {
+    const bottom = Math.max(overlayInsetBottom, onlineMapBottomInset) + space['2'];
     return (
       <View style={[styles.map, failedBox(style)]} testID="map-failed">
-        <View
-          style={[styles.notice, { bottom: onlineMapBottomInset + space['2'] }]}
-          accessibilityLiveRegion="polite"
-        >
+        <View style={[styles.notice, { bottom }]} accessibilityLiveRegion="polite">
           {onRetry ? (
             <FloatButton
               icon="refresh"

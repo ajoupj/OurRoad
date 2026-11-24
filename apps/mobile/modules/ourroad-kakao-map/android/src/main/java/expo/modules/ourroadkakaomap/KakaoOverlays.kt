@@ -1,0 +1,419 @@
+package expo.modules.ourroadkakaomap
+
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.LruCache
+import com.kakao.vectormap.KakaoMap
+import com.kakao.vectormap.LatLng
+import com.kakao.vectormap.label.CompetitionType
+import com.kakao.vectormap.label.Label
+import com.kakao.vectormap.label.LabelLayer
+import com.kakao.vectormap.label.LabelLayerOptions
+import com.kakao.vectormap.label.LabelOptions
+import com.kakao.vectormap.label.LabelStyle
+import org.json.JSONObject
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+internal data class OverlayPress(val type: String, val id: String)
+
+private val ALTERNATIVE_LABEL_FRACTIONS = doubleArrayOf(0.3, 0.7, 0.4, 0.6)
+private val GEOMETRY_KEYS = listOf("routes", "unverified", "blocked", "hot", "segments", "envLines", "areas")
+private val SCENE_LABEL_KEYS = listOf("routes", "blocked", "markers", "dots")
+private val SCENE_KEYS = (GEOMETRY_KEYS + SCENE_LABEL_KEYS).distinct()
+private const val MAP_LEVEL_OFFSET = 20
+
+internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONObject?) {
+  private val geometry = KakaoGeometry(map)
+  private val layers = mutableMapOf<Int, LabelLayer>()
+  private val icons = LruCache<String, LabelStyle>(128)
+  private var scene = JSONObject()
+  private var sceneKeys = emptyMap<String, String>()
+  private val sceneLabels = mutableListOf<Label>()
+  private val sceneBeams = mutableListOf<Label>()
+  private val hazardLabels = mutableListOf<Label>()
+  private var hazardZoom = -1
+  private var hazards = emptyList<Hazard>()
+  private var tracked: LocationLabels? = null
+  private var trackedPoint: LatLng? = null
+  private var heading: Double? = null
+
+  private data class LocationLabels(val dot: Label?, val beam: Label?) {
+    fun remove() {
+      dot?.remove()
+      beam?.remove()
+    }
+  }
+
+  private data class Hazard(val position: LatLng, val kind: String, val onRoute: Boolean)
+
+  fun setStyle(next: JSONObject?) {
+    style = next
+    icons.evictAll()
+    geometry.render(scene, style)
+    renderSceneLabels()
+    tracked?.remove()
+    tracked = trackedPoint?.let(::location)
+  }
+
+  fun setScene(next: JSONObject) {
+    scene = next
+    val previous = sceneKeys
+    sceneKeys = SCENE_KEYS.associateWith { next.optJSONArray(it)?.toString().orEmpty() }
+    if (GEOMETRY_KEYS.any { previous[it] != sceneKeys[it] }) geometry.render(next, style)
+    if (SCENE_LABEL_KEYS.any { previous[it] != sceneKeys[it] }) renderSceneLabels()
+  }
+
+  fun setTracked(marker: JSONObject?) {
+    val position = marker?.takeIf { it.optString("kind") == "ME" }?.optJSONObject("position")?.coordinate()
+    trackedPoint = position
+    val current = tracked
+    when {
+      position == null -> {
+        current?.remove()
+        tracked = null
+      }
+      current == null -> tracked = location(position)
+      else -> {
+        current.dot?.moveTo(position)
+        current.beam?.moveTo(position)
+      }
+    }
+  }
+
+  fun setHeading(next: Double?) {
+    heading = next?.takeIf(Double::isFinite)
+    sceneBeams.forEach(::updateBeam)
+    tracked?.beam?.let(::updateBeam)
+  }
+
+  fun routeNear(point: LatLng, radiusMetres: Double): String? =
+    findRouteNear(scene.optJSONArray("routes"), point, radiusMetres)
+
+  private fun layer(rank: Int): LabelLayer? =
+    layers[rank] ?: map.labelManager?.addLayer(LabelLayerOptions.from("ourroad-overlays-$rank")
+      .setZOrder(5000 + rank)
+      .setCompetitionType(CompetitionType.None)
+      .setClickable(true))?.also { layers[rank] = it }
+
+  private fun label(position: LatLng, icon: LabelStyle, rank: Int, press: OverlayPress? = null): Label? =
+    layer(rank)?.addLabel(LabelOptions.from(position).setStyles(icon)
+      .setClickable(press != null).setTag(press))
+
+  private fun renderSceneLabels() {
+    sceneLabels.forEach(Label::remove)
+    sceneLabels.clear()
+    sceneBeams.clear()
+    var alternative = 0
+    for (route in scene.optJSONArray("routes").objects()) {
+      val path = route.optJSONArray("path").coordinates()
+      if (path.size < 2) continue
+      val selected = route.optBoolean("selected")
+      val index = if (selected) path.size / 2 else {
+        val fraction = ALTERNATIVE_LABEL_FRACTIONS[alternative++ % ALTERNATIVE_LABEL_FRACTIONS.size]
+        ((path.size - 1) * fraction).roundToInt()
+      }
+      val text = route.optString("label")
+      if (text.isEmpty()) continue
+      val tone = if (selected) "accent" else "plain"
+      val rank = if (selected) 7 else 6
+      label(path[index], chip(text, tone, false), rank, OverlayPress("route", route.optString("id")))
+        ?.let(sceneLabels::add)
+    }
+
+    for (dot in scene.optJSONArray("dots").objects()) {
+      val position = dot.optJSONObject("position")?.coordinate() ?: continue
+      label(position, dotIcon(dot.optString("kind")), 6)?.let(sceneLabels::add)
+    }
+    for (marker in scene.optJSONArray("markers").objects()) renderMarker(marker)
+
+    hazards = scene.optJSONArray("blocked").objects().mapNotNull { line ->
+      val path = line.optJSONArray("path").coordinates()
+      path.getOrNull(path.size / 2)?.let { Hazard(it, line.optString("kind"), line.optBoolean("onRoute")) }
+    }.sortedByDescending(Hazard::onRoute)
+    hazardZoom = -1
+    refreshHazards(map.zoomLevel)
+  }
+
+  private fun renderMarker(marker: JSONObject) {
+    val position = marker.optJSONObject("position")?.coordinate() ?: return
+    val kind = marker.optString("kind")
+    if (kind == "ME") {
+      val location = location(position)
+      location.dot?.let(sceneLabels::add)
+      location.beam?.let {
+        sceneLabels.add(it)
+        sceneBeams.add(it)
+      }
+      return
+    }
+    val press = marker.takeIf { it.optBoolean("interactive") }?.let { OverlayPress("marker", it.optString("id")) }
+    val text = marker.optString("label")
+    val (rank, icon) = when (kind) {
+      "FAVORITE" -> 8 to favoriteIcon()
+      "BUS" -> 10 to chip(text, "bus", press != null)
+      "POINT" -> 9 to if (press != null) searchIcon() else chip(text, if (marker.optBoolean("muted")) "muted" else "plain", false)
+      else -> (if (kind == "END" && press != null) 10 else 9) to chip(text, "accent", press != null)
+    }
+    label(position, icon, rank, press)?.let(sceneLabels::add)
+  }
+
+  internal fun refreshHazards(nativeZoom: Int) {
+    if (hazardZoom == nativeZoom) return
+    hazardZoom = nativeZoom
+    hazardLabels.forEach(Label::remove)
+    hazardLabels.clear()
+    val hazardStyle = style?.optJSONObject("hazard")
+    val level = (MAP_LEVEL_OFFSET - nativeZoom).coerceIn(1, 14)
+    val painted = mutableListOf<LatLng>()
+    val merge = maxOf(hazardStyle?.optDouble("mergeM", 20.0) ?: 20.0,
+      ((hazardStyle?.optInt("onRoute", 24) ?: 24) + 4) * 2.0.pow(level - 3))
+    for (hazard in hazards) {
+      if (painted.any { distance(it, hazard.position) <= merge }) continue
+      val rank = if (hazard.onRoute) 8 else 5
+      label(hazard.position, hazardIcon(hazard), rank)?.let(hazardLabels::add)
+      painted.add(hazard.position)
+    }
+  }
+
+  private fun distance(a: LatLng, b: LatLng): Double = hypot(
+    (a.latitude - b.latitude) * 110574.0,
+    (a.longitude - b.longitude) * 111320.0 * cos(Math.toRadians((a.latitude + b.latitude) / 2)),
+  )
+
+  private fun location(position: LatLng): LocationLabels {
+    val dot = label(position, icon("location") {
+      val colors = style?.optJSONObject("me")
+      drawBadge(this, 14f, 14f, colors.color("fill", 0xff086950.toInt()), colors.color("ring", Color.WHITE), border = 2.5f)
+    }, 12)
+    val beam = label(position, beamIcon(), 11)
+    beam?.let(::updateBeam)
+    return LocationLabels(dot, beam)
+  }
+
+  private fun updateBeam(beam: Label) {
+    val angle = heading
+    if (angle == null) {
+      beam.hide()
+    } else {
+      beam.rotateTo(Math.toRadians(angle % 360.0).toFloat())
+      beam.show()
+    }
+  }
+
+  private fun beamIcon(): LabelStyle = icon("heading") {
+    val colors = style?.optJSONObject("me")
+    val size = (colors?.optInt("beamSize", 112) ?: 112).coerceIn(28, 240).toFloat()
+    val half = size / 2
+    val fill = rgba(colors?.optString("beam"))
+      ?: withAlpha(colors.color("fill", 0xff086950.toInt()), 58)
+    val fade = rgba(colors?.optString("beamFade")) ?: withAlpha(fill, 0)
+    bitmap(size, size) { canvas, paint ->
+      paint.shader = RadialGradient(half, half, half, intArrayOf(fill, fill, fade),
+        floatArrayOf(0f, 0.25f, 1f), Shader.TileMode.CLAMP)
+      canvas.drawPath(Path().apply {
+        moveTo(half, half)
+        lineTo(size * 0.15f, 0f)
+        lineTo(size * 0.85f, 0f)
+        close()
+      }, paint)
+    }
+  }
+
+  private fun chip(text: String, tone: String, interactive: Boolean): LabelStyle =
+    icon("chip:$tone:$interactive:$text", anchor = 1f) {
+      val colors = style?.optJSONObject("label")
+      val ink = colors.color("ink", 0xff1a2230.toInt())
+      val surface = colors.color("surface", Color.WHITE)
+      val accent = colors.color("accent", 0xff086950.toInt())
+      val accentInk = colors.color("accentInk", Color.WHITE)
+      val fill = when (tone) {
+        "accent" -> accent
+        "bus" -> ink
+        else -> surface
+      }
+      val edge = when (tone) {
+        "accent" -> accent
+        "bus" -> surface
+        else -> colors.color("border", 0xff727884.toInt())
+      }
+      val foreground = if (tone == "accent" || tone == "bus") accentInk else ink
+      val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = foreground
+        textSize = (colors?.optDouble("fontSize", 15.0) ?: 15.0).toFloat().coerceIn(10f, 34f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+      }
+      val display = TextUtils.ellipsize(text, textPaint, 220f, TextUtils.TruncateAt.END).toString()
+      val width = maxOf(if (interactive) 44f else 24f, textPaint.measureText(display) + 24f)
+      val height = maxOf(if (interactive) 44f else 30f, textPaint.textSize * 1.3f + 10f)
+      bitmap(width, height + 6f) { canvas, paint ->
+        val rect = RectF(1f, 1f, width - 1, height - 1)
+        val radius = height / 2
+        paint.color = if (tone == "muted") withAlpha(fill, 204) else fill
+        canvas.drawRoundRect(rect, radius, radius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = edge
+        if (tone == "muted") paint.pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
+        canvas.drawRoundRect(rect, radius, radius, paint)
+        canvas.drawText(display, width / 2, textBaseline(textPaint, height / 2), textPaint)
+      }
+    }
+
+  private fun searchIcon(): LabelStyle = icon("search") {
+    val fill = style?.optJSONObject("dot").color("facility", 0xff086950.toInt())
+    val border = style?.optJSONObject("label").color("surface", Color.WHITE)
+    drawBadge(this, 44f, 14f, fill, border)
+  }
+
+  private fun favoriteIcon(): LabelStyle = icon("favorite") {
+    val colors = style?.optJSONObject("favorite")
+    val foreground = colors.color("starInk", Color.WHITE)
+    drawBadge(this, 24f, 24f, colors.color("star", 0xffd65e4e.toInt()), foreground, "★")
+  }
+
+  private fun dotIcon(kind: String): LabelStyle = icon("dot:$kind") {
+    val colors = style?.optJSONObject("dot")
+    val ring = colors.color("ring", Color.WHITE)
+    val glyph = colors.color("glyph", Color.WHITE)
+    when (kind) {
+      "REPORT" -> drawBadge(this, 20f, 20f, colors.color("report", 0xffd65e4e.toInt()), ring, "!", glyph)
+      "REPORT_REVIEW" -> drawBadge(this, 20f, 20f, colors.color("review", 0xff1a2230.toInt()), ring, "?", glyph)
+      "FACILITY" -> drawBadge(this, 18f, 18f, colors.color("facility", 0xff086950.toInt()), ring, "+", glyph, corner = 5f)
+      else -> drawBadge(this, 19f, 13f, colors.color("busStop", 0xff515a68.toInt()), ring, corner = 1f, rotation = 45f)
+    }
+  }
+
+  private fun hazardIcon(hazard: Hazard): LabelStyle = icon("hazard:${hazard.kind}:${hazard.onRoute}") {
+    val colors = style?.optJSONObject("label")
+    val sizes = style?.optJSONObject("hazard")
+    val size = (if (hazard.onRoute) sizes?.optInt("onRoute", 24) ?: 24 else sizes?.optInt("nearby", 20) ?: 20)
+      .coerceIn(12, 64).toFloat()
+    val surface = colors.color("surface", Color.WHITE)
+    val danger = colors.color("danger", 0xffcf2929.toInt())
+    val fill = if (hazard.onRoute) danger else surface
+    val foreground = if (hazard.onRoute) surface else danger
+    bitmap(size, size) { canvas, paint ->
+      badgeShape(canvas, paint, size, size, fill, foreground, 2f, size / 2)
+      paint.color = foreground
+      canvas.translate(size * 0.225f, size * 0.225f)
+      canvas.scale(size * 0.55f / 16, size * 0.55f / 16)
+      when (hazard.kind) {
+        "STAIRS" -> canvas.drawPath(Path().apply {
+          moveTo(0f, 11f)
+          lineTo(5.5f, 11f)
+          lineTo(5.5f, 5.5f)
+          lineTo(11f, 5.5f)
+          lineTo(11f, 0f)
+          lineTo(16f, 0f)
+          lineTo(16f, 16f)
+          lineTo(0f, 16f)
+          close()
+        }, paint)
+        "STEEP_SLOPE" -> triangle(canvas, paint, 0f, 16f, 16f, 3f, 16f, 16f)
+        "KERB" -> {
+          canvas.drawRect(0f, 11f, 8f, 16f, paint)
+          canvas.drawRect(8f, 4f, 16f, 16f, paint)
+        }
+        "NARROW" -> {
+          canvas.drawRect(1.5f, 0f, 5f, 16f, paint)
+          canvas.drawRect(11f, 0f, 14.5f, 16f, paint)
+        }
+        "DISCONTINUITY" -> {
+          canvas.drawRect(0f, 6f, 6f, 10f, paint)
+          canvas.drawRect(10f, 6f, 16f, 10f, paint)
+        }
+        "CONSTRUCTION" -> {
+          triangle(canvas, paint, 2.5f, 12f, 8f, 0f, 13.5f, 12f)
+          canvas.drawRect(1f, 13f, 15f, 16f, paint)
+        }
+        else -> canvas.drawRect(1f, 6f, 15f, 10f, paint)
+      }
+    }
+  }
+
+  private fun triangle(canvas: Canvas, paint: Paint, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+    canvas.drawPath(Path().apply {
+      moveTo(x1, y1)
+      lineTo(x2, y2)
+      lineTo(x3, y3)
+      close()
+    }, paint)
+  }
+
+  private fun drawBadge(
+    renderer: BitmapRenderer, size: Float, diameter: Float, fill: Int, edge: Int,
+    glyph: String = "", foreground: Int = edge, corner: Float = diameter / 2, border: Float = 2f, rotation: Float = 0f,
+  ): Bitmap = renderer.bitmap(size, size) { canvas, paint ->
+    val center = size / 2
+    canvas.rotate(rotation, center, center)
+    badgeShape(canvas, paint, size, diameter, fill, edge, border, corner)
+    if (glyph.isNotEmpty()) {
+      paint.color = foreground
+      paint.typeface = Typeface.DEFAULT_BOLD
+      paint.textSize = 13f
+      paint.textAlign = Paint.Align.CENTER
+      canvas.drawText(glyph, center, textBaseline(paint, center), paint)
+    }
+  }
+
+  private fun badgeShape(canvas: Canvas, paint: Paint, size: Float, diameter: Float, fill: Int, edge: Int, border: Float, corner: Float) {
+    val inset = (size - diameter + border) / 2
+    val bounds = RectF(inset, inset, size - inset, size - inset)
+    paint.color = fill
+    canvas.drawRoundRect(bounds, corner, corner, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = border
+    paint.color = edge
+    canvas.drawRoundRect(bounds, corner, corner, paint)
+    paint.style = Paint.Style.FILL
+  }
+
+  private fun textBaseline(paint: Paint, center: Float): Float =
+    center - (paint.ascent() + paint.descent()) / 2
+
+  private fun icon(key: String, anchor: Float = 0.5f, draw: BitmapRenderer.() -> Bitmap): LabelStyle {
+    icons.get(key)?.let { return it }
+    val image = BitmapRenderer.draw()
+    return LabelStyle.from(image).setApplyDpScale(false).setAnchorPoint(0.5f, anchor).also { icons.put(key, it) }
+  }
+
+  private object BitmapRenderer {
+    fun bitmap(width: Float, height: Float, draw: (Canvas, Paint) -> Unit): Bitmap {
+      val density = Resources.getSystem().displayMetrics.density
+      val image = Bitmap.createBitmap(ceil(width * density).toInt(), ceil(height * density).toInt(), Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(image)
+      canvas.scale(density, density)
+      draw(canvas, Paint(Paint.ANTI_ALIAS_FLAG))
+      return image
+    }
+  }
+
+  private fun withAlpha(color: Int, alpha: Int): Int = (color and 0x00ffffff) or (alpha shl 24)
+
+  private fun rgba(value: String?): Int? {
+    val channels = value?.takeIf { it.startsWith("rgba(") && it.endsWith(")") }
+      ?.substring(5, value.length - 1)?.split(",") ?: return null
+    if (channels.size != 4) return null
+    val red = channels[0].trim().toIntOrNull()?.coerceIn(0, 255) ?: return null
+    val green = channels[1].trim().toIntOrNull()?.coerceIn(0, 255) ?: return null
+    val blue = channels[2].trim().toIntOrNull()?.coerceIn(0, 255) ?: return null
+    val alpha = channels[3].trim().toDoubleOrNull()?.takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: return null
+    return Color.argb((alpha * 255).roundToInt(), red, green, blue)
+  }
+}

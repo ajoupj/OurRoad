@@ -12,8 +12,8 @@ import { degreeMargin } from '../platform/geo-box.ts';
 import { inRegionSql } from '../routing/area.sql.ts';
 import { walkRouteResponse } from '../routing/routes.ts';
 import type { WalkPlanner } from '../routing/plan-walk.ts';
-import { directCandidates, type RouteSeq, type StopCandidate } from './plan-direct.ts';
-import { dropDetours, transferCandidates, type RouteSeqGeo } from './plan-transfer.ts';
+import { directCandidates, type StopCandidate } from './plan-direct.ts';
+import { dropDetours, transferCandidates } from './plan-transfer.ts';
 
 export const PLAN_STOP_RADIUS_M = 500;
 export const LEG_CONCURRENCY = 3;
@@ -203,33 +203,18 @@ export function createTransitPlanService(deps: {
       boards.map((b) => b.station_id),
       alights.map((a) => a.station_id),
     );
-    const seqs: RouteSeq[] = near.map((r) => ({
-      route_id: r.route_id,
-      route_no: r.route_no,
-      stops: r.stops.map(({ seq, station_id, name, turn_point }) => ({
-        seq,
-        station_id,
-        name,
-        turn_point,
-      })),
-    }));
-    const geo: RouteSeqGeo[] = near.map((r) => ({
-      route_id: r.route_id,
-      route_no: r.route_no,
-      stops: r.stops,
-    }));
-    const cands = directCandidates(boards, alights, seqs);
-    const transfers = transferCandidates(boards, alights, geo, { limit: 8 });
-    if (cands.length === 0 && transfers.length === 0) return empty('NO_DIRECT_ROUTE');
-    const used = new Set([
-      ...cands.map((c) => c.route_id),
-      ...transfers.flatMap((c) => [c.first.route_id, c.second.route_id]),
-    ]);
-    const oldest = Math.min(
-      ...near.filter((r) => used.has(r.route_id)).map((r) => r.synced_at.getTime()),
-    );
-    if (now().getTime() - oldest > STALE_REFERENCE_DAYS * 86_400_000)
-      return empty('REFERENCE_DATA_STALE');
+    const freshSince = now().getTime() - STALE_REFERENCE_DAYS * 86_400_000;
+    // Filter each leg before ranking so stale routes cannot fill the transfer candidate limit.
+    const fresh = near.filter((route) => route.synced_at.getTime() >= freshSince);
+    const cands = directCandidates(boards, alights, fresh);
+    const transfers = transferCandidates(boards, alights, fresh, { limit: 8 });
+    if (cands.length === 0 && transfers.length === 0) {
+      const hasStaleCandidate =
+        fresh.length < near.length &&
+        (directCandidates(boards, alights, near).length > 0 ||
+          transferCandidates(boards, alights, near, { limit: 1 }).length > 0);
+      return empty(hasStaleCandidate ? 'REFERENCE_DATA_STALE' : 'NO_DIRECT_ROUTE');
+    }
 
     const legCache = new Map<string, ReturnType<typeof walkLeg>>();
     const run = limiter(LEG_CONCURRENCY);

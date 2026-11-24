@@ -15,8 +15,11 @@ export interface NavFix {
 }
 
 export type TrackingMode = 'background' | 'foreground';
+export type TrackingFailureReason =
+  'permission-denied' | 'permission-blocked' | 'services-disabled' | 'failed';
 export type TrackingResult =
-  { status: 'ok'; mode: TrackingMode; stop: () => Promise<void> } | { status: 'denied' };
+  | { status: 'ok'; mode: TrackingMode; stop: () => Promise<void> }
+  | { status: 'denied'; reason?: TrackingFailureReason };
 
 const UNKNOWN_ACCURACY_M = 999;
 
@@ -75,13 +78,13 @@ async function stopTask(): Promise<void> {
   }
 }
 
-async function foregroundGranted(current: () => boolean): Promise<boolean> {
+async function foregroundPermission(current: () => boolean) {
   let perm = await Location.getForegroundPermissionsAsync();
-  if (!current()) return false;
+  if (!current()) return null;
   if (perm.status !== 'granted' && perm.canAskAgain) {
     perm = await Location.requestForegroundPermissionsAsync();
   }
-  return perm.status === 'granted';
+  return perm;
 }
 
 async function backgroundGranted(current: () => boolean): Promise<boolean> {
@@ -114,6 +117,10 @@ export async function startNavTracking(
   const stop = async () => {
     if (current()) await stopNavTracking();
   };
+  const fail = async (reason: TrackingFailureReason): Promise<TrackingResult> => {
+    await stop();
+    return { status: 'denied', reason };
+  };
   const abort = () => void stop();
   const tracker: Tracker = {
     sink: null,
@@ -125,11 +132,14 @@ export async function startNavTracking(
 
   try {
     await previousStopped;
-    if (!current() || !(await foregroundGranted(current))) {
-      await stop();
-      return { status: 'denied' };
-    }
     if (!current()) return { status: 'denied' };
+    const permission = await foregroundPermission(current);
+    if (!current() || !permission) return { status: 'denied' };
+    if (permission.status !== 'granted')
+      return fail(permission.canAskAgain ? 'permission-denied' : 'permission-blocked');
+    const servicesEnabled = await Location.hasServicesEnabledAsync();
+    if (!current()) return { status: 'denied' };
+    if (!servicesEnabled) return fail('services-disabled');
     const background = await backgroundGranted(current);
     if (!current()) return { status: 'denied' };
 
@@ -184,8 +194,8 @@ export async function startNavTracking(
     tracker.watch = watch;
     return { status: 'ok', mode: 'foreground', stop };
   } catch {
-    await stop();
-    return { status: 'denied' };
+    if (!current()) return { status: 'denied' };
+    return fail('failed');
   }
 }
 

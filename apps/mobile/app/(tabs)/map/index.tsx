@@ -30,7 +30,7 @@ import { rememberRouteOrigin } from '../../../src/features/routes/request.ts';
 import { useFavorites } from '../../../src/features/search/stores.ts';
 import { openTripPlanner } from '../../../src/features/search/trip-navigation.ts';
 import { useSettings } from '../../../src/features/settings/index.ts';
-import { announce } from '../../../src/platform/a11y.ts';
+import { announce, isScreenReaderEnabled } from '../../../src/platform/a11y.ts';
 import { Chip } from '../../../src/ui/Chip.tsx';
 import { floatSurface } from '../../../src/ui/float.ts';
 import { HorizontalStrip } from '../../../src/ui/HorizontalStrip.tsx';
@@ -55,12 +55,20 @@ export default function MapHome() {
   const [expanded, setExpandedState] = useState(large);
   const [lowered, setLowered] = useState(false);
   const [loweredH, setLoweredH] = useState(0);
+  const [sheetTargetHeight, setSheetTargetHeight] = useState(0);
   const setExpanded = useCallback((v: boolean) => {
     setExpandedState(v);
     if (v) setLowered(false);
   }, []);
   const [screenH, setScreenH] = useState(0);
   const { presentation, mapUncovered, onDragStart, onDragEnd } = useMapDragSheet();
+  const handleMapAvailability = useCallback(
+    (availability: MapAvailability) => {
+      setMapAvailability(availability);
+      if (availability !== 'online') onDragEnd();
+    },
+    [onDragEnd],
+  );
   const [topH, setTopH] = useState(0);
   const collapsedH = large ? SHEET_COLLAPSED_LARGE : SHEET_COLLAPSED;
   const [sheetMotion] = useState(() => new Animated.Value(collapsedH));
@@ -82,7 +90,7 @@ export default function MapHome() {
   useEffect(() => {
     if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
     let alive = true;
-    void AccessibilityInfo.isScreenReaderEnabled().then((on) => {
+    void isScreenReaderEnabled().then((on) => {
       if (alive && on) setExpanded(true);
     });
     return () => {
@@ -198,6 +206,16 @@ export default function MapHome() {
           />
         </View>
         <HorizontalStrip testID="home-chips" label={t('home.chips')} paddingHorizontal={space['4']}>
+          {Platform.OS === 'android' ? (
+            <Chip
+              onMap
+              testID="map-transit"
+              icon="bus"
+              iconTone="brand.route"
+              label={t('tab.bus')}
+              onPress={() => router.navigate('/(tabs)/bus')}
+            />
+          ) : null}
           {interests.map((i) => (
             <Chip
               key={i}
@@ -312,6 +330,7 @@ export default function MapHome() {
         lowered={lowered}
         onLoweredChange={setLowered}
         onLoweredHeight={setLoweredH}
+        onTargetHeightChange={setSheetTargetHeight}
         animatedHeight={sheetMotion}
         collapsedHeight={collapsedH}
         maxHeight={Math.max(collapsedH, screenH - Math.max(topH, 132) - MAP_LOCATE_CLEARANCE)}
@@ -340,11 +359,11 @@ export default function MapHome() {
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         satellite={satellite}
-        onAvailabilityChange={setMapAvailability}
+        onAvailabilityChange={handleMapAvailability}
         summary={favorites.length > 0 ? t('map.a11y.home', { n: favorites.length }) : undefined}
         onShowList={() => router.push('/map/list')}
         overlayInsetTop={Math.max(topH, MAP_TOP_CLEARANCE)}
-        overlayInsetBottom={mapUncovered ? 0 : sheetH}
+        overlayInsetBottom={mapUncovered ? 0 : sheetTargetHeight || sheetH}
         onlineMapBottomInset={mapUncovered ? 0 : onlineMapInset}
         hideZoomControls
         keepScreenPositionOnResize

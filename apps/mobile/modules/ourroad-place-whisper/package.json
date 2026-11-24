@@ -1,0 +1,9 @@
+{
+  "name": "@modu/ourroad-place-whisper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android Expo bridge for local Whisper place dictation",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

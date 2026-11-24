@@ -34,6 +34,7 @@ export function MapView(props: MapViewProps) {
     center = DEFAULT_MAP_CENTER,
     recenterKey,
     followGuidance = false,
+    preserveCamera = false,
     trackedMarker,
     onShowList,
     style,
@@ -42,6 +43,7 @@ export function MapView(props: MapViewProps) {
     overlayInsetBottom = 0,
     onlineMapBottomInset = 0,
     hideZoomControls = false,
+    centerInVisibleArea = false,
     keepScreenPositionOnResize,
     fit,
     summary,
@@ -158,9 +160,20 @@ export function MapView(props: MapViewProps) {
     ready.setTrackedMarker(trackedMarker ?? null);
   }, [ready, trackedMarker]);
 
+  const centerTop = centerInVisibleArea ? overlayInsetTop : 0;
+  const centerBottom = centerInVisibleArea
+    ? Math.max(0, overlayInsetBottom - onlineMapBottomInset)
+    : 0;
   const centerRequest = useMemo(
-    () => ({ center: { lat, lng }, recenterKey, followGuidance }),
-    [lat, lng, recenterKey, followGuidance],
+    () => ({
+      center: { lat, lng },
+      recenterKey,
+      followGuidance,
+      padding: centerInVisibleArea
+        ? { top: centerTop, right: 0, bottom: centerBottom, left: 0 }
+        : undefined,
+    }),
+    [lat, lng, recenterKey, followGuidance, centerInVisibleArea, centerTop, centerBottom],
   );
   const hasFit = (fit?.points.length ?? 0) > 0;
   const lastCenter = useRef<{
@@ -173,11 +186,12 @@ export function MapView(props: MapViewProps) {
     lastCenter.current = { controller: ready, request: centerRequest };
     if (
       !hasFit &&
+      !preserveCamera &&
       !centerRequest.followGuidance &&
       (previous?.controller !== ready || previous.request !== centerRequest)
     )
-      ready.setCenter(centerRequest.center);
-  }, [ready, centerRequest, hasFit]);
+      ready.setCenter(centerRequest.center, centerRequest.padding);
+  }, [ready, centerRequest, hasFit, preserveCamera]);
 
   useEffect(() => {
     const current = controller.current;
@@ -187,6 +201,7 @@ export function MapView(props: MapViewProps) {
         insetTop: overlayInsetTop,
         insetBottom: overlayInsetBottom,
         recenterKey,
+        allowPan: reportDragStart,
       });
       const level = current.getLevel();
       setStatus((state) =>
@@ -195,7 +210,16 @@ export function MapView(props: MapViewProps) {
           : state,
       );
     }
-  }, [ready, followGuidance, lat, lng, overlayInsetTop, overlayInsetBottom, recenterKey]);
+  }, [
+    ready,
+    followGuidance,
+    lat,
+    lng,
+    overlayInsetTop,
+    overlayInsetBottom,
+    recenterKey,
+    reportDragStart,
+  ]);
 
   useEffect(() => {
     const current = controller.current;
@@ -234,6 +258,7 @@ export function MapView(props: MapViewProps) {
       <MapLoadFailure
         style={style}
         overlayInsetTop={overlayInsetTop}
+        overlayInsetBottom={overlayInsetBottom}
         onlineMapBottomInset={onlineMapBottomInset}
         onRetry={cfg.jsKey ? retry : undefined}
         onShowList={onShowList}

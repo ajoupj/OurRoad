@@ -4,21 +4,28 @@ import { AccessibilityInfo, Platform } from 'react-native';
 export function useScreenReaderEnabled(): boolean | null {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   useEffect(() => {
-    let alive = true;
-    void AccessibilityInfo.isScreenReaderEnabled().then((v) => {
-      if (alive) setEnabled(v);
+    let useInitialValue = true;
+    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', (value) => {
+      useInitialValue = false;
+      setEnabled(value);
     });
-    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setEnabled);
+    void isScreenReaderEnabled().then((value) => {
+      if (useInitialValue) setEnabled(value);
+    });
     return () => {
-      alive = false;
+      useInitialValue = false;
       sub.remove();
     };
   }, []);
   return enabled;
 }
 
-export function isScreenReaderEnabled(): Promise<boolean> {
-  return AccessibilityInfo.isScreenReaderEnabled();
+export async function isScreenReaderEnabled(): Promise<boolean> {
+  try {
+    return await AccessibilityInfo.isScreenReaderEnabled();
+  } catch {
+    return false;
+  }
 }
 
 export function announce(message: string): void {
