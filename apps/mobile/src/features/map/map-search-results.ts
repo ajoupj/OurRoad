@@ -130,16 +130,21 @@ export async function searchMapSubway(
 export async function searchMapDiscover(
   center: LatLng,
   filter: MapFacilityFilter,
+  signal: AbortSignal,
 ): Promise<MapSearchResult[]> {
   const interests = filter === 'ALL' ? [...MAP_FACILITY_INTERESTS] : [filter];
   async function searchWithin(radius: number): Promise<MapSearchResult[]> {
-    const nearby = await fetchNearbyFacilities({
-      center: { type: 'Point', coordinates: [center.lng, center.lat] },
-      radius_m: radius,
-      interests,
-      constraints: [],
-      level: 'GENERAL',
-    });
+    const nearby = await fetchNearbyFacilities(
+      {
+        center: { type: 'Point', coordinates: [center.lng, center.lat] },
+        radius_m: radius,
+        interests,
+        constraints: [],
+        level: 'GENERAL',
+      },
+      undefined,
+      signal,
+    );
     return limitedResults(
       nearby.items
         .filter((item) => !item.is_demo)

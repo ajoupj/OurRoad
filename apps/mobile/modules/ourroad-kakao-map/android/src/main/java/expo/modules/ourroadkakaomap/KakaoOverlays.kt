@@ -22,6 +22,7 @@ import com.kakao.vectormap.label.LabelLayer
 import com.kakao.vectormap.label.LabelLayerOptions
 import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
+import com.kakao.vectormap.label.TransformMethod
 import org.json.JSONObject
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -33,7 +34,7 @@ internal data class OverlayPress(val type: String, val id: String)
 
 private val ALTERNATIVE_LABEL_FRACTIONS = doubleArrayOf(0.3, 0.7, 0.4, 0.6)
 private val GEOMETRY_KEYS = listOf("routes", "unverified", "blocked", "hot", "segments", "envLines", "areas")
-private val SCENE_LABEL_KEYS = listOf("routes", "blocked", "markers", "dots")
+private val SCENE_LABEL_KEYS = listOf("markers", "dots")
 private val SCENE_KEYS = (GEOMETRY_KEYS + SCENE_LABEL_KEYS).distinct()
 private const val MAP_LEVEL_OFFSET = 20
 
@@ -45,7 +46,8 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
   private var sceneKeys = emptyMap<String, String>()
   private val sceneLabels = mutableListOf<Label>()
   private val sceneBeams = mutableListOf<Label>()
-  private val hazardLabels = mutableListOf<Label>()
+  private val hazardLabels = mutableMapOf<Hazard, Label>()
+  private var routeLabelsPresent = false
   private var hazardZoom = -1
   private var hazards = emptyList<Hazard>()
   private var tracked: LocationLabels? = null
@@ -66,6 +68,10 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     icons.evictAll()
     geometry.render(scene, style)
     renderSceneLabels()
+    hazardLabels.values.forEach(Label::remove)
+    hazardLabels.clear()
+    hazardZoom = -1
+    refreshHazards(map.zoomLevel)
     tracked?.remove()
     tracked = trackedPoint?.let(::location)
   }
@@ -75,11 +81,20 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     val previous = sceneKeys
     sceneKeys = SCENE_KEYS.associateWith { next.optJSONArray(it)?.toString().orEmpty() }
     if (GEOMETRY_KEYS.any { previous[it] != sceneKeys[it] }) geometry.render(next, style)
-    if (SCENE_LABEL_KEYS.any { previous[it] != sceneKeys[it] }) renderSceneLabels()
+    val hadRouteLabels = routeLabelsPresent
+    val routesChanged = previous["routes"] != sceneKeys["routes"]
+    if (routesChanged) {
+      routeLabelsPresent = next.optJSONArray("routes").objects().any { it.optString("label").isNotEmpty() }
+    }
+    if (SCENE_LABEL_KEYS.any { previous[it] != sceneKeys[it] } ||
+      (routesChanged && (hadRouteLabels || routeLabelsPresent))
+    ) renderSceneLabels()
+    if (previous["blocked"] != sceneKeys["blocked"]) updateHazards()
   }
 
   fun setTracked(marker: JSONObject?) {
     val position = marker?.takeIf { it.optString("kind") == "ME" }?.optJSONObject("position")?.coordinate()
+    if (position == trackedPoint) return
     trackedPoint = position
     val current = tracked
     when {
@@ -110,16 +125,23 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       .setCompetitionType(CompetitionType.None)
       .setClickable(true))?.also { layers[rank] = it }
 
-  private fun label(position: LatLng, icon: LabelStyle, rank: Int, press: OverlayPress? = null): Label? =
+  private fun label(
+    position: LatLng,
+    icon: LabelStyle,
+    rank: Int,
+    press: OverlayPress? = null,
+    transform: TransformMethod = TransformMethod.Default,
+  ): Label? =
     layer(rank)?.addLabel(LabelOptions.from(position).setStyles(icon)
-      .setClickable(press != null).setTag(press))
+      .setClickable(press != null).setTag(press).setTransform(transform))
 
   private fun renderSceneLabels() {
     sceneLabels.forEach(Label::remove)
     sceneLabels.clear()
     sceneBeams.clear()
     var alternative = 0
-    for (route in scene.optJSONArray("routes").objects()) {
+    val routes = if (routeLabelsPresent) scene.optJSONArray("routes").objects() else emptyList()
+    for (route in routes) {
       val path = route.optJSONArray("path").coordinates()
       if (path.size < 2) continue
       val selected = route.optBoolean("selected")
@@ -140,7 +162,9 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       label(position, dotIcon(dot.optString("kind")), 6)?.let(sceneLabels::add)
     }
     for (marker in scene.optJSONArray("markers").objects()) renderMarker(marker)
+  }
 
+  private fun updateHazards() {
     hazards = scene.optJSONArray("blocked").objects().mapNotNull { line ->
       val path = line.optJSONArray("path").coordinates()
       path.getOrNull(path.size / 2)?.let { Hazard(it, line.optString("kind"), line.optBoolean("onRoute")) }
@@ -175,18 +199,20 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
   internal fun refreshHazards(nativeZoom: Int) {
     if (hazardZoom == nativeZoom) return
     hazardZoom = nativeZoom
-    hazardLabels.forEach(Label::remove)
-    hazardLabels.clear()
     val hazardStyle = style?.optJSONObject("hazard")
     val level = (MAP_LEVEL_OFFSET - nativeZoom).coerceIn(1, 14)
-    val painted = mutableListOf<LatLng>()
     val merge = maxOf(hazardStyle?.optDouble("mergeM", 20.0) ?: 20.0,
       ((hazardStyle?.optInt("onRoute", 24) ?: 24) + 4) * 2.0.pow(level - 3))
+    val visible = mutableSetOf<Hazard>()
     for (hazard in hazards) {
-      if (painted.any { distance(it, hazard.position) <= merge }) continue
+      if (visible.any { distance(it.position, hazard.position) <= merge }) continue
+      visible.add(hazard)
+    }
+    for (hazard in hazardLabels.keys - visible) hazardLabels.remove(hazard)?.remove()
+    for (hazard in visible) {
+      if (hazard in hazardLabels) continue
       val rank = if (hazard.onRoute) 8 else 5
-      label(hazard.position, hazardIcon(hazard), rank)?.let(hazardLabels::add)
-      painted.add(hazard.position)
+      label(hazard.position, hazardIcon(hazard), rank)?.let { hazardLabels[hazard] = it }
     }
   }
 
@@ -200,7 +226,7 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       val colors = style?.optJSONObject("me")
       drawBadge(this, 14f, 14f, colors.color("fill", 0xff086950.toInt()), colors.color("ring", Color.WHITE), border = 2.5f)
     }, 12)
-    val beam = label(position, beamIcon(), 11)
+    val beam = label(position, beamIcon(), 11, transform = TransformMethod.AbsoluteRotation)
     beam?.let(::updateBeam)
     return LocationLabels(dot, beam)
   }
@@ -210,7 +236,7 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     if (angle == null) {
       beam.hide()
     } else {
-      beam.rotateTo(Math.toRadians(angle % 360.0).toFloat())
+      beam.rotateTo(Math.toRadians(Math.IEEEremainder(angle, 360.0)).toFloat())
       beam.show()
     }
   }

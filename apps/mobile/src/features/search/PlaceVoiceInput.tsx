@@ -11,9 +11,11 @@ import { startPlaceVoice } from '../../platform/place-voice.ts';
 import type { PlaceVoiceError, PlaceVoiceSession } from '../../platform/place-voice.types.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { spokenPlaceQuery } from './place-voice-query.ts';
+import { suggestVoiceStation } from './voice-station-suggestions.ts';
 
 type Phase = 'idle' | 'opening' | 'recording' | 'processing';
 type Run = { handle: PlaceVoiceSession | null };
+type VoiceStatus = { phase: Phase; message?: string; stationSuggestion?: string };
 
 const errors: Record<PlaceVoiceError, CopyKey> = {
   permission: 'search.voice.permission',
@@ -23,8 +25,9 @@ const errors: Record<PlaceVoiceError, CopyKey> = {
 };
 
 export function usePlaceVoiceInput(onQuery: (query: string) => void) {
-  const [state, setState] = useState<{ phase: Phase; message?: string }>({ phase: 'idle' });
+  const [state, setState] = useState<VoiceStatus>({ phase: 'idle' });
   const active = useRef<Run | null>(null);
+  const currentSuggestion = useRef<string | undefined>(undefined);
   const onQueryRef = useRef(onQuery);
   useEffect(() => {
     onQueryRef.current = onQuery;
@@ -33,6 +36,7 @@ export function usePlaceVoiceInput(onQuery: (query: string) => void) {
   const stop = useCallback(() => {
     const run = active.current;
     active.current = null;
+    currentSuggestion.current = undefined;
     run?.handle?.cancel();
   }, []);
   useFocusEffect(
@@ -44,9 +48,14 @@ export function usePlaceVoiceInput(onQuery: (query: string) => void) {
     }, [stop]),
   );
 
-  const show = (phase: Phase, message: string, speak = true) => {
+  const show = (phase: Phase, message: string, speak = true, stationSuggestion?: string) => {
+    currentSuggestion.current = stationSuggestion;
     setState((previous) =>
-      previous.phase === phase && previous.message === message ? previous : { phase, message },
+      previous.phase === phase &&
+      previous.message === message &&
+      previous.stationSuggestion === stationSuggestion
+        ? previous
+        : { phase, message, stationSuggestion },
     );
     if (speak) announce(message);
   };
@@ -62,6 +71,13 @@ export function usePlaceVoiceInput(onQuery: (query: string) => void) {
     show('idle', t('search.voice.cancelled'));
   };
   const finish = () => active.current?.handle?.finish();
+  const searchSuggestedStation = () => {
+    const station = state.stationSuggestion;
+    if (!station || currentSuggestion.current !== station) return;
+    currentSuggestion.current = undefined;
+    onQueryRef.current(station);
+    show('idle', t('search.voice.recognized', { place: station }));
+  };
 
   const start = () => {
     if (active.current) return;
@@ -95,7 +111,15 @@ export function usePlaceVoiceInput(onQuery: (query: string) => void) {
           }
           active.current = null;
           onQueryRef.current(query);
-          show('idle', t('search.voice.recognized', { place: query }));
+          const station = suggestVoiceStation(query);
+          show(
+            'idle',
+            station
+              ? t('search.voice.station_suggestion', { station })
+              : t('search.voice.recognized', { place: query }),
+            true,
+            station,
+          );
         },
         onError: fail,
       });
@@ -104,7 +128,7 @@ export function usePlaceVoiceInput(onQuery: (query: string) => void) {
     }
   };
 
-  return { ...state, start, finish, cancel, clear };
+  return { ...state, start, finish, cancel, clear, searchSuggestedStation };
 }
 
 type PlaceVoice = ReturnType<typeof usePlaceVoiceInput>;
@@ -161,6 +185,14 @@ export function PlaceVoiceStatus({ voice, testID }: { voice: PlaceVoice; testID:
       <AppText testID={testID} variant="label" tone="ink.600">
         {voice.message}
       </AppText>
+      {voice.stationSuggestion ? (
+        <Button
+          testID={`${testID}-station-suggestion`}
+          label={t('search.voice.search_station', { station: voice.stationSuggestion })}
+          variant="secondary"
+          onPress={voice.searchSuggestedStation}
+        />
+      ) : null}
       {voice.phase === 'recording' ? (
         <Button
           testID={`${testID}-cancel`}

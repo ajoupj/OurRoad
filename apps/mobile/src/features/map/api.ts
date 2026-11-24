@@ -111,7 +111,11 @@ export function fetchNearbyBusBoard(
   );
 }
 
-export function fetchNearbyFacilities(body: FacilitiesNearbyRequestInput, client: ApiClient = api) {
+export function fetchNearbyFacilities(
+  body: FacilitiesNearbyRequestInput,
+  client: ApiClient = api,
+  signal?: AbortSignal,
+) {
   const { level: _level, ...legacy } = body;
   if (legacy.radius_m !== undefined) legacy.radius_m = Math.min(legacy.radius_m, 500);
   return withOfflineFallback(
@@ -122,8 +126,10 @@ export function fetchNearbyFacilities(body: FacilitiesNearbyRequestInput, client
         body,
         FacilitiesNearbyResponse,
         legacy,
+        signal,
       ),
     () => nearbyOfflineFacilities(body),
     client === api,
+    signal,
   );
 }

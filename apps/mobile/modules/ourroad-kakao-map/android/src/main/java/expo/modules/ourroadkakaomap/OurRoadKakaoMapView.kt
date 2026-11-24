@@ -20,6 +20,7 @@ import com.kakao.vectormap.MapGravity
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapType
 import com.kakao.vectormap.MapView
+import com.kakao.vectormap.camera.CameraPosition
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -62,6 +63,7 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
   private var lastLevel = 0
   private var follow: FollowCamera? = null
   private var suspendedFollowKey: Int? = null
+  private var cameraRotation = 0.0
   private var paddedCenter: PaddedCenter? = null
   private var scene: JSONObject? = null
   private var tracked: JSONObject? = null
@@ -78,9 +80,10 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     val insetBottom: Int,
     val recenterKey: Int,
     val allowPan: Boolean,
+    val rotation: Double,
   )
   private data class PaddedCenter(val position: LatLng, val padding: Insets)
-  private data class Viewport(val position: LatLng, val zoom: Int)
+  private data class Viewport(val position: LatLng, val zoom: Int, val rotation: Double)
 
   internal fun configure(json: String) {
     val value = JSONObject(json)
@@ -239,7 +242,8 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
   private fun mapReady(ready: KakaoMap) {
     map = ready
     val options = boot ?: return
-    lastKnownCenter = ready.cameraPosition?.position ?: detachedViewport?.position ?: initialCenter(options)
+    val viewport = detachedViewport
+    lastKnownCenter = ready.cameraPosition?.position ?: viewport?.position ?: initialCenter(options)
     detachedViewport = null
     ready.cameraMaxLevel = nativeLevel(options.optInt("minLevel", 1)).coerceIn(ready.minZoomLevel, ready.maxZoomLevel)
     ready.cameraMinLevel = nativeLevel(options.optInt("maxLevel", 14)).coerceIn(ready.minZoomLevel, ready.cameraMaxLevel)
@@ -256,9 +260,12 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     renderer.refreshHazards(ready.zoomLevel)
     bottomOverlayInset?.let { moveAttribution(ready, it) }
     if (satellite) ready.changeMapType(MapType.SKYVIEW)
-    follow?.let {
-      setPanEnabled(ready, it.allowPan)
-      applyFollow(ready, it, recenter = true)
+    val following = follow
+    if (following != null) {
+      setPanEnabled(ready, following.allowPan)
+      applyFollow(ready, following, recenter = true)
+    } else if (viewport != null && viewport.rotation != 0.0) {
+      moveCamera(ready, viewport.position, viewport.zoom, viewport.rotation)
     }
 
     ready.setOnLabelClickListener { current, _, label ->
@@ -270,10 +277,12 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
       post { if (mapRunning && map === current) onMapClicked(current, point, screen) }
     }
     ready.setOnCameraMoveStartListener { current, gesture ->
+      val pan = gesture == GestureType.Pan || gesture == GestureType.LongTapAndDrag
+      val rotation = gesture == GestureType.Rotate || gesture == GestureType.RotateZoom
+      if (!pan && !rotation) return@setOnCameraMoveStartListener
       post {
-        if (mapRunning && map === current && !dragging &&
-          (gesture == GestureType.Pan || gesture == GestureType.LongTapAndDrag)
-        ) {
+        val manualRotation = rotation && follow?.allowPan == true
+        if (mapRunning && map === current && !dragging && (pan || manualRotation)) {
           paddedCenter = null
           dragging = true
           follow?.takeIf { it.allowPan }?.let {
@@ -289,7 +298,7 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     }
     ready.setOnCameraMoveEndListener { current, position, gesture ->
       post {
-        if (mapRunning && map === current) onCameraIdle(position.position, position.zoomLevel, gesture)
+        if (mapRunning && map === current) onCameraIdle(position, gesture)
       }
     }
     flushCommands()
@@ -297,7 +306,12 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     emit("ready", "level" to lastLevel)
   }
 
-  private fun onCameraIdle(center: LatLng?, nativeZoom: Int, gesture: GestureType) {
+  private fun onCameraIdle(position: CameraPosition, gesture: GestureType) {
+    val center = position.position
+    val nativeZoom = position.zoomLevel
+    if (follow == null && gesture != GestureType.Unknown && position.rotationAngle.isFinite()) {
+      cameraRotation = Math.IEEEremainder(position.rotationAngle, Math.PI * 2)
+    }
     if (center != null) lastKnownCenter = center
     val level = webLevel(nativeZoom)
     if (level != lastLevel) {
@@ -394,10 +408,7 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
         tracked = command.optJSONObject("marker")
         overlays?.setTracked(tracked)
       }
-      "setHeading" -> {
-        heading = command.optDouble("heading").takeIf { it.isFinite() }
-        overlays?.setHeading(heading)
-      }
+      "setHeading" -> updateHeading(command.optDouble("heading").takeIf(Double::isFinite))
       "setSatellite" -> {
         val next = command.optBoolean("on")
         if (next != satellite) {
@@ -426,6 +437,10 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
       moveCenter(current, points[0], Insets())
       return
     }
+    if (cameraRotation != 0.0) {
+      current.moveCamera(CameraUpdateFactory.rotateTo(0.0))
+      cameraRotation = 0.0
+    }
     setPadding(current, readPadding(command.optJSONObject("padding")))
     current.moveCamera(CameraUpdateFactory.fitMapPoints(points.toTypedArray(), 0, current.cameraMaxLevel))
   }
@@ -435,7 +450,7 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
 
   private fun moveCenter(current: KakaoMap, position: LatLng, padding: Insets) {
     setPadding(current, padding)
-    current.moveCamera(CameraUpdateFactory.newCenterPosition(position))
+    moveCamera(current, position, zoom = null, rotation = 0.0)
   }
 
   private fun zoom(current: KakaoMap, delta: Int) {
@@ -449,19 +464,33 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     val bottom = dp(request.insetBottom)
     val visible = (height - top - bottom).coerceAtLeast(0)
     setPadding(current, Insets(top = top + visible / 3, bottom = bottom))
-    val target = if (recenter) {
-      val zoom = nativeLevel(boot?.optInt("level", 3) ?: 3).coerceIn(current.cameraMinLevel, current.cameraMaxLevel)
-      CameraUpdateFactory.newCenterPosition(request.position, zoom)
-    } else CameraUpdateFactory.newCenterPosition(request.position)
-    current.moveCamera(target)
+    val zoom = if (recenter) nativeLevel(boot?.optInt("level", 3) ?: 3)
+      .coerceIn(current.cameraMinLevel, current.cameraMaxLevel) else null
+    moveCamera(current, request.position, zoom, request.rotation)
+  }
+
+  private fun moveCamera(current: KakaoMap, position: LatLng, zoom: Int?, rotation: Double) {
+    val update = when {
+      cameraRotation != rotation -> CameraUpdateFactory.newCameraPosition(CameraPosition.from(CameraPosition.Builder()
+        .setPosition(position).setZoomLevel(zoom ?: current.zoomLevel).setRotationAngle(rotation)))
+      zoom != null -> CameraUpdateFactory.newCenterPosition(position, zoom)
+      else -> CameraUpdateFactory.newCenterPosition(position)
+    }
+    current.moveCamera(update)
+    cameraRotation = rotation
   }
 
   private fun setFollow(current: KakaoMap?, options: JSONObject) {
     val position = options.optJSONObject("center")?.coordinate() ?: return
+    // CameraPosition uses the camera's bearing clockwise from north, in radians.
+    val bearing = options.optDouble("cameraHeading").takeIf(Double::isFinite)
+    val rotation = bearing?.let { Math.toRadians(Math.IEEEremainder(it, 360.0)) } ?: 0.0
     val next = FollowCamera(position, options.optInt("insetTop"), options.optInt("insetBottom"),
-      options.optInt("recenterKey"), options.optBoolean("allowPan"))
+      options.optInt("recenterKey"), options.optBoolean("allowPan"), rotation)
     // Ignore tracking updates still in flight when the user moved the map.
     if (next.allowPan && next.recenterKey == suspendedFollowKey) return
+    // Walking guidance updates the location beam and camera in one bridge command.
+    if (tracked != null) updateHeading(bearing)
     suspendedFollowKey = null
     val previous = follow
     paddedCenter = null
@@ -470,6 +499,12 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
       if (previous?.allowPan != next.allowPan) setPanEnabled(current, next.allowPan)
       applyFollow(current, next, recenter = previous?.recenterKey != next.recenterKey)
     }
+  }
+
+  private fun updateHeading(next: Double?) {
+    if (heading == next) return
+    heading = next
+    overlays?.setHeading(next)
   }
 
   private fun stopFollow(current: KakaoMap) {
@@ -551,9 +586,13 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
   private fun captureViewport(): Viewport? {
     val current = map ?: return null
     val camera = runCatching { current.cameraPosition }.getOrNull()
-    camera?.position?.let { return Viewport(it, camera.zoomLevel) }
+    camera?.position?.let {
+      val rotation = camera.rotationAngle.takeIf(Double::isFinite)
+        ?.let { angle -> Math.IEEEremainder(angle, Math.PI * 2) } ?: cameraRotation
+      return Viewport(it, camera.zoomLevel, rotation)
+    }
     val center = lastKnownCenter ?: return null
-    return Viewport(center, nativeLevel(lastLevel))
+    return Viewport(center, nativeLevel(lastLevel), cameraRotation)
   }
 
   private fun fail(reason: String) {
@@ -580,6 +619,7 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     lastKnownCenter = null
     padding = Insets()
     paddedCenter = null
+    cameraRotation = 0.0
     try {
       view.finish()
     } catch (_: RuntimeException) {

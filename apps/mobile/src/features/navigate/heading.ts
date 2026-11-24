@@ -19,16 +19,21 @@ export interface OrientationLike {
 }
 
 export function webEventHeading(e: OrientationLike, screenAngle = 0): number | null {
-  if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0)
+  if (
+    typeof e.webkitCompassHeading === 'number' &&
+    Number.isFinite(e.webkitCompassHeading) &&
+    e.webkitCompassHeading >= 0
+  )
     return normalizeDeg(e.webkitCompassHeading + screenAngle);
-  if (e.absolute === true && typeof e.alpha === 'number')
+  if (e.absolute === true && typeof e.alpha === 'number' && Number.isFinite(e.alpha))
     return normalizeDeg(360 - e.alpha + screenAngle);
   return null;
 }
 
-export function nativeHeading(h: { trueHeading: number; magHeading: number }): number | null {
-  if (typeof h.trueHeading === 'number' && h.trueHeading >= 0) return normalizeDeg(h.trueHeading);
-  if (typeof h.magHeading === 'number' && h.magHeading >= 0) return normalizeDeg(h.magHeading);
+export function nativeHeading(h: Location.LocationHeadingObject): number | null {
+  if (h.accuracy <= 0) return null;
+  if (Number.isFinite(h.trueHeading) && h.trueHeading >= 0) return normalizeDeg(h.trueHeading);
+  if (Number.isFinite(h.magHeading) && h.magHeading >= 0) return normalizeDeg(h.magHeading);
   return null;
 }
 
@@ -62,20 +67,13 @@ export function useHeading(enabled: boolean): number | null {
     let lastAt = 0;
     let stopped = false;
     const push = (next: number | null) => {
-      if (stopped) return;
+      if (stopped || next === null) return;
       const now = Date.now();
-      if (next === null) {
-        if (last !== null) {
-          last = null;
-          setHeading(null);
-        }
-        return;
-      }
       if (last !== null && (angleDiff(last, next) < MIN_STEP_DEG || now - lastAt < MIN_INTERVAL_MS))
         return;
       last = next;
       lastAt = now;
-      setHeading(Math.round(next));
+      setHeading(normalizeDeg(Math.round(next)));
     };
 
     if (Platform.OS === 'web') {

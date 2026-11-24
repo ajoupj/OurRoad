@@ -4,7 +4,7 @@ import { colorAt, radius, size, space, typeRole } from '@modu/ui';
 import { DEFAULT_MAP_CENTER } from '@modu/ui/map';
 import { AppText, Button } from '@modu/ui/native';
 import * as Location from 'expo-location';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -54,6 +54,7 @@ function distanceText(p: Place, speech: boolean): string | null {
 }
 
 export default function SearchScreen() {
+  const screenFocused = useIsFocused();
   const params = useLocalSearchParams<{
     field?: string;
     label?: string;
@@ -89,7 +90,6 @@ export default function SearchScreen() {
   const hereLat = here.kind === 'ok' ? Math.round(here.lat * 1000) / 1000 : null;
   const hereLng = here.kind === 'ok' ? Math.round(here.lng * 1000) / 1000 : null;
   const { items: favorites } = useFavorites();
-  const seq = useRef(0);
   const announcedFor = useRef<string | null>(null);
   const active = shouldSearch(q);
   const subway =
@@ -125,8 +125,8 @@ export default function SearchScreen() {
   }, [field]);
 
   useEffect(() => {
-    if (!active) return undefined;
-    const my = ++seq.current;
+    if (!screenFocused || !active) return undefined;
+    const controller = new AbortController();
     const origin = tripStore.getState().origin;
     const near =
       origin?.kind === 'place' && hasTripCoordinates(origin)
@@ -136,9 +136,9 @@ export default function SearchScreen() {
           : undefined;
     const timer = setTimeout(() => {
       setState({ kind: 'loading' });
-      searchPlaces(q, near).then(
+      searchPlaces(q, near, undefined, controller.signal).then(
         ({ items, offline }) => {
-          if (my !== seq.current) return;
+          if (controller.signal.aborted) return;
           const places = items.filter(
             (item) => !railMatches.some((station) => station.name === item.name),
           );
@@ -152,7 +152,7 @@ export default function SearchScreen() {
           announce(offline && count ? `${t('search.offline.results')}. ${result}` : result);
         },
         () => {
-          if (my !== seq.current) return;
+          if (controller.signal.aborted) return;
           setState({ kind: 'error', q });
           announce(
             railMatches.length
@@ -164,9 +164,9 @@ export default function SearchScreen() {
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
-      if (seq.current === my) seq.current += 1;
+      controller.abort();
     };
-  }, [q, active, hereLat, hereLng, railMatches]);
+  }, [q, active, hereLat, hereLng, railMatches, screenFocused]);
 
   const choose = async (point: TripPoint & { address: string; lat: number; lng: number }) => {
     voice.clear();

@@ -8,10 +8,38 @@ import {
 } from './place-voice.types.ts';
 
 type Phase = 'starting' | 'recording' | 'processing' | 'closed';
+const KOREAN_LOCALE = 'ko-KR';
+const INSTALLED_LOCALES_TIMEOUT_MS = 1_000;
+const LATE_FINAL_GRACE_MS = 350;
 const RESULT_TIMEOUT_MS = 8_000;
 let active: PlaceVoiceSession | undefined;
 
-export function startSystemPlaceVoice(callbacks: PlaceVoiceCallbacks): PlaceVoiceSession {
+export async function hasInstalledKoreanSpeech(): Promise<boolean> {
+  const engine = ExpoSpeechRecognitionModule;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    if (!engine.supportsOnDeviceRecognition()) return false;
+    return await Promise.race([
+      engine
+        .getSupportedLocales({})
+        .then(({ installedLocales }) =>
+          installedLocales.some((locale) => /^(?:ko|ko[-_]kr)$/i.test(locale)),
+        ),
+      new Promise<boolean>((resolve) => {
+        timeout = setTimeout(() => resolve(false), INSTALLED_LOCALES_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export function startSystemPlaceVoice(
+  callbacks: PlaceVoiceCallbacks,
+  onDevice = false,
+): PlaceVoiceSession {
   active?.cancel();
   const engine = ExpoSpeechRecognitionModule;
   const subscriptions: { remove(): void }[] = [];
@@ -81,7 +109,7 @@ export function startSystemPlaceVoice(callbacks: PlaceVoiceCallbacks): PlaceVoic
         engine.addListener('audioend', process),
         engine.addListener('result', ({ results, isFinal }) => {
           if (!isFinal) return;
-          const text = results[0]?.transcript.trim();
+          const text = results.find(({ transcript }) => transcript.trim())?.transcript.trim();
           if (!text) fail('no-speech');
           else if (close()) callbacks.onResult(text);
         }),
@@ -90,11 +118,20 @@ export function startSystemPlaceVoice(callbacks: PlaceVoiceCallbacks): PlaceVoic
           else if (error === 'language-not-supported') fail('unavailable');
           else fail(error === 'no-speech' ? 'no-speech' : 'failed');
         }),
-        engine.addListener('end', () => fail('no-speech')),
+        engine.addListener('end', () => {
+          process();
+          clearTimeout(timer);
+          timer = setTimeout(() => fail('no-speech'), LATE_FINAL_GRACE_MS);
+        }),
       );
       started = true;
-      timer = setTimeout(() => fail('failed'), 30_000);
-      engine.start({ lang: 'ko-KR', continuous: false, interimResults: false });
+      timer = setTimeout(() => fail('failed'), onDevice ? 6_000 : 30_000);
+      engine.start({
+        lang: KOREAN_LOCALE,
+        continuous: false,
+        interimResults: false,
+        ...(onDevice ? { requiresOnDeviceRecognition: true } : {}),
+      });
     } catch {
       fail('failed');
     }

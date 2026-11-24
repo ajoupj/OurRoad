@@ -169,6 +169,7 @@ export interface MapFollowCamera {
   insetBottom: number;
   recenterKey?: number;
   allowPan?: boolean;
+  cameraHeading?: number;
 }
 
 export type MapCommand =

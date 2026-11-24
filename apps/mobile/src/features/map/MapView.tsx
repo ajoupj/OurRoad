@@ -398,8 +398,10 @@ export function MapView(props: MapViewProps) {
       });
   }, [readyBoot, centerRequest, hasFit, preserveCamera, send]);
 
+  const headingFollowsCamera = renderer === 'native' && followGuidance && Boolean(trackedMarker);
+  const cameraHeading = headingFollowsCamera ? heading : null;
   useEffect(() => {
-    if (readyBoot !== null && followGuidance) {
+    if (readyBoot !== null && focused && followGuidance) {
       send({
         type: 'setFollowCamera',
         camera: {
@@ -408,11 +410,13 @@ export function MapView(props: MapViewProps) {
           insetBottom: overlayInsetBottom,
           recenterKey,
           allowPan: reportDragStart,
+          ...(cameraHeading !== null ? { cameraHeading } : {}),
         },
       });
     }
   }, [
     readyBoot,
+    focused,
     followGuidance,
     lat,
     lng,
@@ -420,6 +424,7 @@ export function MapView(props: MapViewProps) {
     overlayInsetBottom,
     recenterKey,
     reportDragStart,
+    cameraHeading,
     send,
   ]);
 
@@ -437,10 +442,11 @@ export function MapView(props: MapViewProps) {
 
   const headingSent = useRef(false);
   useEffect(() => {
-    if (readyBoot === null || (heading === null && !headingSent.current)) return;
+    if (readyBoot === null || !focused || (heading === null && !headingSent.current)) return;
     headingSent.current = true;
+    if (headingFollowsCamera) return;
     send({ type: 'setHeading', heading });
-  }, [readyBoot, heading, send]);
+  }, [readyBoot, focused, heading, headingFollowsCamera, send]);
 
   const onMessage = useCallback(
     (event: MapEvent) => {

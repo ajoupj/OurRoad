@@ -167,7 +167,8 @@ function search(
   }
 
   const path = shortestIndexedPath(graph.nodeCount + 2, source, target, (node, visit) => {
-    for (const arc of arcs.get(node) ?? []) visit(arc.target, arc.cost, arc.id);
+    const virtual = arcs.get(node);
+    if (virtual) for (const arc of virtual) visit(arc.target, arc.cost, arc.id);
     if (node >= graph.nodeCount) return;
     for (let edge = graph.firstOutgoing(node); edge !== -1; edge = graph.nextOutgoing(edge)) {
       if (allowed(edge)) visit(graph.edgeTo(edge), costOf(edge), edge);
@@ -220,6 +221,19 @@ function isDistinct(a: Candidate, b: Candidate): boolean {
   return shared < Math.min(a.distance, b.distance) * MAX_ALTERNATIVE_OVERLAP;
 }
 
+function penalizeDirection(
+  graph: OfflineWalkingGraph,
+  penalties: Float64Array,
+  from: number,
+  to: number,
+): void {
+  for (let edge = graph.firstOutgoing(from); edge !== -1; edge = graph.nextOutgoing(edge)) {
+    if (graph.edgeTo(edge) === to) {
+      penalties[edge] = (penalties[edge] || 1) * ALTERNATIVE_PENALTY;
+    }
+  }
+}
+
 function alternativePaths(
   graph: OfflineWalkingGraph,
   first: Path,
@@ -228,7 +242,7 @@ function alternativePaths(
   allowed: (edge: number) => boolean,
   count: number,
 ): Path[] {
-  const penalties = new Map<number, number>();
+  let penalties: Float64Array | undefined;
   const candidates: Candidate[] = [];
   let path: Path | null = first;
   // The online rule engine also tries up to four searches per requested route.
@@ -239,16 +253,21 @@ function alternativePaths(
       candidates.push(candidate);
       if (candidates.length === count) break;
     }
-    for (const key of candidate.lengths.keys()) {
-      penalties.set(key, (penalties.get(key) ?? 1) * ALTERNATIVE_PENALTY);
-    }
     if (i + 1 < count * 4) {
+      const factors = (penalties ??= new Float64Array(graph.edgeCount));
+      // Penalize both directions once for each segment used by the latest path.
+      for (const key of candidate.lengths.keys()) {
+        const from = Math.floor(key / graph.nodeCount);
+        const to = key % graph.nodeCount;
+        penalizeDirection(graph, factors, from, to);
+        if (from !== to) penalizeDirection(graph, factors, to, from);
+      }
       path = search(
         graph,
         origin,
         destination,
         allowed,
-        (edge) => graph.edgeLengthM(edge) * (penalties.get(segmentKey(graph, edge)) ?? 1),
+        (edge) => graph.edgeLengthM(edge) * (factors[edge] || 1),
       );
     }
   }
@@ -269,6 +288,7 @@ function constraintFilter(
   wheelchairWidth: number | undefined,
   allowUnknownWidth = wheelchairWidth === undefined,
 ) {
+  if (constraints.size === 0) return () => true;
   const enforceStairs = constraints.has('AVOID_STAIRS');
   const enforceSlope = constraints.has('AVOID_STEEP_SLOPE');
   const enforceKerb = constraints.has('AVOID_KERB');

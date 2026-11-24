@@ -20,7 +20,7 @@ const PICK = [
 ] as const;
 const KAKAO_MAP_REPOSITORY = 'https://devrepo.kakao.com/nexus/repository/kakaomap-releases/';
 const KAKAO_MAP_NATIVE_METADATA = 'life.ourroad.KAKAO_MAP_NATIVE_APP_KEY';
-const ANDROID_QA_RELEASE = 34;
+const ANDROID_QA_RELEASE = 38;
 const SEOUL_SUBWAY_METADATA = 'life.ourroad.SEOUL_SUBWAY_API_KEY';
 const SEOUL_SUBWAY_OVERLAY = 'seoulSubwayDirect';
 const SEOUL_SUBWAY_NETWORK = 'ourroad_seoul_subway_network_security';

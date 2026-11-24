@@ -3,11 +3,12 @@ import { AudioModule, requestRecordingPermissionsAsync, type AudioStream } from 
 import { AppState, Platform } from 'react-native';
 import {
   appendSpeechPcm,
+  createSpeechEndpoint,
   encodeSpeechPcm,
   hasSpeechAudio,
   PLACE_VOICE_SAMPLE_RATE,
 } from './place-voice-pcm.ts';
-import { startSystemPlaceVoice } from './place-voice-system.ts';
+import { hasInstalledKoreanSpeech, startSystemPlaceVoice } from './place-voice-system.ts';
 import {
   PLACE_VOICE_LIMIT_MS,
   type PlaceVoiceCallbacks,
@@ -26,7 +27,7 @@ const whisper =
     ? requireOptionalNativeModule<NativeWhisper>('OurRoadPlaceWhisper')
     : null;
 let requestCounter = 0;
-let active: PlaceVoiceSession | undefined;
+let activeAndroid: PlaceVoiceSession | undefined;
 
 type Phase = 'permission' | 'starting' | 'recording' | 'processing' | 'closed';
 type Capture = { stream: AudioStream; removeListeners(): void };
@@ -43,10 +44,11 @@ function disposeCapture({ stream, removeListeners }: Capture): void {
 }
 
 function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): PlaceVoiceSession {
-  active?.cancel();
   const id = `place-${Date.now()}-${++requestCounter}`;
   const samples = new Int16Array((PLACE_VOICE_LIMIT_MS * PLACE_VOICE_SAMPLE_RATE) / 1000);
+  const endpoint = createSpeechEndpoint();
   let used = 0;
+  let shouldFinish = false;
   let phase: Phase = 'permission';
   let capture: Capture | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -62,7 +64,6 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
   function close(): boolean {
     if (phase === 'closed') return false;
     phase = 'closed';
-    if (active === session) active = undefined;
     appState.remove();
     if (pending) engine.cancel(id);
     stopCapture();
@@ -77,7 +78,7 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
   async function recognize(): Promise<void> {
     try {
       const recording = samples.subarray(0, used);
-      if (!hasSpeechAudio(recording)) return fail('no-speech');
+      if (!endpoint.hasSpeech && !hasSpeechAudio(recording)) return fail('no-speech');
       const pcm = encodeSpeechPcm(recording);
       recording.fill(0);
       pending = true;
@@ -104,8 +105,11 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
       phase = 'processing';
       try {
         stopCapture();
+        // Let the recording event finish before preparing the larger Whisper bridge payload.
+        timeout = setTimeout(() => {
+          if (phase === 'processing') void recognize();
+        }, 0);
         callbacks.onProcessing();
-        void recognize();
       } catch {
         fail('failed');
       }
@@ -114,7 +118,6 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
       close();
     },
   };
-  active = session;
   const appState = AppState.addEventListener('change', (state) => {
     if (state === 'background' && phase !== 'permission') fail('failed');
   });
@@ -141,9 +144,11 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
       };
       subscriptions.push(
         stream.addListener('audioStreamBuffer', (chunk) => {
-          if (phase !== 'recording') return;
+          if (phase !== 'starting' && phase !== 'recording') return;
+          const previousUsed = used;
           used = appendSpeechPcm(samples, used, chunk);
-          if (used >= samples.length) session.finish();
+          shouldFinish = endpoint.accept(samples, previousUsed, used) || used >= samples.length;
+          if (shouldFinish && phase === 'recording') session.finish();
         }),
       );
       subscriptions.push(
@@ -158,6 +163,7 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
       phase = 'recording';
       timeout = setTimeout(session.finish, PLACE_VOICE_LIMIT_MS);
       callbacks.onRecording();
+      if (shouldFinish) session.finish();
     } catch {
       fail('failed');
     } finally {
@@ -170,16 +176,81 @@ function startWhisper(engine: NativeWhisper, callbacks: PlaceVoiceCallbacks): Pl
 
 export function startPlaceVoice(callbacks: PlaceVoiceCallbacks): PlaceVoiceSession {
   if (Platform.OS !== 'android') return startSystemPlaceVoice(callbacks);
-  if (whisper?.hasBundledModel?.()) return startWhisper(whisper, callbacks);
-  if (__DEV__) return startSystemPlaceVoice(callbacks);
-  let cancelled = false;
-  queueMicrotask(() => {
-    if (!cancelled) callbacks.onError('unavailable');
-  });
-  return {
-    finish() {},
-    cancel() {
-      cancelled = true;
+  activeAndroid?.cancel();
+  let current: PlaceVoiceSession | undefined;
+  let closed = false;
+  let recording = false;
+
+  function close(): boolean {
+    if (closed) return false;
+    closed = true;
+    if (activeAndroid === session) activeAndroid = undefined;
+    appState.remove();
+    return true;
+  }
+
+  const events: PlaceVoiceCallbacks = {
+    onRecording() {
+      if (closed) return;
+      recording = true;
+      callbacks.onRecording();
+    },
+    onProcessing() {
+      if (!closed) callbacks.onProcessing();
+    },
+    onResult(text) {
+      if (close()) callbacks.onResult(text);
+    },
+    onError(reason) {
+      if (close()) callbacks.onError(reason);
     },
   };
+
+  const session: PlaceVoiceSession = {
+    finish() {
+      if (!closed) current?.finish();
+    },
+    cancel() {
+      if (close()) current?.cancel();
+    },
+  };
+  activeAndroid = session;
+  const appState = AppState.addEventListener('change', (state) => {
+    if (state === 'background' && recording && close()) {
+      current?.cancel();
+      callbacks.onError('failed');
+    }
+  });
+
+  const bundled = whisper?.hasBundledModel?.() ? whisper : null;
+  const startBundled = () => {
+    if (bundled) current = startWhisper(bundled, events);
+    else events.onError('unavailable');
+  };
+  void hasInstalledKoreanSpeech().then((available) => {
+    if (closed) return;
+    if (AppState.currentState === 'background') {
+      events.onError('failed');
+    } else if (available) {
+      current = startSystemPlaceVoice(
+        {
+          ...events,
+          onError(reason) {
+            if (closed) return;
+            if (bundled && !recording && (reason === 'unavailable' || reason === 'failed')) {
+              startBundled();
+            } else {
+              events.onError(reason);
+            }
+          },
+        },
+        true,
+      );
+    } else if (__DEV__ && !bundled) {
+      current = startSystemPlaceVoice(events);
+    } else {
+      startBundled();
+    }
+  });
+  return session;
 }

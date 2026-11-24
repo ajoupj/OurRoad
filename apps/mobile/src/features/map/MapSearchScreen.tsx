@@ -9,7 +9,7 @@ import {
   type MapScene,
 } from '@modu/ui/map';
 import { AppText, Button, fontFamilyFor, useTextScale } from '@modu/ui/native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import {
   Keyboard,
@@ -104,6 +104,7 @@ const placeResult = (place: Place, showDistance: boolean): MapSearchResult => {
 };
 
 export function MapSearchScreen() {
+  const screenFocused = useIsFocused();
   const scale = useTextScale();
   const params = useLocalSearchParams<{ tab?: string; area?: string }>();
   const { items: favorites } = useFavorites();
@@ -161,23 +162,23 @@ export function MapSearchScreen() {
   }, []);
 
   useEffect(() => {
-    if (!active || !searchMapPlaces) return undefined;
-    let current = true;
+    if (!screenFocused || !active || !searchMapPlaces) return undefined;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      void searchPlaces(keyword, baseCenter).then(
+      void searchPlaces(keyword, baseCenter, undefined, controller.signal).then(
         (result) => {
-          if (current) setPlaces({ q: keyword, result });
+          if (!controller.signal.aborted) setPlaces({ q: keyword, result });
         },
         () => {
-          if (current) setPlaces({ q: keyword, result: { error: true } });
+          if (!controller.signal.aborted) setPlaces({ q: keyword, result: { error: true } });
         },
       );
     }, SEARCH_DEBOUNCE_MS);
     return () => {
-      current = false;
       clearTimeout(timer);
+      controller.abort();
     };
-  }, [active, attempt, baseCenter, keyword, searchMapPlaces]);
+  }, [active, attempt, baseCenter, keyword, screenFocused, searchMapPlaces]);
 
   const placeLoad = active && places?.q === keyword ? places.result : undefined;
   const matchedPlace = placeLoad && 'items' in placeLoad ? placeLoad.items[0] : undefined;
@@ -207,7 +208,8 @@ export function MapSearchScreen() {
     nearbyCenter && `${nearbyScope}${nearbyKeyword}:${nearbyCenter.lat}:${nearbyCenter.lng}`;
 
   useEffect(() => {
-    if (!nearbyCenter || !nearbyKey || tab === 'places' || tab === 'bus') return undefined;
+    if (!screenFocused || !nearbyCenter || !nearbyKey || tab === 'places' || tab === 'bus')
+      return undefined;
     const controller = new AbortController();
     const loadNearby = () => {
       const request =
@@ -217,7 +219,9 @@ export function MapSearchScreen() {
             }))
           : tab === 'stops'
             ? searchMapStops(nearbyKeyword, nearbyCenter, controller.signal, previousStopLandmark())
-            : searchMapDiscover(nearbyCenter, facilityFilter).then((items) => ({ items }));
+            : searchMapDiscover(nearbyCenter, facilityFilter, controller.signal).then((items) => ({
+                items,
+              }));
       void request.then(
         (result) => {
           if (!controller.signal.aborted) setNearby({ key: nearbyKey, result });
@@ -237,7 +241,7 @@ export function MapSearchScreen() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [attempt, facilityFilter, nearbyCenter, nearbyKey, nearbyKeyword, tab]);
+  }, [attempt, facilityFilter, nearbyCenter, nearbyKey, nearbyKeyword, screenFocused, tab]);
 
   const nearbyLoad = nearby?.key === nearbyKey ? nearby?.result : undefined;
   const landmark =

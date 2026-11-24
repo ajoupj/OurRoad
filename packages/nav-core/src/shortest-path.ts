@@ -18,6 +18,9 @@ class MinHeap {
   get size(): number {
     return this.keys.length;
   }
+  get minKey(): number {
+    return this.keys[0]!;
+  }
   push(key: number, val: number): void {
     const k = this.keys;
     const v = this.vals;
@@ -34,10 +37,9 @@ class MinHeap {
     k[i] = key;
     v[i] = val;
   }
-  pop(): [number, number] {
+  pop(): number {
     const k = this.keys;
     const v = this.vals;
-    const topK = k[0]!;
     const topV = v[0]!;
     const lastK = k.pop()!;
     const lastV = v.pop()!;
@@ -58,7 +60,7 @@ class MinHeap {
       k[i] = lastK;
       v[i] = lastV;
     }
-    return [topK, topV];
+    return topV;
   }
 }
 
@@ -92,7 +94,8 @@ export function shortestIndexedPath(
     }
   };
   while (heap.size > 0) {
-    const [d, node] = heap.pop();
+    const d = heap.minKey;
+    const node = heap.pop();
     if (done[node] || d > dist[node]!) continue;
     done[node] = 1;
     if (node === dst) break;

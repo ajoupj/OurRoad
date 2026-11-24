@@ -915,12 +915,12 @@ function StopPicker({
   );
 }
 
-function usesArrivalClock(arrival: Arrival): boolean {
-  return (
-    arrival.eta_precision === 'seconds' ||
-    (arrival.low_floor !== true &&
-      arrival.low_floor_eta_precision === 'seconds' &&
-      typeof arrival.low_floor_eta_seconds === 'number')
+function countdownSeconds(arrival: Arrival): number {
+  return Math.max(
+    arrival.eta_precision === 'seconds' ? arrival.eta_seconds : 0,
+    arrival.low_floor !== true && arrival.low_floor_eta_precision === 'seconds'
+      ? (lowFloorEta(arrival) ?? 0)
+      : 0,
   );
 }
 
@@ -934,20 +934,25 @@ const ArrivalCards = memo(function ArrivalCards({
   running: boolean;
 }) {
   const capturedAt = fetchedAt ? Date.parse(fetchedAt) : NaN;
+  const { rows, longestCountdown } = useMemo(() => {
+    const rows = arrivals.map((arrival) => ({ arrival, seconds: countdownSeconds(arrival) }));
+    return { rows, longestCountdown: Math.max(0, ...rows.map(({ seconds }) => seconds)) };
+  }, [arrivals]);
   const now = useArrivalClock(
-    running && Number.isFinite(capturedAt) && arrivals.some(usesArrivalClock),
+    running && Number.isFinite(capturedAt) && longestCountdown > 0,
     capturedAt,
+    capturedAt + longestCountdown * 1000,
   );
   const elapsed = Number.isFinite(capturedAt)
     ? Math.max(0, Math.floor((now - capturedAt) / 1000))
     : 0;
   return (
     <View style={{ gap: space['2'] }}>
-      {arrivals.map((arrival) => (
+      {rows.map(({ arrival, seconds }) => (
         <ArrivalCard
           key={JSON.stringify([arrival.route_id, arrival.stop_sequence ?? arrival.direction])}
           arrival={arrival}
-          elapsed={usesArrivalClock(arrival) ? elapsed : 0}
+          elapsed={Math.min(elapsed, seconds)}
         />
       ))}
     </View>

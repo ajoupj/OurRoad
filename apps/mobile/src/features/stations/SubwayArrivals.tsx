@@ -1,6 +1,8 @@
+import type { SubwayArrivalGroup } from '@modu/contracts';
 import { t } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
+import { memo, useMemo } from 'react';
 import { View } from 'react-native';
 import { arrivalEta } from '../bus/arrival-estimate.ts';
 import { useArrivalClock } from '../bus/useArrivalClock.ts';
@@ -27,9 +29,21 @@ export function SubwayArrivals({
   active: boolean;
   onRetry: () => void;
 }) {
-  const groups = arrivals?.groups;
-  const hasCountdown = groups?.some((group) => group.trains.some((train) => train.arrives_at));
-  const now = useArrivalClock(active && !!hasCountdown);
+  const sourceGroups = arrivals?.groups;
+  const { groups, endsAt } = useMemo(() => {
+    let endsAt = 0;
+    const groups = sourceGroups?.map((group) => ({
+      ...group,
+      trains: group.trains.slice(0, 2).map((train) => {
+        const at = train.arrives_at ? Date.parse(train.arrives_at) : NaN;
+        const arrivalTime = Number.isFinite(at) ? at : null;
+        if (arrivalTime !== null) endsAt = Math.max(endsAt, arrivalTime);
+        return { train, arrivalTime };
+      }),
+    }));
+    return { groups, endsAt };
+  }, [sourceGroups]);
+  const now = useArrivalClock(active && endsAt > 0, 0, endsAt);
 
   const statusCopy = {
     live: 'station.arrivals_empty',
@@ -77,53 +91,18 @@ export function SubwayArrivals({
                 </AppText>
               ) : null}
               {trains.length ? (
-                trains.slice(0, 2).map((train, index) => {
-                  const seconds = train.arrives_at
-                    ? Math.ceil((Date.parse(train.arrives_at) - now) / 1000)
-                    : null;
-                  const eta =
-                    seconds === null ? undefined : arrivalEta(Math.max(0, seconds), 'seconds', 0);
-                  const progress = eta?.screen ?? arrivalLocation(train.detail);
-                  const destination = [
-                    t('station.arrivals_destination', { name: train.destination }),
-                    train.express ? t('station.arrivals_express') : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-                  return (
-                    <View
-                      key={train.id}
-                      style={[
-                        {
-                          flexDirection: 'row',
-                          flexWrap: 'wrap',
-                          alignItems: 'baseline',
-                          columnGap: space['2'],
-                        },
-                        index > 0 && {
-                          paddingTop: space['1'],
-                          borderTopWidth: 1,
-                          borderTopColor: colorAt('line.card'),
-                        },
-                      ]}
-                    >
-                      <AppText variant="label" weight={600} style={{ flexShrink: 1 }}>
-                        {destination}
-                      </AppText>
-                      {progress ? (
-                        <AppText
-                          variant="label"
-                          tone={eta ? 'brand.route-ink' : 'ink.600'}
-                          weight={eta ? 700 : undefined}
-                          accessibilityLabel={eta?.speech ?? undefined}
-                          style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}
-                        >
-                          {progress}
-                        </AppText>
-                      ) : null}
-                    </View>
-                  );
-                })
+                trains.map(({ train, arrivalTime }, index) => (
+                  <SubwayTrainRow
+                    key={train.id}
+                    train={train}
+                    seconds={
+                      arrivalTime === null
+                        ? null
+                        : Math.max(0, Math.ceil((arrivalTime - now) / 1000))
+                    }
+                    divided={index > 0}
+                  />
+                ))
               ) : (
                 <AppText variant="caption" tone="ink.600">
                   {t('station.arrivals_empty')}
@@ -150,3 +129,54 @@ export function SubwayArrivals({
     </View>
   );
 }
+
+const SubwayTrainRow = memo(function SubwayTrainRow({
+  train,
+  seconds,
+  divided,
+}: {
+  train: SubwayArrivalGroup['trains'][number];
+  seconds: number | null;
+  divided: boolean;
+}) {
+  const eta = seconds === null ? undefined : arrivalEta(seconds, 'seconds', 0);
+  const progress = eta?.screen ?? arrivalLocation(train.detail);
+  const destination = [
+    t('station.arrivals_destination', { name: train.destination }),
+    train.express ? t('station.arrivals_express') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <View
+      style={[
+        {
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          alignItems: 'baseline',
+          columnGap: space['2'],
+        },
+        divided && {
+          paddingTop: space['1'],
+          borderTopWidth: 1,
+          borderTopColor: colorAt('line.card'),
+        },
+      ]}
+    >
+      <AppText variant="label" weight={600} style={{ flexShrink: 1 }}>
+        {destination}
+      </AppText>
+      {progress ? (
+        <AppText
+          variant="label"
+          tone={eta ? 'brand.route-ink' : 'ink.600'}
+          weight={eta ? 700 : undefined}
+          accessibilityLabel={eta?.speech ?? undefined}
+          style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}
+        >
+          {progress}
+        </AppText>
+      ) : null}
+    </View>
+  );
+});

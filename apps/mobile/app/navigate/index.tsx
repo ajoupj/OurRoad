@@ -3,7 +3,13 @@ import { t, tSpeech, type CopyKey } from '@modu/copy';
 import { colorAt, elevation, radius, space } from '@modu/ui';
 import type { LatLng, MapMarker, MapScene } from '@modu/ui/map';
 import { AppText, Button, ButtonRow, SwitchRow } from '@modu/ui/native';
-import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import {
+  router,
+  useFocusEffect,
+  useIsFocused,
+  useLocalSearchParams,
+  useNavigation,
+} from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -63,7 +69,7 @@ function GuidanceMap({
   mode,
   recenterKey,
   onDragStart,
-  heading,
+  headingEnabled,
   summary,
   inset,
 }: {
@@ -73,11 +79,13 @@ function GuidanceMap({
   mode: CameraMode;
   recenterKey: number;
   onDragStart: () => void;
-  heading: number | null;
+  headingEnabled: boolean;
   summary: string;
   inset: MapInset;
 }) {
   const { top, bottom } = inset;
+  const focused = useIsFocused();
+  const heading = useHeading(headingEnabled && focused);
   const overview = mode === 'overview';
   const fit = useMemo(
     () =>
@@ -294,7 +302,6 @@ export default function Navigate() {
         : undefined,
     [route, along, nextSeq, showStart],
   );
-  const heading = useHeading(route !== null && route !== undefined);
   const routePoints = useMemo(
     () => route?.geometry.coordinates.map(([lng, lat]) => ({ lat, lng })) ?? [],
     [route],
@@ -799,7 +806,7 @@ export default function Navigate() {
           mode={cameraMode}
           recenterKey={recenterKey}
           onDragStart={handleMapDrag}
-          heading={heading}
+          headingEnabled={view.phase === 'active' && !view.practice}
           summary={t(partly ? 'nav.map.a11y_partly' : 'nav.map.a11y')}
           inset={inset}
         />
