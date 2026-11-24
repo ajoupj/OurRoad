@@ -1,6 +1,6 @@
 import { t } from '@modu/copy';
-import { colorAt, elevation, radius, size, space } from '@modu/ui';
-import { AppText, useMotionDuration } from '@modu/ui/native';
+import { elevation, radius, size, space } from '@modu/ui';
+import { AppText, useColorAt, useMotionDuration } from '@modu/ui/native';
 import {
   useEffect,
   useLayoutEffect,
@@ -52,20 +52,6 @@ const WEB_DRAG = {
   touchAction: 'none',
   userSelect: 'none',
 } as unknown as ViewStyle;
-
-function disclosureStyle({ pressed }: { pressed: boolean }): ViewStyle {
-  return {
-    minHeight: size['touch-min-android-dp'],
-    minWidth: size['touch-min-android-dp'],
-    paddingHorizontal: space['3'],
-    borderRadius: radius.pill,
-    backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space['1'],
-  };
-}
 
 class SheetDrag {
   stops: number[] = [0];
@@ -250,6 +236,18 @@ export function Sheet(props: {
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }) {
+  const colorAt = useColorAt();
+  const disclosureStyle = ({ pressed }: { pressed: boolean }): ViewStyle => ({
+    minHeight: size['touch-min-android-dp'],
+    minWidth: size['touch-min-android-dp'],
+    paddingHorizontal: space['3'],
+    borderRadius: radius.pill,
+    backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space['1'],
+  });
   const {
     onExpandedChange,
     onCollapsedHeight,

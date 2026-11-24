@@ -13,7 +13,6 @@ import { AppText, Button, ButtonRow } from '@modu/ui/native';
 import { Pressable, Text, View } from 'react-native';
 import { guidanceOutput } from '../../guidance-output/index.ts';
 import { announce } from '../../platform/a11y.ts';
-import { useEnvRanking } from '../settings/server-policy.ts';
 import {
   ALL_CONSTRAINTS,
   ALL_FACILITY_INTERESTS,
@@ -397,8 +396,6 @@ function WheelchairWidth({
   );
 }
 
-const REFERENCE_ONLY: readonly PreferenceKey[] = ['HEAT_REFERENCE', 'PREFER_GREEN', 'PREFER_SHADE'];
-
 const toggle = <T extends string>(all: readonly T[], list: readonly T[], v: T, on: boolean) =>
   inOrder(all, on ? [...list, v] : list.filter((x) => x !== v));
 
@@ -409,7 +406,6 @@ export function ConditionsForm({
   value: ConditionsValue;
   onChange: (next: ConditionsValue) => void;
 }) {
-  const envRanking = useEnvRanking();
   const allOn = ALL_CONSTRAINTS.every((c) => value.constraints.includes(c));
   const [prefMaxHit, setPrefMaxHit] = useState(false);
   return (
@@ -538,7 +534,7 @@ export function ConditionsForm({
         ) : null}
         <TileGrid>
           {ALL_PREFERENCES.map((p) => {
-            const ref = !envRanking && REFERENCE_ONLY.includes(p);
+            const ref = p === 'HEAT_REFERENCE';
             return (
               <ToggleTile
                 key={p}

@@ -1,8 +1,8 @@
 import type { ManeuverType, RouteLevel } from '@modu/contracts';
 import { t, tSpeech, type CopyKey } from '@modu/copy';
-import { colorAt, elevation, radius, space } from '@modu/ui';
+import { elevation, radius, space } from '@modu/ui';
 import type { LatLng, MapMarker, MapScene } from '@modu/ui/map';
-import { AppText, Button, ButtonRow, SwitchRow } from '@modu/ui/native';
+import { AppText, Button, ButtonRow, SwitchRow, useColorAt } from '@modu/ui/native';
 import {
   router,
   useFocusEffect,
@@ -85,7 +85,7 @@ function GuidanceMap({
 }) {
   const { top, bottom } = inset;
   const focused = useIsFocused();
-  const heading = useHeading(headingEnabled && focused);
+  const heading = useHeading(headingEnabled && focused, trackedMarker?.position);
   const overview = mode === 'overview';
   const fit = useMemo(
     () =>
@@ -121,6 +121,7 @@ function GuidanceMap({
 }
 
 function PracticeTag() {
+  const colorAt = useColorAt();
   return (
     <View
       testID="nav-practice"
@@ -154,6 +155,7 @@ function BannerBox({
   accuracyM: number | null;
   level: RouteLevel | null;
 }) {
+  const colorAt = useColorAt();
   const box = {
     backgroundColor: colorAt('surface.card'),
     borderWidth: 2,
@@ -251,6 +253,7 @@ function BannerBox({
 }
 
 export default function Navigate() {
+  const colorAt = useColorAt();
   const view = useNavSession();
   const { practice: practiceParam } = useLocalSearchParams<{ practice?: string }>();
   const navigation = useNavigation();

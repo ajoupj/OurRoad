@@ -19,31 +19,48 @@ export async function fetchSubwayArrivals(
   input: SubwayArrivalsRequest,
   signal: AbortSignal,
 ): Promise<SubwayArrivalsResponse> {
+  if (signal.aborted) return SUBWAY_ARRIVALS_ERROR;
   const apiKey = nativeSubway?.getApiKey();
   if (!apiKey) return fetchSubwayArrivalsFromServer(input, signal);
 
   const query = seoulSubwayQuery(input);
   if (!query) return SUBWAY_ARRIVALS_UNAVAILABLE;
-  if (signal.aborted) return SUBWAY_ARRIVALS_ERROR;
 
   const request = new AbortController();
   const abort = () => request.abort();
   signal.addEventListener('abort', abort, { once: true });
   const timeout = setTimeout(abort, 4_000);
-  try {
+  const canceled = new Promise<never>((_, reject) => {
+    request.signal.addEventListener('abort', () => reject(new Error('subway request aborted')), {
+      once: true,
+    });
+  });
+  const receive = async () => {
     const response = await fetch(seoulSubwayArrivalUrl(apiKey, query.station), {
       credentials: 'omit',
       redirect: 'error',
       signal: request.signal,
     });
     const rows = response.ok ? parseSeoulSubwayRows(await response.json()) : null;
-    return rows
-      ? groupSeoulSubwayArrivals(rows, query.station, query.lines, Date.now())
-      : SUBWAY_ARRIVALS_ERROR;
+    return rows ? groupSeoulSubwayArrivals(rows, query.station, query.lines, Date.now()) : null;
+  };
+  try {
+    const direct = await Promise.race([receive(), canceled]);
+    if (signal.aborted) return SUBWAY_ARRIVALS_ERROR;
+    if (direct) return direct;
   } catch {
-    return SUBWAY_ARRIVALS_ERROR;
+    // A failed direct lookup can still be served by the app's API.
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', abort);
+  }
+
+  if (signal.aborted) return SUBWAY_ARRIVALS_ERROR;
+  try {
+    const response = await fetchSubwayArrivalsFromServer(input, signal);
+    // An unconfigured backup must not disable retries of the direct provider.
+    return signal.aborted || response.status === 'unconfigured' ? SUBWAY_ARRIVALS_ERROR : response;
+  } catch {
+    return SUBWAY_ARRIVALS_ERROR;
   }
 }

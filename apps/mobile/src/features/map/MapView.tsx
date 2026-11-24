@@ -16,7 +16,7 @@ import {
   type MapPress,
   type MapScene,
 } from '@modu/ui/map';
-import { AppText, useTextScale } from '@modu/ui/native';
+import { AppText, useColorMode, useTextScale } from '@modu/ui/native';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { useIsFocused } from 'expo-router';
 import {
@@ -224,6 +224,7 @@ export function MapView(props: MapViewProps) {
   const cfg = useMemo(() => config ?? mapConfig(), [config]);
   const hasWebMap = Boolean(cfg.jsKey);
   const focused = useIsFocused();
+  const colorMode = useColorMode();
   const textScale = useTextScale();
   const [attempt, setAttempt] = useState<MapAttempt>(() => ({
     renderer: preferredRenderer(hasWebMap),
@@ -231,6 +232,7 @@ export function MapView(props: MapViewProps) {
     status: initialStatus(Boolean(NativeMap) || hasWebMap),
   }));
   const { renderer, generation, status, viewport } = attempt;
+  const nativeMode = renderer === 'native' ? colorMode : undefined;
   const fixedNativeViewport = renderer === 'native' && keepScreenPositionOnResize;
   const activeGeneration = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -298,7 +300,7 @@ export function MapView(props: MapViewProps) {
       level: viewport?.level ?? MAP_LEVEL.initial,
       minLevel: MAP_LEVEL.min,
       maxLevel: MAP_LEVEL.max,
-      style: mapStyle({ textScale }),
+      style: mapStyle({ textScale, ...(nativeMode ? { mode: nativeMode } : {}) }),
       keepScreenPositionOnResize,
       reportDragStart,
       reportDragEnd,
@@ -318,6 +320,7 @@ export function MapView(props: MapViewProps) {
     initial,
     viewport,
     textScale,
+    nativeMode,
     keepScreenPositionOnResize,
     reportDragStart,
     reportDragEnd,

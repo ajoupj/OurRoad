@@ -1,7 +1,7 @@
 import { Pressable, View } from 'react-native';
-import { colorAt, radius, size, space } from '../tokens.ts';
+import { radius, size, space } from '../tokens.ts';
 import { AppText } from './AppText.tsx';
-import { useIsLargeLayout } from './scale.tsx';
+import { useColorAt, useIsLargeLayout } from './scale.tsx';
 
 export interface SwitchRowProps {
   label: string;
@@ -26,6 +26,7 @@ export function SwitchRow({
   disabled = false,
   testID,
 }: SwitchRowProps) {
+  const colorAt = useColorAt();
   const spoken = descriptionSpeech ?? description;
   const large = useIsLargeLayout();
   return (

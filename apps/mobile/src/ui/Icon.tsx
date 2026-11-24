@@ -1,5 +1,5 @@
 import createIconSet from '@expo/vector-icons/createIconSet';
-import { colorAt } from '@modu/ui';
+import { useColorAt } from '@modu/ui/native';
 import { View } from 'react-native';
 import glyphMap from '../../assets/fonts/modu-icons.json';
 import font from '../../assets/fonts/modu-icons.ttf';
@@ -17,6 +17,7 @@ export function Icon({
   size?: number;
   tone?: string;
 }) {
+  const colorAt = useColorAt();
   return (
     <View
       accessible={false}

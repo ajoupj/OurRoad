@@ -45,10 +45,13 @@ export const extras = {
     '카메라를 열지 못했어요. 다른 앱에서 카메라를 쓰고 있는지 확인한 뒤 다시 켜 주세요.',
   'bus.recognize.capture_error': '사진을 찍지 못했어요. 번호를 다시 비추고 한 번 더 눌러 주세요.',
   'bus.recognize.capture_read': '사진 찍고 번호 읽기',
+  'bus.recognize.switch_photo': '사진으로 번호 읽기',
   'bus.recognize.native_hint': '사진을 찍으면 이 기기에서 버스 번호를 읽어요.',
   'bus.recognize.live_hint': '카메라로 버스를 비추면 번호를 읽어요.',
   'bus.recognize.live_preparing': '번호 인식을 준비하고 있어요',
   'bus.recognize.live_scanning': '버스 번호를 찾고 있어요',
+  'bus.recognize.live_aim_hint':
+    '버스 번호를 찾지 못했어요. 카메라를 천천히 움직이거나 사진으로 번호를 읽어 보세요.',
   'bus.recognize.live_error': '버스 번호를 읽지 못했어요. 카메라를 다시 켜 주세요.',
   'bus.recognize.live_model_error':
     '버스 번호를 읽는 데 필요한 파일을 불러오지 못했어요. 카메라를 다시 켜 주세요.',

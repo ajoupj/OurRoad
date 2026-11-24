@@ -1,5 +1,8 @@
 import type { ClientPolicyResponse, PriorityPolicy } from './meta.ts';
 
+export const PREFERENCE_DETOUR_CAP = 0.3;
+export const TIRED_DETOUR_CAP = 0.15;
+
 export const DEFAULT_CLIENT_POLICY = {
   policy_version: '2026-11-14.1',
   flags: {

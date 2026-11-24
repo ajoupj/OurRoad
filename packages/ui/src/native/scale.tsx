@@ -1,14 +1,19 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Platform, useWindowDimensions } from 'react-native';
 import { motionDuration, type MotionName } from '../motion.ts';
 import { isLargeLayout, layoutScale, type TextScaleName } from '../text-scale.ts';
-import { colorMode, type ColorMode } from '../tokens.ts';
+import { colorAt, colorMode, type ColorMode } from '../tokens.ts';
 
 const TextScaleContext = createContext<TextScaleName>('DEFAULT');
 const ColorModeContext = createContext<ColorMode | null>(null);
 
 export const ColorModeProvider = ColorModeContext.Provider;
 export const useColorMode = (): ColorMode => useContext(ColorModeContext) ?? colorMode();
+
+export function useColorAt(): (path: string) => string {
+  const mode = useColorMode();
+  return useCallback((path) => colorAt(path, Platform.OS === 'web' ? undefined : mode), [mode]);
+}
 
 export function TextScaleProvider({
   value,

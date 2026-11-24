@@ -2,11 +2,15 @@ package expo.modules.ourroadkakaomap
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 private const val MAP_KEY_METADATA = "life.ourroad.KAKAO_MAP_NATIVE_APP_KEY"
+private const val HEADING_EVENT = "onDeviceHeading"
 
 internal fun supportsKakaoMaps(): Boolean = Build.SUPPORTED_ABIS.any {
   it == "arm64-v8a" || it == "armeabi-v7a"
@@ -21,8 +25,52 @@ internal fun kakaoMapsKey(context: Context): String? = try {
 }
 
 class OurRoadKakaoMapModule : Module() {
+  private val headingHandler = Handler(Looper.getMainLooper())
+  private var observingHeading = false
+  private var headingSensor: AndroidHeadingSensor? = null
+
+  private fun startHeading() {
+    if (!observingHeading) return
+    if (headingSensor == null) {
+      val manager = appContext.reactContext?.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        ?: return
+      headingSensor = AndroidHeadingSensor(manager, headingHandler) {
+        sendEvent(HEADING_EVENT, mapOf("heading" to it))
+      }
+    }
+    headingSensor?.start()
+  }
+
   override fun definition() = ModuleDefinition {
     Name("OurRoadKakaoMap")
+    Events(HEADING_EVENT)
+
+    OnStartObserving(HEADING_EVENT) {
+      headingHandler.post {
+        observingHeading = true
+        startHeading()
+      }
+    }
+    OnStopObserving(HEADING_EVENT) {
+      headingHandler.post {
+        observingHeading = false
+        headingSensor?.stop()
+      }
+    }
+    OnActivityEntersForeground { headingHandler.post { startHeading() } }
+    OnActivityEntersBackground { headingHandler.post { headingSensor?.stop() } }
+    OnDestroy {
+      headingHandler.post {
+        observingHeading = false
+        headingSensor?.stop()
+        headingSensor = null
+      }
+    }
+
+    Function("setHeadingReference") { lat: Double?, lng: Double? ->
+      headingHandler.post { headingSensor?.setReference(lat, lng) }
+      Unit
+    }
 
     Function("isConfigured") {
       val context = appContext.reactContext

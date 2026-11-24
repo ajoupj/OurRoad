@@ -14,6 +14,7 @@ export { fontFamilyFor, PRETENDARD_FONT_ASSETS, type FontWeight } from './fonts.
 export {
   ColorModeProvider,
   TextScaleProvider,
+  useColorAt,
   useColorMode,
   useIsLargeLayout,
   useLayoutScale,

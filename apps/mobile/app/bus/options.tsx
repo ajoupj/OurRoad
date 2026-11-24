@@ -1,9 +1,14 @@
-import type { TransitJourney, TransitPlan, TransitPlansResponse } from '@modu/contracts';
+import type {
+  ConstraintKey,
+  TransitJourney,
+  TransitPlan,
+  TransitPlansResponse,
+} from '@modu/contracts';
 import { t, tSpeech, type CopyKey } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { ApiError } from '../../src/api/client.ts';
 import {
@@ -18,7 +23,10 @@ import { PlanPreview } from '../../src/features/bus/PlanPreview.tsx';
 import { MobilityCallButton } from '../../src/features/routes/components.tsx';
 import { clock, itinerary } from '../../src/features/bus/itinerary.ts';
 import { estimateOfflineSubway } from '../../src/features/bus/offline-subway.ts';
-import { useLowFloorPlanConfirmation } from '../../src/features/bus/low-floor-plans.ts';
+import {
+  meetsLowFloorPlanConstraints,
+  useLowFloorPlanConfirmation,
+} from '../../src/features/bus/low-floor-plans.ts';
 import { RouteBadge, SegmentBar } from '../../src/features/bus/TripParts.tsx';
 import { TransitJourneyCard } from '../../src/features/bus/TransitJourneyCard.tsx';
 import { busSession, useBusSession } from '../../src/features/bus/session.ts';
@@ -52,6 +60,7 @@ type Point = { lat: number; lng: number };
 type Lookup = { key: string; origin: Point | null; bus: BusLoad; journeys: JourneyLoad };
 
 const LOADING = { kind: 'loading' } as const;
+const NO_CONSTRAINTS: readonly ConstraintKey[] = [];
 const FILTERS = [
   ['ALL', 'transit.compare.all', 'all'],
   ['BUS', 'transit.compare.bus', 'bus'],
@@ -83,13 +92,14 @@ function IconRow(props: {
 function PlanCard({
   p,
   now,
-  lowFloorConfirmedUntil,
+  lowFloorOnly,
+  onSelect,
 }: {
   p: TransitPlan;
   now: number;
-  lowFloorConfirmedUntil?: number;
+  lowFloorOnly: boolean;
+  onSelect: (plan: TransitPlan) => void;
 }) {
-  const lowFloorOnly = lowFloorConfirmedUntil !== undefined;
   const it = itinerary(p, null);
   const to = now ? clock(new Date(now + it.totalMin * 60_000)) : null;
   const tr = p.transfer;
@@ -131,11 +141,7 @@ function PlanCard({
       testID={`bus-plan-${p.plan_id}`}
       accessibilityRole="button"
       accessibilityLabel={speech}
-      onPress={() => {
-        if (lowFloorOnly && Date.now() >= lowFloorConfirmedUntil) return;
-        busSession.select(p.plan_id, lowFloorOnly);
-        router.navigate('/bus/approach');
-      }}
+      onPress={() => onSelect(p)}
       style={({ pressed }) => ({
         gap: space['2'],
         padding: space['4'],
@@ -239,9 +245,14 @@ export default function BusOptions() {
   const destLng = destination?.lng;
   const hasDestination = destLat !== undefined && destLng !== undefined;
   const routingSettings = useRoutingSettings();
-  const settings = routingSettings && withExtraConstraints(routingSettings, companion);
+  const settings = useMemo(
+    () => routingSettings && withExtraConstraints(routingSettings, companion),
+    [companion, routingSettings],
+  );
+  const constraints = settings?.constraints ?? NO_CONSTRAINTS;
   const wheelchair = wheelchairMode(settings);
   const focused = useIsFocused();
+  const currentSelection = useRef<object | null>(null);
   const [lowFloorFilter, setLowFloorFilter] = useState(false);
   const lowFloorOnly = wheelchair || lowFloorFilter;
   const screenReader = useScreenReaderEnabled();
@@ -271,11 +282,13 @@ export default function BusOptions() {
       params: filter === 'SUBWAY' ? { field, mode: 'subway' } : { field },
     });
   const setFilter = (next: TransitFilter) => {
+    if (next !== filter) currentSelection.current = null;
     setSelectedFilter({ entryFilter, filter: next });
     if (tripKey) rememberTransitFilter(tripKey, next);
   };
   const retry = () => {
     if (!tripKey) return;
+    currentSelection.current = null;
     invalidateTransitComparison(tripKey);
     setAttempt((n) => n + 1);
   };
@@ -361,7 +374,43 @@ export default function BusOptions() {
   const response = bus.kind === 'ready' ? bus.response : null;
   const showBus = filter === 'ALL' || filter === 'BUS';
   const checkLowFloor = lowFloorOnly && showBus && response?.source_mode === 'live';
-  const confirmation = useLowFloorPlanConfirmation(checkLowFloor && focused ? response : null);
+  const confirmation = useLowFloorPlanConfirmation(
+    checkLowFloor && focused ? response : null,
+    constraints,
+    `${requestKey}:${filter}`,
+  );
+  const selection = useMemo(
+    () => ({ requestKey, response, filter, lowFloorOnly, constraints, focused, confirmation }),
+    [requestKey, response, filter, lowFloorOnly, constraints, focused, confirmation],
+  );
+  useLayoutEffect(() => {
+    currentSelection.current = selection;
+    return () => {
+      currentSelection.current = null;
+    };
+  }, [selection]);
+
+  const selectPlan = (plan: TransitPlan) => {
+    if (
+      currentSelection.current !== selection ||
+      !focused ||
+      !showBus ||
+      !response?.plans.includes(plan) ||
+      busSession.getState().response !== response
+    )
+      return;
+    if (lowFloorOnly) {
+      const lease = confirmation?.plans.find((entry) => entry.plan === plan);
+      if (
+        !lease ||
+        Date.now() >= lease.expiresAt ||
+        !meetsLowFloorPlanConstraints(plan, constraints)
+      )
+        return;
+    }
+    busSession.select(plan.plan_id, lowFloorOnly);
+    router.navigate('/bus/approach');
+  };
 
   if (!hasDestination) {
     return (
@@ -380,7 +429,7 @@ export default function BusOptions() {
 
   const busPlans = lowFloorOnly
     ? (confirmation?.plans ?? [])
-    : (response?.plans.map((plan) => ({ plan, expiresAt: undefined })) ?? []);
+    : (response?.plans.map((plan) => ({ plan })) ?? []);
   const lowFloorChecking =
     checkLowFloor && response.plans.length > 0 && (confirmation?.checking ?? true);
   const mixedLowFloor = filter === 'BUS_AND_SUBWAY' && lowFloorOnly;
@@ -408,12 +457,14 @@ export default function BusOptions() {
     (lowFloorOnly || (journeys.kind !== 'loading' && !hasBusAlternative));
   const journeyError =
     showProviderStatus && journeys.kind === 'error' && ((showJourneys && !estimate) || !busError);
+  const staleBusReference = showBus && response?.no_plan_reason === 'REFERENCE_DATA_STALE';
   const busNoPlan =
-    !lowFloorOnly &&
     showBus &&
     response?.no_plan_reason &&
-    (response.no_plan_reason === 'ACCESS_ALL_VIOLATE' ||
-      (journeys.kind !== 'loading' && !hasBusAlternative));
+    (staleBusReference ||
+      (!lowFloorOnly &&
+        (response.no_plan_reason === 'ACCESS_ALL_VIOLATE' ||
+          (journeys.kind !== 'loading' && !hasBusAlternative))));
   const noMatchingJourney =
     showProviderStatus &&
     journeys.kind === 'ready' &&
@@ -510,7 +561,10 @@ export default function BusOptions() {
                 icon="wheelchair-accessibility"
                 title={t('bus.home.low_floor_only')}
                 value={lowFloorOnly}
-                onChange={setLowFloorFilter}
+                onChange={(next) => {
+                  if (next !== lowFloorFilter) currentSelection.current = null;
+                  setLowFloorFilter(next);
+                }}
               />
             </SectionCard>
           )
@@ -529,7 +583,11 @@ export default function BusOptions() {
             {showBus && bus.kind === 'loading' ? (
               <AppText>{t('bus.options.loading')}</AppText>
             ) : null}
-            {showBus && lowFloorOnly && bus.kind === 'ready' && busPlans.length === 0 ? (
+            {showBus &&
+            lowFloorOnly &&
+            !busNoPlan &&
+            bus.kind === 'ready' &&
+            busPlans.length === 0 ? (
               <AppText testID="transit-low-floor-status" accessibilityLiveRegion="polite">
                 {t(
                   lowFloorChecking
@@ -563,12 +621,13 @@ export default function BusOptions() {
               </AppText>
             ) : null}
             {showBus && bus.kind === 'ready'
-              ? busPlans.map(({ plan, expiresAt }) => (
+              ? busPlans.map(({ plan }) => (
                   <PlanCard
                     key={plan.plan_id}
                     p={plan}
                     now={bus.at}
-                    lowFloorConfirmedUntil={expiresAt}
+                    lowFloorOnly={lowFloorOnly}
+                    onSelect={selectPlan}
                   />
                 ))
               : null}
@@ -622,7 +681,7 @@ export default function BusOptions() {
             {journeyError ? (
               <AppText accessibilityRole="alert">{t('transit.compare.failed')}</AppText>
             ) : null}
-            {busError || journeyError ? (
+            {busError || journeyError || staleBusReference ? (
               <Button testID="transit-options-retry" label={t('bus.retry')} onPress={retry} />
             ) : null}
             {handoffUrl ? (

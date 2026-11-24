@@ -1,5 +1,5 @@
 import { scaledFontSize, type TextScaleName } from '../text-scale.ts';
-import { color, colorAt, colorMode, mapLine } from '../tokens.ts';
+import { color, colorAt, colorMode, mapLine, type ColorMode } from '../tokens.ts';
 
 export interface LatLng {
   lat: number;
@@ -159,9 +159,9 @@ function rgba(hex: string, alpha: number): string {
 const FONT_STACK =
   "Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
 
-export function mapStyle(opts: { textScale?: TextScaleName } = {}): MapStyle {
+export function mapStyle(opts: { textScale?: TextScaleName; mode?: ColorMode } = {}): MapStyle {
   const casing = color.route.casing;
-  const mode = colorMode();
+  const mode = opts.mode ?? colorMode();
   return {
     route: {
       color: colorAt('route.verified', mode),

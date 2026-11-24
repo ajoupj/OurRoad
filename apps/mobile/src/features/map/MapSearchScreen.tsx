@@ -266,6 +266,7 @@ export function MapSearchScreen() {
     return mapLoad.items.map((item) => ('place_id' in item ? placeResult(item, !!here) : item));
   }, [here, mapLoad, tab]);
   const results = load ? mapResults : EMPTY_RESULTS;
+  const stalePins = mapLoad !== load;
   const listedResults = useMemo(
     () => (tab === 'stops' ? results.slice(0, NEARBY_STOP_LIST_LIMIT) : results),
     [results, tab],
@@ -298,17 +299,18 @@ export function MapSearchScreen() {
         ...mapResults.map((item, index) => ({
           id: item.id,
           kind:
-            item.id === selection || (!selection && index === 0)
+            !stalePins && (item.id === selection || (!selection && index === 0))
               ? ('END' as const)
               : ('POINT' as const),
           position: { lat: item.lat, lng: item.lng },
           label: item.name,
-          interactive: true,
+          interactive: !stalePins,
+          muted: stalePins,
         })),
         ...currentLocation,
       ],
     };
-  }, [here, mapResults, selection, tab]);
+  }, [here, mapResults, selection, stalePins, tab]);
   const framing = useMemo(() => {
     const lead = listedResults[0];
     if (!lead) return undefined;

@@ -1,4 +1,4 @@
-import type { TransitPlan, TransitPlansResponse } from '@modu/contracts';
+import type { ConstraintKey, TransitPlan, TransitPlansResponse } from '@modu/contracts';
 import { useEffect, useMemo, useState } from 'react';
 import { fetchStationArrivals } from './api.ts';
 import { lowFloorEta } from './arrival-estimate.ts';
@@ -7,20 +7,42 @@ export const LOW_FLOOR_PLAN_POLL_MS = 30_000;
 export const LOW_FLOOR_ARRIVAL_MAX_AGE_MS = 45_000;
 
 type Confirmation = { plan: TransitPlan; expiresAt: number };
-type Check = { response: TransitPlansResponse };
+type Check = {
+  response: TransitPlansResponse;
+  constraints: readonly ConstraintKey[];
+  scope: string;
+};
 type Snapshot = { check: Check; plans: Confirmation[]; checking: boolean };
+
+export function meetsLowFloorPlanConstraints(
+  plan: TransitPlan,
+  constraints: readonly ConstraintKey[],
+): boolean {
+  if (plan.transfer || plan.access_status || plan.egress_status || plan.board_station.seq > 500)
+    return false;
+  return [plan.access_walk, plan.egress_walk].every(
+    (walk) =>
+      walk === null ||
+      (walk.status !== 'CONDITIONS_NOT_MET' &&
+        (constraints.length === 0 ||
+          (walk.status === 'CONDITIONS_MET' &&
+            constraints.every((constraint) =>
+              walk.constraint_checks.some(
+                (check) => check.constraint === constraint && check.result === 'CONFIRMED_OK',
+              ),
+            )))),
+  );
+}
 
 export async function confirmedLowFloorPlans(
   response: TransitPlansResponse,
   signal: AbortSignal,
   load = fetchStationArrivals,
   now = Date.now,
+  constraints: readonly ConstraintKey[] = [],
 ): Promise<Confirmation[]> {
   if (response.source_mode !== 'live') return [];
-  const direct = response.plans.filter(
-    (plan) =>
-      !plan.transfer && !plan.access_status && !plan.egress_status && plan.board_station.seq <= 500,
-  );
+  const direct = response.plans.filter((plan) => meetsLowFloorPlanConstraints(plan, constraints));
   const byStation = new Map<
     string,
     Promise<Awaited<ReturnType<typeof fetchStationArrivals>> | null>
@@ -37,24 +59,36 @@ export async function confirmedLowFloorPlans(
       const arrivals = await pending;
       if (arrivals?.status !== 'live' || arrivals.station_id !== board.station_id) return null;
       const fetchedAt = Date.parse(arrivals.fetched_at);
-      const age = now() - fetchedAt;
+      const checkedAt = now();
+      const age = checkedAt - fetchedAt;
       if (!Number.isFinite(age) || age < -15_000 || age >= LOW_FLOOR_ARRIVAL_MAX_AGE_MS)
         return null;
+      const observedAt = Math.min(fetchedAt, checkedAt);
       const walking = plan.access_walk?.duration_s ?? 0;
-      const eligible = arrivals.items.some((arrival) => {
-        if (arrival.route_id !== plan.route_id || arrival.stop_sequence !== board.seq) return false;
+      let latestDeparture = 0;
+      for (const arrival of arrivals.items) {
+        if (arrival.route_id !== plan.route_id || arrival.stop_sequence !== board.seq) continue;
         const eta = lowFloorEta(arrival);
-        return eta !== null && eta - Math.max(0, age / 1000) >= walking;
-      });
-      return eligible ? { plan, expiresAt: fetchedAt + LOW_FLOOR_ARRIVAL_MAX_AGE_MS } : null;
+        if (eta !== null)
+          latestDeparture = Math.max(latestDeparture, observedAt + (eta - walking) * 1000);
+      }
+      const expiresAt = Math.min(latestDeparture, observedAt + LOW_FLOOR_ARRIVAL_MAX_AGE_MS);
+      return expiresAt > checkedAt ? { plan, expiresAt } : null;
     }),
   );
   return signal.aborted ? [] : checks.filter((confirmation) => confirmation !== null);
 }
 
-export function useLowFloorPlanConfirmation(response: TransitPlansResponse | null) {
-  // Each period with the filter enabled gets its own check, even for a cached response.
-  const check = useMemo(() => (response ? { response } : null), [response]);
+export function useLowFloorPlanConfirmation(
+  response: TransitPlansResponse | null,
+  constraints: readonly ConstraintKey[],
+  scope: string,
+) {
+  // Revalidate cached plans each time the route or filter changes.
+  const check = useMemo(
+    () => (response ? { response, constraints, scope } : null),
+    [constraints, response, scope],
+  );
   const [snapshot, setSnapshot] = useState<Snapshot>();
 
   useEffect(() => {
@@ -76,7 +110,13 @@ export function useLowFloorPlanConfirmation(response: TransitPlansResponse | nul
       }
     };
     const refresh = async () => {
-      const result = await confirmedLowFloorPlans(check.response, request.signal);
+      const result = await confirmedLowFloorPlans(
+        check.response,
+        request.signal,
+        fetchStationArrivals,
+        Date.now,
+        check.constraints,
+      );
       if (request.signal.aborted) return;
       plans = result;
       checking = false;

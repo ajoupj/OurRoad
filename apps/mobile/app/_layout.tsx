@@ -93,7 +93,7 @@ export default function RootLayout() {
       <TextScaleProvider value={settings?.accessibility.text_scale ?? 'DEFAULT'}>
         <ColorModeProvider value={mode}>
           <StatusBar style="dark" />
-          <View key={WEB ? undefined : mode} style={{ flex: 1 }}>
+          <View style={{ flex: 1 }}>
             <WebFrame>
               <Stack
                 screenOptions={{

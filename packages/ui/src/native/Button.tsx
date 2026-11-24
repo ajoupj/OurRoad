@@ -1,7 +1,8 @@
 import { t } from '@modu/copy';
 import { ActivityIndicator, Pressable, View } from 'react-native';
-import { colorAt, radius, size, space } from '../tokens.ts';
+import { radius, size, space } from '../tokens.ts';
 import { AppText } from './AppText.tsx';
+import { useColorAt } from './scale.tsx';
 
 export interface ButtonProps {
   label: string;
@@ -22,6 +23,7 @@ export function Button({
   labelSuffix,
   testID,
 }: ButtonProps) {
+  const colorAt = useColorAt();
   const primary = variant === 'primary' || variant === 'on-brand';
   const inactive = disabled || busy;
   const tone = inactive

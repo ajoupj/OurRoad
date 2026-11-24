@@ -1,5 +1,5 @@
-import { colorAt, radius, size, space } from '@modu/ui';
-import { AppText, useLayoutScale } from '@modu/ui/native';
+import { radius, size, space } from '@modu/ui';
+import { AppText, useColorAt, useLayoutScale } from '@modu/ui/native';
 import type { Href } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, View, useWindowDimensions } from 'react-native';
@@ -30,6 +30,7 @@ export function MapSheetScreen(props: {
   testID?: string;
   expandForScreenReader?: boolean;
 }) {
+  const colorAt = useColorAt();
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();

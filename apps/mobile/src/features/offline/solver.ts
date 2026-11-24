@@ -23,7 +23,7 @@ import {
   type ManeuverSegment,
 } from '@modu/nav-core';
 import { containsOfflinePoint, OfflineEdgeFlag, type OfflineWalkingGraph } from './pack.ts';
-import { environmentForEdges } from './environment.ts';
+import { environmentForEdges, prioritizeEnvironmentRoutes } from './environment.ts';
 
 // The dated policy identifier distinguishes local responses from the online API.
 export const OFFLINE_POLICY_VERSION = '2026-11-21.0';
@@ -576,5 +576,11 @@ export function routeOfflineWalk(
     const route = assemble(graph, candidate, input, constraints, at);
     if (route) routes.push({ ...route, rank: routes.length + 1 });
   }
-  return routes.length ? { ...response, routes, no_route_reason: null } : response;
+  return routes.length
+    ? {
+        ...response,
+        routes: prioritizeEnvironmentRoutes(routes, input.preferences, input.pace === 'TIRED'),
+        no_route_reason: null,
+      }
+    : response;
 }

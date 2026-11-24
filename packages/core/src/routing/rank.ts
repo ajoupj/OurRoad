@@ -1,14 +1,14 @@
-import type { PreferenceKey } from '@modu/contracts';
+import { PREFERENCE_DETOUR_CAP, type PreferenceKey } from '@modu/contracts';
+
+export { PREFERENCE_DETOUR_CAP, TIRED_DETOUR_CAP } from '@modu/contracts';
 
 export const WALKING_SPEED_MPS = 1.0;
 export const CROSSING_DELAY_S = 20;
 export const DURATION_TIE_RATIO = 0.1;
-export const PREFERENCE_DETOUR_CAP = 0.3;
 
 export const REST_SPACING_FULL_M = 300;
 export const REST_SPACING_CAP_M = 800;
 export const TIRED_SPEED_FACTOR = 0.8;
-export const TIRED_DETOUR_CAP = 0.15;
 export const WHEELCHAIR_WIDTH_MARGIN_M = 0.3;
 
 export interface RankCandidate {
