@@ -58,6 +58,12 @@ export const route = {
     speech:
       '{name}에 전화, {phone}, 휠체어 차량 {n}대, 하루 종일 예약 받아요, 이용은 센터 심사를 받은 분만, {date} 공공데이터 기준',
   },
+  'route.mobility_call_jinju': {
+    screen: '경남 이동지원센터 전화 {phone}',
+    speech:
+      '{name}는 24시간 운영해요. 이용 전 등록이 필요해요. 진주 휠체어 차량 {n}대, {date} 공공데이터 기준',
+  },
+  'route.mobility_call_jinju_note': '24시간 운영해요. 이용 전 등록이 필요해요.',
   'route.segment.unnamed': '이름 없는 구간 {n}',
   'route.report_nearby': '확인 중인 신고가 근처에 있어요',
   'route.bubble': '{min}분',
@@ -81,7 +87,7 @@ export const route = {
   'route.failed': '경로를 찾지 못했어요. 다시 시도해 주세요',
   'route.failed_repeated': '잠시 후 다시 해 주세요',
   'route.offline.source':
-    '저장한 수원 보행망으로 찾았어요. 최근 바뀐 통행 정보는 반영되지 않을 수 있어요.',
+    '저장된 보행로 정보로 경로를 찾았어요. 최근 바뀐 통행 정보는 반영되지 않을 수 있어요.',
   'route.timeout': '경로 계산이 늦어지고 있어요. 다시 시도해 주세요',
   'route.retry': '다시 시도',
   'route.need_destination': '도착지를 먼저 골라 주세요',
@@ -97,7 +103,7 @@ export const route = {
   'route.no_route.only_unverified': '현장에서 이동 가능 여부가 확인된 길로는 이어지지 않아요',
   'route.no_route.all_violate': '설정한 조건에 맞지 않는 곳(예: 계단)이 모든 길에 있어요',
   'route.no_route.out_of_area':
-    '도보 길찾기는 수원시에서 이용할 수 있어요. 출발지와 도착지를 확인해 주세요.',
+    '이 구간은 도보 길찾기를 지원하지 않아요. 출발지와 도착지를 확인해 주세요.',
   'route.no_route.no_network': '이 근처 길 정보가 아직 없어요',
   'route.no_route.find_bus': '버스로 찾기',
   'route.no_route.change_conditions': '조건 바꾸기',

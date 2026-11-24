@@ -5,6 +5,7 @@ import {
 } from '@modu/contracts';
 import type { Pool } from '@modu/db';
 import { ArrivalFetchError, type ArrivalSource } from './gbis-client.ts';
+import { isTagoStationId, type TagoTransitSource } from './tago.ts';
 import {
   decideStatus,
   isFrozen,
@@ -56,6 +57,7 @@ type StationSnapshot = { checkedAt: number; response: TransitStationArrivalsResp
 export function createArrivalsService(deps: {
   pool: Pool;
   source: ArrivalSource | null;
+  tago?: TagoTransitSource | null;
   allowUnlistedStation?: ((stationId: string) => boolean) | undefined;
   settings: TransitSettings;
   now?: () => Date;
@@ -232,17 +234,24 @@ export function createArrivalsService(deps: {
   }
 
   async function refreshStation(stationId: string): Promise<TransitStationArrivalsResponse> {
-    if (source?.mode !== 'live' || !source.fetchStation) return unavailable(stationId);
+    const provider = isTagoStationId(stationId) ? 'tago' : 'gbis';
+    const fetchStation =
+      provider === 'tago'
+        ? deps.tago?.fetchStation
+        : source?.mode === 'live'
+          ? source.fetchStation
+          : undefined;
+    if (!fetchStation) return unavailable(stationId);
     try {
-      if (!deps.allowUnlistedStation?.(stationId)) {
+      if (provider === 'gbis' && !deps.allowUnlistedStation?.(stationId)) {
         const known = await pool.query('select 1 from core.bus_station where station_id = $1', [
           stationId,
         ]);
         if (!known.rowCount) return unavailable(stationId);
       }
-      const arrivals = await source.fetchStation(stationId, () => countCall(now()));
+      const arrivals = await fetchStation(stationId, () => countCall(now()));
       const at = now();
-      const nearQuota = (await callsToday(at)) >= settings.dailyLimit * 0.8;
+      const nearQuota = provider === 'gbis' && (await callsToday(at)) >= settings.dailyLimit * 0.8;
       const entries = { station_id: stationId, fetched_at: at.toISOString() };
       if (arrivals.length === 0) {
         return rememberStation({
@@ -260,8 +269,8 @@ export function createArrivalsService(deps: {
       });
     } catch (error) {
       const kind = error instanceof ArrivalFetchError ? error.kind : 'http';
-      if (kind === 'key') alert('ops_alert', { reason: 'gbis_key_error' });
-      if (kind === 'quota') alert('ops_alert', { reason: 'gbis_upstream_quota' });
+      if (kind === 'key') alert('ops_alert', { reason: `${provider}_key_error` });
+      if (kind === 'quota') alert('ops_alert', { reason: `${provider}_upstream_quota` });
       return rememberStation(unavailable(stationId));
     }
   }

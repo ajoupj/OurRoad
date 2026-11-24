@@ -123,14 +123,20 @@ def greenery(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--canopy", required=True, type=Path)
-    parser.add_argument("--buildings", required=True, type=Path)
-    parser.add_argument("--height-profile", required=True, type=Path)
+    parser.add_argument("--canopy", type=Path)
+    parser.add_argument("--buildings", type=Path)
+    parser.add_argument("--height-profile", type=Path)
+    parser.add_argument("--greenery-only", action="store_true", help="Encode shade as unknown")
     parser.add_argument("--landcover", type=Path, help="Manifest from existing ONNX inference")
     parser.add_argument("--worldcover", default=shade_run.WORLDCOVER_URL)
     parser.add_argument("--graph", type=Path, default=GRAPH)
     parser.add_argument("--out", type=Path, default=OUTPUT)
     args = parser.parse_args()
+    shade_inputs = (args.canopy, args.buildings, args.height_profile)
+    if args.greenery_only and any(shade_inputs):
+        parser.error("--greenery-only cannot be combined with shade inputs")
+    if not args.greenery_only and not all(shade_inputs):
+        parser.error("shade requires --canopy, --buildings, and --height-profile")
 
     graph = args.graph.read_bytes()
     coords, inverse = read_edges(graph)
@@ -148,19 +154,24 @@ def main() -> None:
     world_rates, model_rates = greenery(projected, worldcover, landcover)
     print("Computed route-near vegetation", flush=True)
 
-    canopy, _ = shade_run._read_canopy(str(args.canopy))
-    profiles = json.loads(args.height_profile.read_text(encoding="utf-8-sig"))
-    fallback = float(next(s for s in profiles["scenarios"] if s["name"] == "low")["building_height_m"])
-    rings, heights = read_buildings(args.buildings, fallback)
-    print(f"Loaded {len(rings)} building outlines", flush=True)
-    values, stats = shade_run.compute(
-        list(enumerate(projected)), canopy, rings, heights, None, (south+north)/2, (west+east)/2
-    )
-    shade_rates = np.fromiter(
-        (UNKNOWN if value is None else round(value) for value in values["SHADE_PCT"].values()),
-        dtype=np.uint8,
-        count=len(projected),
-    )
+    shade_reference = None
+    if args.greenery_only:
+        shade_rates = np.full(len(projected), UNKNOWN, dtype=np.uint8)
+    else:
+        canopy, _ = shade_run._read_canopy(str(args.canopy))
+        profiles = json.loads(args.height_profile.read_text(encoding="utf-8-sig"))
+        fallback = float(next(s for s in profiles["scenarios"] if s["name"] == "low")["building_height_m"])
+        rings, heights = read_buildings(args.buildings, fallback)
+        print(f"Loaded {len(rings)} building outlines", flush=True)
+        values, stats = shade_run.compute(
+            list(enumerate(projected)), canopy, rings, heights, None, (south+north)/2, (west+east)/2
+        )
+        shade_rates = np.fromiter(
+            (UNKNOWN if value is None else round(value) for value in values["SHADE_PCT"].values()),
+            dtype=np.uint8,
+            count=len(projected),
+        )
+        shade_reference = stats["sun"]
     data = np.column_stack([world_rates[inverse], shade_rates[inverse], model_rates[inverse]])
     header = struct.pack("<8sI32s", b"ORWENV01", len(inverse), hashlib.sha256(graph).digest())
     args.out.write_bytes(header + data.tobytes())
@@ -170,7 +181,7 @@ def main() -> None:
             "worldcover_edges": int((data[:, 0] != UNKNOWN).sum()),
             "shade_edges": int((data[:, 1] != UNKNOWN).sum()),
             "landcover_model_edges": int((data[:, 2] != UNKNOWN).sum()),
-            "shade_reference_kst": stats["sun"],
+            "shade_reference_kst": shade_reference,
             "sha256": hashlib.sha256(args.out.read_bytes()).hexdigest(),
         },
         indent=2,

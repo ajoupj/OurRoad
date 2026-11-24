@@ -1,12 +1,13 @@
 import type { ConstraintKey, NoRouteReason, PreferenceKey, WalkRoute } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
-import { colorAt, radius, space } from '@modu/ui';
-import { AppText, Button, StatusBadge } from '@modu/ui/native';
+import { colorAt, radius, size, space } from '@modu/ui';
+import type { LatLng } from '@modu/ui/map';
+import { AppText, Button, StatusBadge, useColorAt } from '@modu/ui/native';
 import { Pressable, View } from 'react-native';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { choiceTabIndex, spaceActivationKeys } from '../../ui/web-choice-keys.ts';
 import { EnvChips } from './EnvChips.tsx';
-import { callMobilityCenter, MOBILITY_CENTER } from '../region/mobility-center.ts';
+import { callMobilityCenter, mobilityCenterAt } from '../region/mobility-center.ts';
 import {
   cardSpeech,
   cautionsPhrase,
@@ -30,9 +31,15 @@ export function RouteTabs(props: {
   onChange: (tab: RouteTab) => void;
   facilitiesDisabled: boolean;
 }) {
-  const tabs: { value: RouteTab; label: string; disabled: boolean }[] = [
-    { value: 'info', label: t('route.tab.info'), disabled: false },
-    { value: 'facilities', label: t('route.tab.facilities'), disabled: props.facilitiesDisabled },
+  const colorAt = useColorAt();
+  const tabs: { value: RouteTab; label: string; icon: IconName; disabled: boolean }[] = [
+    { value: 'info', label: t('route.tab.info'), icon: 'map-marker-path', disabled: false },
+    {
+      value: 'facilities',
+      label: t('route.tab.facilities'),
+      icon: 'map-marker-outline',
+      disabled: props.facilitiesDisabled,
+    },
   ];
   return (
     <View
@@ -48,6 +55,7 @@ export function RouteTabs(props: {
     >
       {tabs.map((tab, i) => {
         const selected = tab.value === props.value;
+        const tone = selected ? 'brand.route-ink' : 'ink.600';
         return (
           <Pressable
             key={tab.value}
@@ -59,21 +67,30 @@ export function RouteTabs(props: {
             aria-disabled={tab.disabled}
             disabled={tab.disabled}
             onPress={() => props.onChange(tab.value)}
-            style={{
+            style={({ pressed }) => ({
               flex: 1,
-              minHeight: 48,
+              minWidth: 0,
+              minHeight: size['touch-min-android-dp'],
+              flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
+              gap: space['1'],
+              paddingHorizontal: space['2'],
+              paddingVertical: space['1'],
               borderRadius: radius.inner,
-              backgroundColor: colorAt(selected ? 'surface.card' : 'surface.chip'),
-              borderWidth: selected ? 1 : 0,
-              borderColor: colorAt('line.card'),
-            }}
+              backgroundColor: colorAt(
+                pressed ? 'surface.selected' : selected ? 'surface.card' : 'surface.chip',
+              ),
+              borderWidth: 1,
+              borderColor: selected ? colorAt('line.card') : 'transparent',
+            })}
           >
+            <Icon name={tab.icon} size={18} tone={tone} />
             <AppText
               variant="label"
               weight={selected ? 700 : 500}
-              tone={tab.disabled ? 'ink.600' : 'ink.900'}
+              tone={tone}
+              style={{ textAlign: 'center', flexShrink: 1, minWidth: 0 }}
             >
               {tab.label}
             </AppText>
@@ -91,11 +108,16 @@ export function RouteCard(props: {
   constraints: readonly ConstraintKey[];
   preferences?: readonly PreferenceKey[];
   today?: string;
+  compact?: boolean;
   onSelect: () => void;
   onFocus?: () => void;
 }) {
+  const colorAt = useColorAt();
   const { route: r } = props;
-  const env = props.today ? envChips(r.environment, props.preferences ?? [], props.today) : null;
+  const env =
+    props.today && !props.compact
+      ? envChips(r.environment, props.preferences ?? [], props.today)
+      : null;
   const violations = violationsPhrase(r);
   const cautions = cautionsPhrase(r);
   return (
@@ -123,6 +145,21 @@ export function RouteCard(props: {
       }}
     >
       <View
+        style={{ flexDirection: 'row', alignItems: 'baseline', gap: space['2'], flexWrap: 'wrap' }}
+      >
+        <AppText
+          variant="figure"
+          tone={props.selected ? 'brand.route-ink' : 'ink.900'}
+          testID={`route-time-${r.rank}`}
+          style={{ flexShrink: 1 }}
+        >
+          {durationPhrase(r.duration_s).screen}
+        </AppText>
+        <AppText tone="ink.600" weight={600} style={{ fontVariant: ['tabular-nums'] }}>
+          {distancePhrase(r.distance_m).screen}
+        </AppText>
+      </View>
+      <View
         style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'], flexWrap: 'wrap' }}
       >
         {r.rank === 1 ? (
@@ -133,16 +170,6 @@ export function RouteCard(props: {
           </AppText>
         )}
         <RouteTags route={r} />
-      </View>
-      <View
-        style={{ flexDirection: 'row', alignItems: 'baseline', gap: space['2'], flexWrap: 'wrap' }}
-      >
-        <AppText variant="figure" testID={`route-time-${r.rank}`}>
-          {durationPhrase(r.duration_s).screen}
-        </AppText>
-        <AppText tone="ink.600" weight={600}>
-          {distancePhrase(r.distance_m).screen}
-        </AppText>
       </View>
       {violations ? (
         <AppText
@@ -170,6 +197,7 @@ export function RouteCard(props: {
 }
 
 function RouteTags(props: { route: WalkRoute }) {
+  const colorAt = useColorAt();
   const r = props.route;
   const tags: { id: string; icon: IconName; label: string; fg: string; bg: string }[] = [];
   if (r.status === 'CONDITIONS_MET')
@@ -213,7 +241,8 @@ function RouteTags(props: { route: WalkRoute }) {
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 4,
+            gap: space['1'],
+            maxWidth: '100%',
             paddingHorizontal: space['2'],
             paddingVertical: 2,
             borderRadius: radius.pill,
@@ -221,7 +250,7 @@ function RouteTags(props: { route: WalkRoute }) {
           }}
         >
           <Icon name={g.icon} size={16} tone={g.fg} />
-          <AppText variant="label" weight={700} tone={g.fg}>
+          <AppText variant="label" weight={700} tone={g.fg} style={{ flexShrink: 1, minWidth: 0 }}>
             {g.label}
           </AppText>
         </View>
@@ -331,6 +360,7 @@ export function SegmentList(props: {
 
 export function NoRouteView(props: {
   reason: NoRouteReason;
+  origin?: LatLng | null;
   onFindBus: () => void;
   onChangeConditions: () => void;
 }) {
@@ -349,22 +379,33 @@ export function NoRouteView(props: {
           onPress={props.onChangeConditions}
         />
       ) : null}
-      <MobilityCallButton />
+      <MobilityCallButton origin={props.origin} />
     </View>
   );
 }
 
-export function MobilityCallButton(props: { testID?: string }) {
-  const m = MOBILITY_CENTER;
+export function MobilityCallButton(props: { testID?: string; origin?: LatLng | null }) {
+  const m = mobilityCenterAt(props.origin);
+  const label = m.region === 'jinju' ? 'route.mobility_call_jinju' : 'route.mobility_call';
   const p = { name: m.name, phone: m.phone, n: m.wheelchairVehicles, date: m.referenceDate };
-  return (
+  const button = (
     <Button
       testID={props.testID ?? 'mobility-call'}
       variant="secondary"
-      label={t('route.mobility_call', p)}
-      labelSuffix={tSpeech('route.mobility_call', p)}
-      onPress={callMobilityCenter}
+      label={t(label, p)}
+      labelSuffix={tSpeech(label, p)}
+      onPress={() => callMobilityCenter(m.phone)}
     />
+  );
+  return m.region === 'jinju' ? (
+    <View style={{ gap: space['1'] }}>
+      {button}
+      <AppText variant="label" tone="ink.600" aria-hidden>
+        {t('route.mobility_call_jinju_note')}
+      </AppText>
+    </View>
+  ) : (
+    button
   );
 }
 

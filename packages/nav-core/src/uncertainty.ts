@@ -21,6 +21,13 @@ export function createUncertainty(policy: NavPolicy) {
 
   const moving = () => speed > policy.moving_speed_mps;
 
+  function markUncertain(): 'entered' | null {
+    if (uncertain) return null;
+    uncertain = true;
+    streak = 0;
+    return 'entered';
+  }
+
   function onFix(fix: Fix, xy: XY): UncertaintyChange {
     const accurate = fix.accuracy_m <= loc.uncertain_accuracy_m;
     const jump =
@@ -35,10 +42,7 @@ export function createUncertainty(policy: NavPolicy) {
     if (accurate) ref = { t: fix.t, xy };
     const good = accurate && !jump;
     if (!uncertain) {
-      if (good) return null;
-      uncertain = true;
-      streak = 0;
-      return 'entered';
+      return good ? null : markUncertain();
     }
     streak = good ? streak + 1 : 0;
     const need = moving() ? loc.recover_good_fixes : 1;
@@ -53,9 +57,7 @@ export function createUncertainty(policy: NavPolicy) {
   function onTick(t: number): UncertaintyChange {
     if (uncertain || lastFixT === null) return null;
     if (moving() && t - lastFixT >= policy.no_fix_uncertain_s * 1000) {
-      uncertain = true;
-      streak = 0;
-      return 'entered';
+      return markUncertain();
     }
     return null;
   }
@@ -63,6 +65,7 @@ export function createUncertainty(policy: NavPolicy) {
   return {
     onFix,
     onTick,
+    markUncertain,
     isUncertain: () => uncertain,
   };
 }

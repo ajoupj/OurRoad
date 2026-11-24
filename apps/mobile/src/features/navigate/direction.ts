@@ -23,6 +23,7 @@ export function maneuverText(
   const h = clockFor(maneuver, clockOn);
   if (h !== null)
     return { screen: t('nav.clock', { m, h }), speech: tSpeech('nav.clock', { m, h }) };
-  const key = instructionKey as CopyKey;
+  const key =
+    maneuver === 'CROSSING' && m === 0 ? 'nav.crossing_here' : (instructionKey as CopyKey);
   return { screen: t(key, { m }), speech: tSpeech(key, { m }) };
 }

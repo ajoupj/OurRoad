@@ -1,8 +1,0 @@
-{
-  "name": "@modu/ourroad-seoul-subway",
-  "version": "0.1.0",
-  "private": true,
-  "peerDependencies": {
-    "expo": "*"
-  }
-}

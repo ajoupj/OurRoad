@@ -1,6 +1,6 @@
 import { t } from '@modu/copy';
-import { colorAt, renderedFontSize, size, typeRole } from '@modu/ui';
-import { AppText, useTextScale } from '@modu/ui/native';
+import { radius, renderedFontSize, size, typeRole } from '@modu/ui';
+import { AppText, useColorAt, useTextScale } from '@modu/ui/native';
 import { useIsFocused } from 'expo-router';
 import { Tabs } from 'expo-router/tabs';
 import { useState, type ReactNode } from 'react';
@@ -11,39 +11,46 @@ import { Icon, type IconName } from '../../src/ui/Icon.tsx';
 const TAB_ICON_HEIGHT = 30;
 const BAR_PADDING = 6;
 const TAB_BUTTON_PADDING = 5; // Expo Router pads its below-icon tab buttons by 5 on each side.
+const TAB_LABEL_INSET = 1;
 type TabTitle = 'tab.map' | 'tab.bus' | 'tab.favorites' | 'tab.settings';
+type LabelVariant = 'label' | 'caption';
 
 const icon =
-  (outline: IconName, filled: IconName) =>
+  (outline: IconName, filled: IconName, selectedSurface: string) =>
   ({ focused }: { focused: boolean }) => (
     <View
       style={{
         width: 56,
         height: TAB_ICON_HEIGHT,
-        borderRadius: 999,
+        borderRadius: radius.pill,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: focused ? colorAt('surface.selected') : 'transparent',
+        backgroundColor: focused ? selectedSurface : 'transparent',
       }}
     >
       <Icon
         name={focused ? filled : outline}
         size={24}
-        tone={focused ? 'brand.route' : 'ink.500'}
+        tone={focused ? 'brand.route-ink' : 'ink.600'}
       />
     </View>
   );
 
 const label =
-  (key: TabTitle, onHeight: (key: TabTitle, height: number) => void) =>
+  (key: TabTitle, variant: LabelVariant, onHeight: (key: TabTitle, height: number) => void) =>
   ({ focused }: { focused: boolean }) => (
     <AppText
-      variant="label"
+      variant={variant}
       scaleRole="compact"
       weight={focused ? 700 : 500}
       tone={focused ? 'brand.route-ink' : 'ink.600'}
       onLayout={({ nativeEvent }) => onHeight(key, nativeEvent.layout.height)}
-      style={{ alignSelf: 'stretch', flexShrink: 0, textAlign: 'center' }}
+      style={{
+        alignSelf: 'stretch',
+        flexShrink: 0,
+        textAlign: 'center',
+        marginHorizontal: TAB_LABEL_INSET - TAB_BUTTON_PADDING,
+      }}
     >
       {t(key)}
     </AppText>
@@ -63,9 +70,10 @@ function WebTabScreen({ children }: { children: ReactNode }) {
 }
 
 export default function TabsLayout() {
+  const colorAt = useColorAt();
   const insets = useSafeAreaInsets();
   const scale = useTextScale();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const [labelHeights, setLabelHeights] = useState<Partial<Record<TabTitle, number>>>({});
   const onLabelHeight = (key: TabTitle, height: number) => {
     const rounded = Math.ceil(height);
@@ -73,7 +81,11 @@ export default function TabsLayout() {
       current[key] === rounded ? current : { ...current, [key]: rounded },
     );
   };
-  const lineHeight = renderedFontSize(typeRole('label').line, scale, 'compact', fontScale);
+  const labelWidth = (width - insets.left - insets.right) / 4 - 2 * TAB_LABEL_INSET;
+  const labelSize = renderedFontSize(typeRole('label').size, scale, 'compact', fontScale);
+  const longestLabel = Math.max(t('tab.bus').length, t('tab.favorites').length);
+  const variant = longestLabel * labelSize > labelWidth ? 'caption' : 'label';
+  const lineHeight = renderedFontSize(typeRole(variant).line, scale, 'compact', fontScale);
   const labelHeight = Math.ceil(Math.max(lineHeight, ...Object.values(labelHeights)));
   const bar = Math.max(
     size['tab-bar'],
@@ -82,6 +94,7 @@ export default function TabsLayout() {
       2 * (BAR_PADDING + TAB_BUTTON_PADDING) +
       StyleSheet.hairlineWidth,
   );
+  const selectedSurface = colorAt('surface.selected');
   return (
     <Tabs
       backBehavior="history"
@@ -110,8 +123,8 @@ export default function TabsLayout() {
         name="map"
         options={{
           title: t('tab.map'),
-          tabBarLabel: label('tab.map', onLabelHeight),
-          tabBarIcon: icon('map-outline', 'map'),
+          tabBarLabel: label('tab.map', variant, onLabelHeight),
+          tabBarIcon: icon('map-outline', 'map', selectedSurface),
         }}
       />
       <Tabs.Screen
@@ -119,24 +132,24 @@ export default function TabsLayout() {
         options={{
           title: t('tab.bus'),
           tabBarButtonTestID: 'tab-transit',
-          tabBarLabel: label('tab.bus', onLabelHeight),
-          tabBarIcon: icon('bus', 'bus'),
+          tabBarLabel: label('tab.bus', variant, onLabelHeight),
+          tabBarIcon: icon('bus', 'bus', selectedSurface),
         }}
       />
       <Tabs.Screen
         name="favorites"
         options={{
           title: t('tab.favorites'),
-          tabBarLabel: label('tab.favorites', onLabelHeight),
-          tabBarIcon: icon('star-outline', 'star'),
+          tabBarLabel: label('tab.favorites', variant, onLabelHeight),
+          tabBarIcon: icon('star-outline', 'star', selectedSurface),
         }}
       />
       <Tabs.Screen
         name="settings"
         options={{
           title: t('tab.settings'),
-          tabBarLabel: label('tab.settings', onLabelHeight),
-          tabBarIcon: icon('cog-outline', 'cog'),
+          tabBarLabel: label('tab.settings', variant, onLabelHeight),
+          tabBarIcon: icon('cog-outline', 'cog', selectedSurface),
         }}
       />
     </Tabs>

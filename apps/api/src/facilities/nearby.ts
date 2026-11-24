@@ -7,6 +7,11 @@ import {
   type NearbyFacilityItem,
 } from '@modu/contracts';
 import { decideAccess } from '@modu/core';
+import {
+  findUnverifiedFacilitiesNearby,
+  isJinjuPoint,
+  jinjuPublicFacilities,
+} from '@modu/nav-core';
 import { ProblemError } from '../platform/problem.ts';
 import { loadRoutingArea, type Queryable } from '../routing/area.sql.ts';
 import type { RoutingPolicy } from '../routing/policy.ts';
@@ -50,6 +55,9 @@ export async function facilitiesNearby(
 ): Promise<FacilitiesNearbyResponse> {
   const [lng, lat] = req.center.coordinates;
   const area = await loadRoutingArea(db, { lat, lng }, { lat, lng });
+  if (area.kind !== 'AREA' && isJinjuPoint({ lng, lat })) {
+    return findUnverifiedFacilitiesNearby(req, jinjuPublicFacilities, policy.version);
+  }
   if (area.kind === 'OUT_OF_SERVICE_AREA') {
     throw new ProblemError('validation-failed', { detail: 'center-outside-service-area' });
   }

@@ -11,10 +11,14 @@ import { BrandTile } from '../src/ui/BrandTile.tsx';
 import { Icon, type IconName } from '../src/ui/Icon.tsx';
 import { LinkRow, SectionCard } from '../src/ui/ListRow.tsx';
 
-const MISSION: { n: string; title: CopyKey; body: CopyKey }[] = [
-  { n: '01', title: 'about.mission.routes', body: 'about.mission.routes_detail' },
-  { n: '02', title: 'landing.pillar.bus.title', body: 'landing.pillar.bus.body' },
-  { n: '03', title: 'landing.pillar.together.title', body: 'landing.pillar.together.body' },
+const MISSION: { icon: IconName; title: CopyKey; body: CopyKey }[] = [
+  { icon: 'map-marker-path', title: 'about.mission.routes', body: 'about.mission.routes_detail' },
+  { icon: 'bus', title: 'landing.pillar.bus.title', body: 'landing.pillar.bus.body' },
+  {
+    icon: 'account-multiple-plus-outline',
+    title: 'landing.pillar.together.title',
+    body: 'landing.pillar.together.body',
+  },
 ];
 
 const NAME: { glyph: CopyKey; title: CopyKey; body: CopyKey }[] = [
@@ -45,7 +49,7 @@ const PROMISES: { icon: IconName; screen: CopyKey; speech: CopyKey }[] = [
 
 function SectionHead({ children }: { children: string }) {
   return (
-    <AppText variant="label" weight={700} tone="brand.route-ink" accessibilityRole="header">
+    <AppText variant="headline" accessibilityRole="header">
       {children}
     </AppText>
   );
@@ -71,7 +75,12 @@ export default function About() {
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
           <BackButton testID="about-back" fallback="/settings" />
-          <View ref={titleRef} accessible accessibilityRole="header" style={{ flex: 1 }}>
+          <View
+            ref={titleRef}
+            accessible
+            accessibilityRole="header"
+            style={{ flex: 1, minWidth: 0 }}
+          >
             <AppText variant="headline">{t('landing.about')}</AppText>
           </View>
         </View>
@@ -79,7 +88,7 @@ export default function About() {
         <View
           testID="about-hero"
           style={{
-            borderRadius: radius.card + 8,
+            borderRadius: radius.sheet,
             backgroundColor: colorAt('brand.navy'),
             padding: space['6'],
             gap: space['3'],
@@ -133,23 +142,22 @@ export default function About() {
           <SectionHead>{t('about.mission.title')}</SectionHead>
           {MISSION.map((m, i) => (
             <View
-              key={m.n}
+              key={m.title}
               testID={`about-mission-${i + 1}`}
               accessible
               accessibilityLabel={`${t(m.title)}, ${t(m.body)}`}
               style={{
                 flexDirection: 'row',
-                gap: space['4'],
+                alignItems: 'flex-start',
+                gap: space['3'],
                 paddingTop: i === 0 ? 0 : space['3'],
                 borderTopWidth: i === 0 ? 0 : 1,
                 borderTopColor: colorAt('line.divider'),
               }}
             >
-              <AppText variant="headline" tone="brand.route" style={{ width: 28 }}>
-                {m.n}
-              </AppText>
-              <View style={{ flex: 1, gap: 2 }}>
-                <AppText variant="headline">{`${t(m.title)} `}</AppText>
+              <Icon name={m.icon} size={22} tone="brand.route-ink" />
+              <View style={{ flex: 1, minWidth: 0, gap: space['1'] }}>
+                <AppText variant="headline">{t(m.title)}</AppText>
                 <AppText tone="ink.600">{t(m.body)}</AppText>
               </View>
             </View>
@@ -174,19 +182,19 @@ export default function About() {
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
-                  gap: space['4'],
+                  gap: space['3'],
                   padding: space['4'],
                   borderTopWidth: i === 0 ? 0 : 1,
                   borderTopColor: colorAt('line.divider'),
                 }}
               >
-                <View style={{ width: 64, alignItems: 'center' }}>
+                <View style={{ minWidth: space['6'], alignItems: 'center' }}>
                   <AppText variant="title" tone="brand.route">
                     {t(n.glyph)}
                   </AppText>
                 </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <AppText variant="headline">{`${t(n.title)} `}</AppText>
+                <View style={{ flex: 1, minWidth: 0, gap: space['1'] }}>
+                  <AppText variant="headline">{t(n.title)}</AppText>
                   <AppText tone="ink.600">{t(n.body)}</AppText>
                 </View>
               </View>
@@ -216,7 +224,7 @@ export default function About() {
                 >
                   <Icon name={p.icon} size={20} tone="ink.900" />
                 </View>
-                <AppText weight={600} style={{ flex: 1 }}>
+                <AppText weight={600} style={{ flex: 1, minWidth: 0 }}>
                   {t(p.screen)}
                 </AppText>
               </View>

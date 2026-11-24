@@ -1,7 +1,7 @@
 import type { FacilityInterest } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
-import { AppText, Button, useIsLargeLayout } from '@modu/ui/native';
+import { AppText, Button, useIsLargeLayout, useTextScale } from '@modu/ui/native';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -16,7 +16,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { interestName } from '../../../src/features/facilities/present.ts';
 import { homeScene } from '../../../src/features/map/favorites-scene.ts';
+import { mapCenterParams, type Point } from '../../../src/features/map/geo.ts';
 import { useHere } from '../../../src/features/map/here.ts';
+import { clearMapPlace, useSelectedMapPlace } from '../../../src/features/map/viewport.ts';
 import { Chip as FavChip, FavoritesBar } from '../../../src/features/map/home.tsx';
 import {
   MAP_LOCATE_CLEARANCE,
@@ -27,13 +29,14 @@ import { useMapDragSheet } from '../../../src/features/map/useMapDragSheet.ts';
 import { INTEREST_ICON, INTEREST_ICON_TONE } from '../../../src/features/map/interest-icons.ts';
 import { startReport } from '../../../src/features/report/start.ts';
 import { rememberRouteOrigin } from '../../../src/features/routes/request.ts';
-import { useFavorites } from '../../../src/features/search/stores.ts';
+import { tripStore, useFavorites } from '../../../src/features/search/stores.ts';
 import { openTripPlanner } from '../../../src/features/search/trip-navigation.ts';
 import { useSettings } from '../../../src/features/settings/index.ts';
 import { announce, isScreenReaderEnabled } from '../../../src/platform/a11y.ts';
 import { Chip } from '../../../src/ui/Chip.tsx';
 import { floatSurface } from '../../../src/ui/float.ts';
 import { HorizontalStrip } from '../../../src/ui/HorizontalStrip.tsx';
+import { Icon } from '../../../src/ui/Icon.tsx';
 import { mapSearchRowStyle, RoundAction, SearchPill } from '../../../src/ui/SearchPill.tsx';
 import { Sheet } from '../../../src/ui/Sheet.tsx';
 
@@ -44,6 +47,9 @@ const MAP_TOP_CLEARANCE = 192;
 
 export default function MapHome() {
   const titleRef = useRef<ComponentRef<typeof View>>(null);
+  const mapBrowsePoint = useRef<Point | undefined>(undefined);
+  const selectedPlace = useSelectedMapPlace();
+  const locatingFromPlace = useRef<typeof selectedPlace>(undefined);
   const { settings } = useSettings();
   const { items: favorites } = useFavorites();
   const [locateAttempt, setLocateAttempt] = useState(0);
@@ -51,17 +57,42 @@ export default function MapHome() {
   const [mapAvailability, setMapAvailability] = useState<MapAvailability>('loading');
   const [showSatelliteNotice, setShowSatelliteNotice] = useState(false);
   const here = useHere(locateAttempt);
+  useEffect(() => {
+    mapBrowsePoint.current = undefined;
+  }, [selectedPlace]);
+  useEffect(() => {
+    if (here.kind === 'locating') return;
+    if (here.kind === 'ok') clearMapPlace(locatingFromPlace.current);
+    locatingFromPlace.current = undefined;
+  }, [here]);
   const large = useIsLargeLayout();
+  const textScale = useTextScale();
   const [expanded, setExpandedState] = useState(large);
   const [lowered, setLowered] = useState(false);
   const [loweredH, setLoweredH] = useState(0);
   const [sheetTargetHeight, setSheetTargetHeight] = useState(0);
-  const setExpanded = useCallback((v: boolean) => {
-    setExpandedState(v);
-    if (v) setLowered(false);
-  }, []);
+  const setExpanded = useCallback(
+    (v: boolean) => {
+      setExpandedState(v);
+      if (v) setLowered(false);
+    },
+    [setLowered],
+  );
   const [screenH, setScreenH] = useState(0);
   const { presentation, mapUncovered, onDragStart, onDragEnd } = useMapDragSheet();
+  const finishMapDrag = (point: Point) => {
+    mapBrowsePoint.current = point;
+    onDragEnd();
+  };
+  const openNearby = (focus?: FacilityInterest) => {
+    router.push({
+      pathname: '/map/list',
+      params: {
+        ...mapCenterParams(mapBrowsePoint.current ?? selectedPlace),
+        ...(focus ? { focus } : {}),
+      },
+    });
+  };
   const handleMapAvailability = useCallback(
     (availability: MapAvailability) => {
       setMapAvailability(availability);
@@ -101,13 +132,30 @@ export default function MapHome() {
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
   const meLat = fix?.lat;
   const meLng = fix?.lng;
-  const center = useMemo(
+  const location = useMemo(
     () => (meLat !== undefined && meLng !== undefined ? { lat: meLat, lng: meLng } : undefined),
     [meLat, meLng],
   );
-  const scene = useMemo(() => homeScene(favorites, center), [favorites, center]);
-  const recenterKey =
-    here.kind === 'ok'
+  const center = selectedPlace ?? location;
+  const scene = useMemo(() => {
+    const home = homeScene(favorites, location);
+    if (!selectedPlace) return home;
+    return {
+      ...home,
+      markers: [
+        ...home.markers,
+        {
+          id: 'search-place',
+          kind: 'END' as const,
+          position: selectedPlace,
+          label: selectedPlace.name,
+        },
+      ],
+    };
+  }, [favorites, location, selectedPlace]);
+  const recenterKey = selectedPlace
+    ? -selectedPlace.revision
+    : here.kind === 'ok'
       ? locateAttempt
       : here.kind === 'locating'
         ? here.previousAttempt
@@ -190,9 +238,17 @@ export default function MapHome() {
         <View style={mapSearchRowStyle}>
           <SearchPill
             testID="home-search"
-            label={t('home.search')}
-            accessibilityLabel={tSpeech('home.search')}
-            onPress={() => router.push('/search-map')}
+            label={selectedPlace?.name ?? t('home.search')}
+            accessibilityLabel={[tSpeech('home.search'), selectedPlace?.name]
+              .filter(Boolean)
+              .join(', ')}
+            wrapLabel={large || textScale === 'XLARGE'}
+            onPress={() =>
+              router.push({
+                pathname: '/search-map',
+                params: mapCenterParams(mapBrowsePoint.current ?? center),
+              })
+            }
           />
           <RoundAction
             testID="home-route"
@@ -201,6 +257,16 @@ export default function MapHome() {
             accessibilityLabel={tSpeech('home.route')}
             onPress={() => {
               if (fix) rememberRouteOrigin(fix);
+              if (selectedPlace) {
+                const { lat, lng, name } = selectedPlace;
+                tripStore.setField(
+                  'destination',
+                  { kind: 'place', lat, lng, name },
+                  {
+                    skipIfUnchanged: true,
+                  },
+                );
+              }
               openTripPlanner('routes');
             }}
           />
@@ -225,7 +291,7 @@ export default function MapHome() {
               iconTone={INTEREST_ICON_TONE[i]}
               label={interestName(i)}
               accessibilityLabel={t('home.chip.go', { name: interestName(i) })}
-              onPress={() => router.push(`/map/list?focus=${i}`)}
+              onPress={() => openNearby(i)}
             />
           ))}
           <Chip
@@ -277,19 +343,25 @@ export default function MapHome() {
               style={{
                 ...floatSurface(),
                 borderRadius: radius.card,
-                padding: space['2'],
-                gap: space['1'],
+                padding: space['3'],
+                gap: space['2'],
+                maxWidth: '100%',
               }}
             >
               {locationStatus ? (
-                <AppText
-                  testID="home-location-status"
-                  variant="caption"
-                  accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
-                  accessibilityLabel={locationSpeech ?? undefined}
-                >
-                  {locationStatus}
-                </AppText>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
+                  <Icon name="crosshairs-gps" size={18} tone="ink.600" />
+                  <AppText
+                    testID="home-location-status"
+                    variant="label"
+                    tone="ink.600"
+                    accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+                    accessibilityLabel={locationSpeech ?? undefined}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {locationStatus}
+                  </AppText>
+                </View>
               ) : null}
               {canOpenSettings ? (
                 <Button
@@ -300,13 +372,18 @@ export default function MapHome() {
                 />
               ) : null}
               {satelliteNoticeVisible ? (
-                <AppText
-                  testID="map-satellite-notice"
-                  variant="caption"
-                  accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
-                >
-                  {satelliteNotice}
-                </AppText>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
+                  <Icon name="satellite-variant" size={18} tone="ink.600" />
+                  <AppText
+                    testID="map-satellite-notice"
+                    variant="label"
+                    tone="ink.600"
+                    accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {satelliteNotice}
+                  </AppText>
+                </View>
               ) : null}
             </View>
           </View>
@@ -318,7 +395,11 @@ export default function MapHome() {
           testID="home-locate"
           sheetHeight={sheetMotion}
           busy={here.kind === 'locating'}
-          onPress={() => setLocateAttempt((n) => n + 1)}
+          onPress={() => {
+            locatingFromPlace.current = selectedPlace;
+            mapBrowsePoint.current = undefined;
+            setLocateAttempt((n) => n + 1);
+          }}
         />
       ) : null}
 
@@ -339,14 +420,14 @@ export default function MapHome() {
       >
         <FavoritesBar
           items={favorites}
-          after={
+          leadingAction={
             <FavChip
               testID="map-nearby-list"
               icon="format-list-bulleted"
               iconTone="ink.600"
               label={t('map.nearby_list')}
               speech={tSpeech('map.nearby_list')}
-              onPress={() => router.push('/map/list')}
+              onPress={() => openNearby()}
             />
           }
         />
@@ -357,11 +438,11 @@ export default function MapHome() {
         center={center}
         recenterKey={recenterKey}
         onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
+        onDragEnd={finishMapDrag}
         satellite={satellite}
         onAvailabilityChange={handleMapAvailability}
         summary={favorites.length > 0 ? t('map.a11y.home', { n: favorites.length }) : undefined}
-        onShowList={() => router.push('/map/list')}
+        onShowList={() => openNearby()}
         overlayInsetTop={Math.max(topH, MAP_TOP_CLEARANCE)}
         overlayInsetBottom={mapUncovered ? 0 : sheetTargetHeight || sheetH}
         onlineMapBottomInset={mapUncovered ? 0 : onlineMapInset}

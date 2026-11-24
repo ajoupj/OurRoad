@@ -6,6 +6,8 @@ import {
   NearbyStopsResponse,
   RouteStopsParams,
   RouteStopsResponse,
+  RouteVehiclePositionsQuery,
+  RouteVehiclePositionsResponse,
   TransitArrivalsQuery,
   TransitArrivalsResponse,
   TransitJourneyRequest,
@@ -37,10 +39,18 @@ import {
   type NearbyStopSource,
 } from './gbis-stops.ts';
 import { createKakaoJourneySource, type TransitJourneySource } from './kakao-journeys.ts';
+import {
+  createTagoTransitSource,
+  isJinjuBusArea,
+  isTagoRouteId,
+  ROUTE_VEHICLES_UNAVAILABLE,
+  type TagoTransitSource,
+} from './tago.ts';
 
 export interface TransitDeps {
   source?: ArrivalSource | null;
   nearbyStopSource?: NearbyStopSource | null;
+  tago?: TagoTransitSource | null;
   settings?: Partial<TransitSettings>;
   now?: () => Date;
   alert?: OpsAlert;
@@ -55,6 +65,7 @@ export interface TransitEnv {
   GBIS_BASE_URL?: string;
   GBIS_API_BASE_URL?: string;
   GBIS_SERVICE_KEY?: string;
+  TAGO_SERVICE_KEY?: string;
   TRANSIT_CACHE_TTL_S?: number;
   TRANSIT_POLL_AFTER_S?: number;
   TRANSIT_POLL_AFTER_SLOW_S?: number;
@@ -77,6 +88,9 @@ export function transitDepsFrom(env: TransitEnv): TransitDeps {
   return {
     source,
     nearbyStopSource: gbis ? createGbisNearbyStopSource(gbis) : null,
+    tago: env.TAGO_SERVICE_KEY
+      ? createTagoTransitSource({ serviceKey: env.TAGO_SERVICE_KEY })
+      : null,
     journeySource:
       env.TRANSIT_JOURNEY_PROVIDER === 'kakao' && env.KAKAO_REST_API_KEY
         ? createKakaoJourneySource({ restKey: env.KAKAO_REST_API_KEY })
@@ -95,6 +109,7 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
   const service = createArrivalsService({
     pool,
     source: deps.source ?? null,
+    tago: deps.tago ?? null,
     allowUnlistedStation: deps.nearbyStopSource ? isGbisStationId : undefined,
     settings: { ttlS: 10, pollAfterS: 15, slowPollAfterS: 30, dailyLimit: 1000, ...deps.settings },
     now: deps.now,
@@ -115,18 +130,22 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
     async (req) => {
       const b = req.body as NearbyStopsRequest;
       const localStops = () => plansService.nearby(b.lat, b.lng, b.radius_m);
-      if (!deps.nearbyStopSource || b.radius_m > GBIS_NEARBY_RADIUS_M) {
-        return { items: await localStops() };
-      }
+      const tago = isJinjuBusArea(b.lat, b.lng) ? deps.tago : null;
+      const nearby =
+        tago?.nearbyStops ?? (b.radius_m <= GBIS_NEARBY_RADIUS_M ? deps.nearbyStopSource : null);
+      if (!nearby) return { items: await localStops() };
 
       let items: NearbyStopsResponse['items'];
       try {
-        items = await deps.nearbyStopSource(b.lat, b.lng, b.radius_m);
+        items = await nearby(b.lat, b.lng, b.radius_m);
       } catch {
-        req.log.warn({ event: 'gbis_nearby_stops_unavailable' }, 'using stored bus stops');
+        req.log.warn(
+          { event: tago ? 'tago_nearby_stops_unavailable' : 'gbis_nearby_stops_unavailable' },
+          'using stored bus stops',
+        );
         return { items: await localStops() };
       }
-      if (!items.length) return { items };
+      if (!items.length || tago) return { items };
 
       try {
         const { rows } = await pool.query<{ station_id: string; route_count: number }>(
@@ -154,7 +173,17 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
       schema: { body: BusRoutesSearchRequest, response: { 200: BusRoutesSearchResponse } },
       onRequest: [requireDevice, rateLimit(LIMITS['API-026'])],
     },
-    async (req) => ({ items: await searchBusRoutes(pool, req.body as BusRoutesSearchRequest) }),
+    async (req) => {
+      const body = req.body as BusRoutesSearchRequest;
+      if (!isJinjuBusArea(body.lat, body.lng)) return { items: await searchBusRoutes(pool, body) };
+      if (!deps.tago) throw new ProblemError('upstream-unavailable');
+      try {
+        return { items: await deps.tago.searchRoutes(body) };
+      } catch {
+        req.log.warn({ event: 'tago_route_search_unavailable' });
+        throw new ProblemError('upstream-unavailable');
+      }
+    },
   );
 
   app.post(
@@ -199,9 +228,39 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
     },
     async (req) => {
       const { routeId } = req.params as { routeId: string };
-      const out = await plansService.routeStops(routeId);
+      if (!isTagoRouteId(routeId)) {
+        const out = await plansService.routeStops(routeId);
+        if (!out) throw new ProblemError('not-found');
+        return out;
+      }
+      if (!deps.tago) throw new ProblemError('upstream-unavailable');
+      let out: RouteStopsResponse | null;
+      try {
+        out = await deps.tago.fetchRouteStops(routeId);
+      } catch {
+        req.log.warn({ event: 'tago_route_stops_unavailable' });
+        throw new ProblemError('upstream-unavailable');
+      }
       if (!out) throw new ProblemError('not-found');
       return out;
+    },
+  );
+
+  app.get(
+    '/v1/transit/routes/:routeId/vehicles',
+    {
+      schema: {
+        params: RouteStopsParams,
+        querystring: RouteVehiclePositionsQuery,
+        response: { 200: RouteVehiclePositionsResponse },
+      },
+      onRequest: [requireDevice, rateLimit(LIMITS['API-029'])],
+    },
+    async (req) => {
+      const { routeId } = req.params as { routeId: string };
+      if (!deps.tago || !isTagoRouteId(routeId)) return ROUTE_VEHICLES_UNAVAILABLE;
+      const { route_no: routeNo } = req.query as { route_no?: string };
+      return deps.tago.fetchRouteVehiclePositions(routeId, routeNo);
     },
   );
 

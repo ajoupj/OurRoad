@@ -111,9 +111,11 @@ export function startBusWatch(
       view = { watch: step.next, last: res, receivedAt: now() };
       publish(step.events);
     } catch {
+      if (stopped) return;
       const step = busWatchTimeout(view.watch, now(), pollAfterS);
+      const stateChanged = step.next.state !== view.watch.state;
       view = { ...view, watch: step.next };
-      if (step.events.length) publish(step.events);
+      if (stateChanged || step.events.length > 0) publish(step.events);
     } finally {
       inFlight = false;
       schedule(pollAfterS * 1000);

@@ -4,7 +4,7 @@ import { colorAt, radius, space } from '@modu/ui';
 import { AppText } from '@modu/ui/native';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { apiBaseUrl } from '../../src/api/client.ts';
+import { api } from '../../src/api/client.ts';
 import { InfoBox, Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
 import { DataSourceCredits } from '../../src/features/settings/DataSourceCredits.tsx';
 import { Icon } from '../../src/ui/Icon.tsx';
@@ -34,22 +34,18 @@ export default function DataSources() {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let alive = true;
-    fetch(`${apiBaseUrl()}/v1/meta/data-sources`, { headers: { accept: 'application/json' } })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j) => {
-        if (alive) setData(MetaDataSourcesResponse.parse(j));
-      })
+    const controller = new AbortController();
+    api
+      .getPublic('/v1/meta/data-sources', MetaDataSourcesResponse, controller.signal)
+      .then(setData)
       .catch(() => {
-        if (alive) setFailed(true);
+        if (!controller.signal.aborted) setFailed(true);
       });
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, []);
 
   const card = {
-    gap: space['1'],
+    gap: space['2'],
     padding: space['4'],
     borderRadius: radius.card,
     borderWidth: 1,
@@ -75,17 +71,21 @@ export default function DataSources() {
           {t('settings.sources.server.title')}
         </AppText>
         {failed ? (
-          <AppText testID="sources-error" accessibilityRole="alert">
+          <AppText testID="sources-error" accessibilityRole="alert" tone="status.danger">
             {t('settings.sources.server.error')}
           </AppText>
         ) : !data ? (
-          <AppText>{t('settings.sources.loading')}</AppText>
+          <AppText accessibilityLiveRegion="polite" tone="ink.600">
+            {t('settings.sources.loading')}
+          </AppText>
         ) : (
           <>
             <View testID="sources-list" style={{ gap: space['2'] }}>
               {data.sources.some(isDemo) ? (
                 <View style={card} testID="source-demo">
-                  <AppText variant="label">{t('settings.sources.demo_name')}</AppText>
+                  <AppText variant="headline" accessibilityRole="header">
+                    {t('settings.sources.demo_name')}
+                  </AppText>
                   <AppText tone="ink.600">{t('settings.sources.demo_note')}</AppText>
                 </View>
               ) : null}
@@ -93,46 +93,43 @@ export default function DataSources() {
                 .filter((s) => !isDemo(s))
                 .map((s) => (
                   <View key={s.key} style={card} testID={`source-${s.key}`}>
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'flex-start',
-                        justifyContent: 'space-between',
-                        gap: space['2'],
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <AppText variant="headline" style={{ flexShrink: 1 }}>
-                        {s.name}
-                      </AppText>
-                      <View
-                        style={{
-                          paddingHorizontal: space['2'],
-                          paddingVertical: 2,
-                          borderRadius: radius.pill,
-                          backgroundColor: colorAt('surface.sunken'),
-                        }}
-                      >
-                        <AppText variant="label" weight={600}>
-                          {s.fetched_at
-                            ? t(
-                                isEnv(s)
-                                  ? 'settings.sources.processed'
-                                  : 'settings.sources.updated',
-                                {
-                                  date: day(s.fetched_at),
-                                },
-                              )
-                            : t('settings.sources.never')}
-                        </AppText>
-                      </View>
-                    </View>
+                    <AppText variant="headline" accessibilityRole="header">
+                      {s.name}
+                    </AppText>
                     <AppText variant="label" tone="ink.600">
-                      {`${s.provider}, ${s.used_for.map(usedLabel).join(', ')}`}
+                      {[s.provider, ...s.used_for.map(usedLabel)].join(', ')}
                     </AppText>
                     <AppText variant="label" tone="ink.600">
                       {t('settings.sources.license', { license: s.license })}
                     </AppText>
+                    <View
+                      style={{
+                        alignSelf: 'flex-start',
+                        maxWidth: '100%',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: space['2'],
+                        paddingHorizontal: space['2'],
+                        paddingVertical: space['1'],
+                        borderRadius: radius.inner,
+                        backgroundColor: colorAt('surface.sunken'),
+                      }}
+                    >
+                      <Icon name="calendar-today" size={16} tone="ink.600" />
+                      <AppText
+                        variant="label"
+                        weight={600}
+                        tone="ink.600"
+                        style={{ minWidth: 0, flexShrink: 1, fontVariant: ['tabular-nums'] }}
+                      >
+                        {s.fetched_at
+                          ? t(
+                              isEnv(s) ? 'settings.sources.processed' : 'settings.sources.updated',
+                              { date: day(s.fetched_at) },
+                            )
+                          : t('settings.sources.never')}
+                      </AppText>
+                    </View>
                     {s.stale ? (
                       <AppText testID={`source-${s.key}-stale`} tone="ink.600">
                         {t('settings.sources.stale')}
@@ -141,7 +138,7 @@ export default function DataSources() {
                   </View>
                 ))}
             </View>
-            <AppText variant="label" accessibilityRole="header">
+            <AppText variant="headline" accessibilityRole="header">
               {t('settings.sources.satellite')}
             </AppText>
             {data.satellite.length === 0 ? (
@@ -158,7 +155,7 @@ export default function DataSources() {
                 </AppText>
               ))
             )}
-            <AppText variant="label" accessibilityRole="header">
+            <AppText variant="headline" accessibilityRole="header">
               {t('settings.sources.processing')}
             </AppText>
             {data.processors.map((p) => {

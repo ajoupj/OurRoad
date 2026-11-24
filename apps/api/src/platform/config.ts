@@ -39,6 +39,7 @@ const Env = z.object({
   GBIS_BASE_URL: z.url().optional(),
   GBIS_API_BASE_URL: z.url().default('https://apis.data.go.kr/6410000'),
   GBIS_SERVICE_KEY: z.string().min(1).optional(),
+  TAGO_SERVICE_KEY: z.string().trim().min(1).optional(),
   SEOUL_SUBWAY_API_KEY: z.string().trim().min(1).optional(),
   TRANSIT_CACHE_TTL_S: z.coerce.number().int().min(1).max(600).default(10),
   TRANSIT_POLL_AFTER_S: z.coerce.number().int().min(5).max(600).default(15),

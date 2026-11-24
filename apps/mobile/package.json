@@ -22,7 +22,7 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "bundle:check": "expo export --platform android --output-dir dist/bundle-check",
-    "web:build": "expo export --clear --platform web --output-dir dist/web"
+    "web:build": "node ../../infra/scripts/vercel-build-web.mts --export-only"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
@@ -79,9 +79,6 @@
   },
   "jest": {
     "preset": "jest-expo",
-    "setupFiles": [
-      "<rootDir>/test/setup.ts"
-    ],
     "testMatch": [
       "<rootDir>/test/**/*.test.tsx"
     ],

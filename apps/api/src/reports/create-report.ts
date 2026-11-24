@@ -6,6 +6,7 @@ import {
   ReportCreatedResponse,
 } from '@modu/contracts';
 import type { Pool } from '@modu/db';
+import type { PoolClient } from 'pg';
 import { ulid } from '../platform/ids.ts';
 import { ProblemError } from '../platform/problem.ts';
 import type { ReportsDeps } from './deps.ts';
@@ -94,9 +95,11 @@ export async function createReport(
   const stagingKey = `staging/${reportPublicId}.jpg`;
   await deps.store.put(deps.buckets.quarantine, stagingKey, clean.jpeg, 'image/jpeg');
 
-  const client = await pool.connect();
+  let transactionClient: PoolClient | undefined;
   let committed = false;
   try {
+    const client = await pool.connect();
+    transactionClient = client;
     await client.query('begin');
     await client.query(`select pg_advisory_xact_lock(hashtext('report-device'), $1::int)`, [
       deviceId,
@@ -202,10 +205,11 @@ export async function createReport(
     committed = true;
     return { status: 201, body };
   } catch (err) {
-    if (!committed) await client.query('rollback').catch(() => undefined);
+    if (transactionClient && !committed)
+      await transactionClient.query('rollback').catch(() => undefined);
     throw err;
   } finally {
-    client.release();
+    transactionClient?.release();
     if (!committed)
       await deps.store.delete(deps.buckets.quarantine, stagingKey).catch(() => undefined);
   }

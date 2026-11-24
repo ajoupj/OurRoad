@@ -1,3 +1,5 @@
+import { containsPolygon } from '@modu/nav-core';
+
 const MAGIC = 'ORWALK01';
 const HEADER_BYTES = 20;
 const NODE_BYTES = 8;
@@ -23,27 +25,6 @@ export const OfflineEdgeFlag = {
   signal: 6,
   tactile: 8,
 } as const;
-
-function containsRing(ring: Ring, lng: number, lat: number): boolean {
-  let inside = false;
-  for (let i = 1; i < ring.length; i++) {
-    const [aLng, aLat] = ring[i - 1]!;
-    const [bLng, bLat] = ring[i]!;
-    const cross = (lng - aLng) * (bLat - aLat) - (lat - aLat) * (bLng - aLng);
-    if (
-      Math.abs(cross) < 1e-12 &&
-      lng >= Math.min(aLng, bLng) &&
-      lng <= Math.max(aLng, bLng) &&
-      lat >= Math.min(aLat, bLat) &&
-      lat <= Math.max(aLat, bLat)
-    )
-      return true;
-    if (aLat > lat !== bLat > lat && lng < aLng + ((bLng - aLng) * (lat - aLat)) / (bLat - aLat)) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
 
 function areaPolygons(bytes: Uint8Array): Polygon[] {
   // The pack spec writes a numeric, ASCII GeoJSON geometry without properties.
@@ -134,10 +115,7 @@ export class OfflineWalkingGraph {
       lng <= maxLng &&
       lat >= minLat &&
       lat <= maxLat &&
-      this.area.some(
-        ([outer, ...holes]) =>
-          containsRing(outer!, lng, lat) && !holes.some((hole) => containsRing(hole, lng, lat)),
-      )
+      this.area.some((polygon) => containsPolygon(polygon, { lng, lat }))
     );
   }
 

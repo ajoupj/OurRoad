@@ -5,6 +5,16 @@ export interface Point {
   lng: number;
 }
 
+export function mapCenterFromParams(lat?: string, lng?: string): Point | undefined {
+  if (typeof lat !== 'string' || typeof lng !== 'string' || !lat.trim() || !lng.trim()) return;
+  const point = { lat: Number(lat), lng: Number(lng) };
+  if (Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180) return point;
+}
+
+export function mapCenterParams(point?: Point): { centerLat?: string; centerLng?: string } {
+  return point ? { centerLat: String(point.lat), centerLng: String(point.lng) } : {};
+}
+
 const R = 6_371_000;
 const rad = (d: number) => (d * Math.PI) / 180;
 

@@ -2155,6 +2155,96 @@
         }
       }
     },
+    "/v1/transit/routes/{routeId}/vehicles": {
+      "get": {
+        "operationId": "getV1TransitRoutesRouteIdVehicles",
+        "summary": "버스 노선의 실시간 차량 위치",
+        "x-api-id": "API-029",
+        "security": [
+          {
+            "DeviceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "routeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,40}$"
+            }
+          },
+          {
+            "name": "route_no",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,14}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "차량 위치",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "요청 ID(req_<ULID>)"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteVehiclePositionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "problem+json: device-token-invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "problem+json: validation-failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "problem+json: rate-limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "초"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/transit/arrivals": {
       "get": {
         "operationId": "getV1TransitArrivals",
@@ -13885,6 +13975,148 @@
           "shape"
         ],
         "additionalProperties": false
+      },
+      "RouteVehiclePositionsResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "poll_after_s": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "status": {
+                "type": "string",
+                "const": "live"
+              },
+              "fetched_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "vehicles": {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lat": {
+                      "type": "number",
+                      "minimum": -90,
+                      "maximum": 90
+                    },
+                    "lng": {
+                      "type": "number",
+                      "minimum": -180,
+                      "maximum": 180
+                    },
+                    "observed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "low_floor": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "direction": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "lat",
+                    "lng",
+                    "observed_at",
+                    "low_floor",
+                    "direction"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "poll_after_s",
+              "status",
+              "fetched_at",
+              "vehicles"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "poll_after_s": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "status": {
+                "type": "string",
+                "const": "none"
+              },
+              "fetched_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "vehicles": {
+                "type": "array",
+                "prefixItems": [],
+                "items": false,
+                "maxItems": 0
+              }
+            },
+            "required": [
+              "poll_after_s",
+              "status",
+              "fetched_at",
+              "vehicles"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "poll_after_s": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "status": {
+                "type": "string",
+                "const": "unavailable"
+              },
+              "fetched_at": {
+                "type": "null"
+              },
+              "vehicles": {
+                "type": "array",
+                "prefixItems": [],
+                "items": false,
+                "maxItems": 0
+              }
+            },
+            "required": [
+              "poll_after_s",
+              "status",
+              "fetched_at",
+              "vehicles"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "TransitArrivalsResponse": {
         "type": "object",

@@ -67,15 +67,16 @@ export function prioritizeEnvironmentRoutes(
 ): WalkRoute[] {
   const green = preferences.includes('PREFER_GREEN');
   const shade = preferences.includes('PREFER_SHADE');
-  const baseline = routes[0]?.environment;
-  if (routes.length < 2 || !baseline || (!green && !shade)) return routes;
+  const fewCrossings = preferences.includes('PREFER_FEW_CROSSINGS');
+  const baseline = routes[0];
+  if (!baseline || routes.length < 2 || (!green && !shade && !fewCrossings)) return routes;
 
-  const score = (env: WalkRoute['environment']) => {
+  const environmentScore = (env: WalkRoute['environment']) => {
     if (
       !env ||
       (green &&
         (env.green_cover_percent === undefined ||
-          env.green_cover_source !== baseline.green_cover_source)) ||
+          env.green_cover_source !== baseline.environment?.green_cover_source)) ||
       (shade && (env.shade_percent === null || env.shade_percent === undefined))
     ) {
       return null;
@@ -83,15 +84,24 @@ export function prioritizeEnvironmentRoutes(
     return (green ? (env.green_cover_percent ?? 0) : 0) + (shade ? (env.shade_percent ?? 0) : 0);
   };
 
-  const baselineScore = score(baseline);
-  if (baselineScore === null) return routes;
+  const baselineEnvironmentScore = green || shade ? environmentScore(baseline.environment) : null;
+  if (baselineEnvironmentScore === null && !fewCrossings) return routes;
+
+  const score = (route: WalkRoute) => {
+    const environment = baselineEnvironmentScore === null ? 0 : environmentScore(route.environment);
+    if (environment === null) return null;
+    if (!fewCrossings) return environment;
+    const crossings = route.maneuvers.filter((maneuver) => maneuver.type === 'CROSSING').length;
+    return environment + 100 / (1 + crossings);
+  };
+  const baselineScore = score(baseline)!;
   const fastest = Math.min(...routes.map((route) => route.duration_s));
   const detourCap = tired ? TIRED_DETOUR_CAP : PREFERENCE_DETOUR_CAP;
   let preferred: WalkRoute | null = null;
   let bestScore = baselineScore;
   for (const route of routes.slice(1)) {
     if (route.duration_s > fastest * (1 + detourCap)) continue;
-    const candidateScore = score(route.environment);
+    const candidateScore = score(route);
     if (
       candidateScore !== null &&
       (candidateScore > bestScore ||
@@ -101,11 +111,15 @@ export function prioritizeEnvironmentRoutes(
       bestScore = candidateScore;
     }
   }
-  if (!preferred?.environment) return routes;
-  const recommended = {
-    ...preferred,
-    environment: { ...preferred.environment, ranking_applied: true },
-  };
+  if (!preferred) return routes;
+  const preferredEnvironment = preferred.environment;
+  const improvedEnvironment =
+    baselineEnvironmentScore !== null &&
+    (environmentScore(preferredEnvironment) ?? 0) > baselineEnvironmentScore;
+  const recommended =
+    improvedEnvironment && preferredEnvironment
+      ? { ...preferred, environment: { ...preferredEnvironment, ranking_applied: true } }
+      : preferred;
   return [recommended, ...routes.filter((route) => route !== preferred)].map((route, index) => ({
     ...route,
     rank: index + 1,

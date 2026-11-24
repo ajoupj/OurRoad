@@ -7,18 +7,16 @@ import {
   recognizeBusTextInPhoto,
   releaseNativeVision,
 } from '../vision/native.ts';
-import { busNumbersIn } from './bus-number.ts';
+import { busNumbersIn, type BusPhotoReader } from './bus-number.ts';
 
-export interface BusPhotoReader {
-  read(photoUri: string): Promise<string[]>;
-  dispose?(): void;
-}
+export type { BusPhotoReader } from './bus-number.ts';
 
 export interface BusReaderHostProps {
   onReader(reader: BusPhotoReader): void;
 }
 
 const nativeBusPhotoReader: BusPhotoReader = {
+  detectsBusRegion: true,
   async read(uri) {
     return busRoutes(await recognizeBusPhoto(uri));
   },
@@ -28,6 +26,7 @@ const nativeBusPhotoReader: BusPhotoReader = {
 };
 
 const busTextReader: BusPhotoReader = {
+  detectsBusRegion: false,
   async read(uri) {
     return busNumbersIn(await recognizeBusTextInPhoto(uri));
   },

@@ -63,6 +63,8 @@ export const guidance = {
     speech: '{m}미터 앞 횡단보도를 건너세요',
   },
 
+  'nav.crossing_here': '횡단보도 구간이에요',
+
   'nav.title': '길 안내',
   'nav.map.next_point': '다음 안내 지점',
   'nav.map.destination': '도착',
@@ -123,7 +125,7 @@ export const guidance = {
   },
   'nav.offline_local': {
     screen: '오프라인 경로',
-    speech: '저장한 수원 보행망으로 안내해요.',
+    speech: '저장된 보행로 정보를 바탕으로 안내해요.',
   },
   'nav.background_denied': {
     screen: '화면 켜 두기',

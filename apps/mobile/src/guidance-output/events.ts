@@ -62,6 +62,7 @@ export interface EventText {
 
 function copyKey(event: GuidanceEvent): CopyKey {
   if (event.type === 'EVT-UNCERTAIN' && event.crossing) return 'nav.uncertain_crossing';
+  if (event.type === 'EVT-CROSSING' && event.distanceM === 0) return 'nav.crossing_here';
   if (event.type === 'EVT-BUS-APPROACH' && event.lowFloor) return 'bus.approach_low_floor';
   if ((event.type === 'EVT-TURN-LEFT' || event.type === 'EVT-TURN-RIGHT') && event.clock)
     return 'nav.clock';

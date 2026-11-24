@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { Alert, View } from 'react-native';
 import { AccessibilityForm, conditionsSummary } from '../../src/features/onboarding/forms.tsx';
 import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
+import { levelName } from '../../src/features/routes/level.ts';
 import { tripStore } from '../../src/features/search/stores.ts';
 import {
   addToday,
@@ -41,6 +42,7 @@ export default function SettingsTab() {
   const todayOn = todayActive(settings, day);
   const todayUseful = todayOn || TODAY_CONSTRAINTS.some((c) => !settings.constraints.includes(c));
   const tiredOn = tiredActive(settings, day);
+  const routeLevel = routeLevelOf(settings);
 
   const resetAll = () =>
     Alert.alert(t('settings.reset.confirm_title'), t('settings.reset.confirm_body'), [
@@ -64,10 +66,10 @@ export default function SettingsTab() {
           testID="edit-conditions"
           icon="wheelchair-accessibility"
           title={t('settings.section.conditions')}
+          detail={t('route.level.summary', { level: levelName(routeLevel) })}
           speech={conditionsSummary({
             constraints: settings.constraints,
             preferences: settings.preferences,
-            route_level: routeLevelOf(settings),
           })}
           onPress={() => router.push('/onboarding/conditions?mode=edit')}
         />
@@ -76,7 +78,6 @@ export default function SettingsTab() {
             testID="toggle-today"
             icon="calendar-today"
             iconTone="coral"
-            quiet
             title={t('today.title')}
             detail={t('today.detail')}
             value={todayOn}
@@ -91,7 +92,6 @@ export default function SettingsTab() {
           testID="toggle-tired"
           icon="battery-low"
           iconTone="coral"
-          quiet
           title={t('tired.title')}
           detail={t('tired.detail')}
           value={tiredOn}
@@ -106,7 +106,7 @@ export default function SettingsTab() {
           icon="map-marker-star-outline"
           iconTone="teal"
           title={t('settings.section.facilities')}
-          speech={t('settings.facilities.summary', { n: settings.facility_interests.length })}
+          detail={t('settings.facilities.summary', { n: settings.facility_interests.length })}
           onPress={() => router.push('/onboarding/facilities?mode=edit')}
         />
       </SectionCard>

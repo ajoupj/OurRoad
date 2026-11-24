@@ -44,8 +44,8 @@ const lowFloor = (v: unknown): boolean | null => {
 function toArrivals(item: Record<string, unknown>): ArrivalObs[] {
   const arrivals: ArrivalObs[] = [];
   for (const n of [1, 2]) {
-    const predict = num(item[`predictTime${n}`]);
-    const remaining = num(item[`locationNo${n}`]);
+    const predict = validEstimate(item[`predictTime${n}`]);
+    const remaining = validEstimate(item[`locationNo${n}`]);
     if (predict === null && remaining === null) continue;
     const plate = item[`plateNo${n}`];
     arrivals.push({
@@ -230,10 +230,20 @@ export function createGbisArrivalSource(opts: {
           !routeId ||
           !/^[A-Za-z0-9_-]{1,40}$/.test(routeId) ||
           !routeNo ||
-          (itemStation && itemStation !== stationId) ||
-          !first
+          (itemStation && itemStation !== stationId)
         ) {
           invalidPrediction = true;
+          continue;
+        }
+        if (!first) {
+          invalidPrediction ||= [1, 2].some((order) =>
+            [item[`predictTime${order}`], item[`predictTimeSec${order}`]].some(
+              (value) =>
+                value !== null &&
+                value !== undefined &&
+                (typeof value !== 'string' || value.trim() !== ''),
+            ),
+          );
           continue;
         }
         const key = JSON.stringify([routeId, seq && seq > 0 ? seq : direction]);

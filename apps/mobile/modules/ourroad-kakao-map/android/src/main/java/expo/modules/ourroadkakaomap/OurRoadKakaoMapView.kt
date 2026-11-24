@@ -615,6 +615,7 @@ class OurRoadKakaoMapView(context: Context, appContext: AppContext) : ExpoView(c
     val view = sdkView ?: return
     sdkView = null
     map = null
+    overlays?.clearLiveBusLabels()
     overlays = null
     lastKnownCenter = null
     padding = Insets()

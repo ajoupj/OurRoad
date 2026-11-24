@@ -7,9 +7,12 @@ coverage/
 .expo/
 .next/
 apps/mobile/dist/
+apps/mobile/modules/ourroad-vision/android/.qa-models/
 apps/mobile/assets/offline/suwon-gbis-bus-stops.json
 apps/mobile/assets/offline/suwon-offline-manifest.json
 apps/mobile/assets/offline/suwon-places.json
+apps/mobile/assets/offline/jinju-offline-manifest.json
+apps/mobile/assets/offline/jinju-places.json
 next-env.d.ts
 expo-env.d.ts
 packages/db/migrations/meta/

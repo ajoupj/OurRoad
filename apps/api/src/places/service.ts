@@ -6,6 +6,7 @@ import {
   type ReverseGeocodeResponse,
 } from '@modu/contracts';
 import type { Pool } from '@modu/db';
+import { isJinjuPoint } from '@modu/nav-core';
 import { withTimeout, type LatLng, type PlaceProvider } from './provider.ts';
 import { distanceM } from './providers/mock.ts';
 import { hasNameMatch, mergeRetry, rankPlaces, retryQuery } from './rank.ts';
@@ -64,8 +65,8 @@ export function createPlaceService(opts: PlaceServiceOptions) {
       points.map((p) => p.lng),
       points.map((p) => p.lat),
     ]);
-    const out = points.map(() => false);
-    for (const r of rows) out[r.i - 1] = r.inside;
+    const out = points.map(isJinjuPoint);
+    for (const r of rows) if (r.inside) out[r.i - 1] = true;
     return out;
   }
 
@@ -85,12 +86,16 @@ export function createPlaceService(opts: PlaceServiceOptions) {
 
     async search(input: { q: string; near?: LatLng; limit: number }): Promise<PlaceSearchResponse> {
       const q = normalizePlaceQuery(input.q);
-      const bias = input.near ?? (await regionAnchor());
-      const key = `${q}|${input.near ? gridKey(input.near) : `r${gridKey(bias)}`}`;
+      const { near } = input;
+      const bias = near ?? (await regionAnchor());
+      const key = `${q}|${near ? gridKey(near) : `r${gridKey(bias)}`}`;
       const hit = cache.get(key);
       if (hit && now() - hit.at < ttl) {
+        const items = hit.items.slice(0, input.limit);
         return {
-          items: hit.items.slice(0, input.limit),
+          items: near
+            ? items.map((place) => ({ ...place, distance_m: Math.round(distanceM(near, place)) }))
+            : items,
           provider: opts.provider.name,
           cached: true,
         };
@@ -120,7 +125,7 @@ export function createPlaceService(opts: PlaceServiceOptions) {
             lng: p.lng,
             category: p.category,
             in_service_area: inside[rank] ?? false,
-            distance_m: input.near ? Math.round(distanceM(input.near, p)) : null,
+            distance_m: near ? Math.round(distanceM(near, p)) : null,
           },
         }))
         .slice(0, PLACE_LIMIT_MAX)

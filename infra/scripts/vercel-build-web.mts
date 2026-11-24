@@ -8,12 +8,15 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MOBILE = join(ROOT, 'apps/mobile');
+const WEB_DIST = join(MOBILE, 'dist/web');
+const require = createRequire(import.meta.url);
 
 export const DEFAULT_WEB_API = 'https://api.ourroad.life';
 export const DEFAULT_DASHBOARD = 'https://admin.ourroad.life';
@@ -88,6 +91,22 @@ export interface WebOutput {
   api: string;
 }
 
+function exportCitizenWeb(api?: string): void {
+  const cli = require.resolve('expo/bin/cli', { paths: [MOBILE] });
+  const args = [cli, 'export', '--clear', '--platform', 'web', '--output-dir', 'dist/web'];
+  const result = spawnSync(process.execPath, args, {
+    cwd: MOBILE,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      OURROAD_EXPO_WEB_EXPORT: '1',
+      ...(api ? { EXPO_PUBLIC_API_BASE_URL: api } : {}),
+    },
+  });
+  if (result.status !== 0)
+    throw new Error(`expo export 실패${result.error ? ` (${result.error.message})` : ''}`);
+}
+
 export function buildWebOutput({
   api = DEFAULT_WEB_API,
   dashboard = DEFAULT_DASHBOARD,
@@ -97,35 +116,15 @@ export function buildWebOutput({
     throw new Error(`API 주소는 출처만(예: ${DEFAULT_WEB_API})`);
   if (!/^https:\/\/[^/\s]+$/.test(dashboard))
     throw new Error(`대시보드 주소는 https 출처만(예: ${DEFAULT_DASHBOARD})`);
-  const dist = join(MOBILE, 'dist/web');
-  rmSync(dist, { recursive: true, force: true });
-  const args = [
-    'exec',
-    'expo',
-    'export',
-    '--clear',
-    '--platform',
-    'web',
-    '--output-dir',
-    'dist/web',
-  ];
-  const opts = {
-    cwd: MOBILE,
-    stdio: 'inherit' as const,
-    env: { ...process.env, EXPO_PUBLIC_API_BASE_URL: api },
-  };
-  const r =
-    process.platform === 'win32'
-      ? spawnSync(`pnpm ${args.join(' ')}`, { ...opts, shell: true })
-      : spawnSync('pnpm', args, opts);
-  if (r.status !== 0) throw new Error(`expo export 실패${r.error ? ` (${r.error.message})` : ''}`);
-  const built = walk(dist);
+  rmSync(WEB_DIST, { recursive: true, force: true });
+  exportCitizenWeb(api);
+  const built = walk(WEB_DIST);
   const forbidden = built.filter((f) =>
-    /(^|\/)\.env|\.(pem|key|crt|map)$/.test(toPosix(relative(dist, f))),
+    /(^|\/)\.env|\.(pem|key|crt|map)$/.test(toPosix(relative(WEB_DIST, f))),
   );
   if (forbidden.length > 0)
     throw new Error(
-      `출력에 올리면 안 되는 파일: ${forbidden.map((f) => toPosix(relative(dist, f))).join(', ')}`,
+      `출력에 올리면 안 되는 파일: ${forbidden.map((f) => toPosix(relative(WEB_DIST, f))).join(', ')}`,
     );
   const envFile = join(ROOT, '.env');
   const env = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
@@ -140,7 +139,7 @@ export function buildWebOutput({
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
-  cpSync(dist, join(outDir, 'static'), { recursive: true });
+  cpSync(WEB_DIST, join(outDir, 'static'), { recursive: true });
   writeFileSync(
     join(outDir, 'config.json'),
     `${JSON.stringify({ version: 3, routes: webRoutes(dashboard) }, null, 2)}\n`,
@@ -149,17 +148,21 @@ export function buildWebOutput({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const arg = (flag: string) => {
-    const i = process.argv.indexOf(flag);
-    return i > 0 ? process.argv[i + 1] : undefined;
-  };
-  const out = arg('--out');
-  const r = buildWebOutput({
-    api: arg('--api') ?? DEFAULT_WEB_API,
-    dashboard: arg('--dashboard') ?? DEFAULT_DASHBOARD,
-    ...(out ? { outDir: resolve(out) } : {}),
-  });
-  console.log(
-    `Vercel 웹 출력: ${relative(ROOT, r.outDir)} — 파일 ${r.files}개, API ${r.api}, 비밀 섞임 없음`,
-  );
+  if (process.argv.includes('--export-only')) {
+    exportCitizenWeb();
+  } else {
+    const arg = (flag: string) => {
+      const i = process.argv.indexOf(flag);
+      return i > 0 ? process.argv[i + 1] : undefined;
+    };
+    const out = arg('--out');
+    const r = buildWebOutput({
+      api: arg('--api') ?? DEFAULT_WEB_API,
+      dashboard: arg('--dashboard') ?? DEFAULT_DASHBOARD,
+      ...(out ? { outDir: resolve(out) } : {}),
+    });
+    console.log(
+      `Vercel 웹 출력: ${relative(ROOT, r.outDir)} — 파일 ${r.files}개, API ${r.api}, 비밀 섞임 없음`,
+    );
+  }
 }

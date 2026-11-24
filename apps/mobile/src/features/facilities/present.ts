@@ -55,8 +55,10 @@ function thin(g: WalkRoute['geometry']): FacilitiesAlongRouteRequest['route']['g
   return { type: 'LineString', coordinates: out };
 }
 
-export const typeName = (item: Pick<RouteFacilityItem, 'type'>) =>
-  t(`fac.type.${item.type}` as CopyKey);
+export const typeName = (item: Pick<RouteFacilityItem, 'type' | 'source_label_key'>) =>
+  item.source_label_key === 'fac.source.jinju_bf'
+    ? t('fac.type.bf_certified')
+    : t(`fac.type.${item.type}` as CopyKey);
 
 export const interestName = (i: FacilityInterest) => t(`fac.interest.${i}` as CopyKey);
 

@@ -1,6 +1,6 @@
 import { t } from '@modu/copy';
 import { elevation, radius, size, space } from '@modu/ui';
-import { AppText, useColorAt, useMotionDuration } from '@modu/ui/native';
+import { AppText, useColorAt, useLayoutScale, useMotionDuration } from '@modu/ui/native';
 import {
   useEffect,
   useLayoutEffect,
@@ -237,10 +237,13 @@ export function Sheet(props: {
   testID?: string;
 }) {
   const colorAt = useColorAt();
+  const compactActions = useLayoutScale() >= 1.4;
+  const actionText = compactActions ? 'caption' : 'label';
+  const actionIconSize = compactActions ? 16 : 24;
   const disclosureStyle = ({ pressed }: { pressed: boolean }): ViewStyle => ({
     minHeight: size['touch-min-android-dp'],
     minWidth: size['touch-min-android-dp'],
-    paddingHorizontal: space['3'],
+    paddingHorizontal: compactActions ? space['2'] : space['3'],
     borderRadius: radius.pill,
     backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
     flexDirection: 'row',
@@ -492,14 +495,16 @@ export function Sheet(props: {
             paddingLeft: space['5'],
             paddingRight: space['3'],
             flexDirection: 'row',
+            flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
+            columnGap: space['1'],
           }}
         >
           <AppText variant="headline" accessibilityRole="header" style={{ flexShrink: 1 }}>
             {props.title}
           </AppText>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
             {canLower && canExpand && !expanded && !lowered ? (
               <Pressable
                 testID={props.testID ? `${props.testID}-lower` : undefined}
@@ -513,10 +518,10 @@ export function Sheet(props: {
                 }}
                 style={disclosureStyle}
               >
-                <AppText variant="label" scaleRole="compact" tone="ink.600">
+                <AppText variant={actionText} scaleRole="compact" tone="ink.600">
                   {t('sheet.lower')}
                 </AppText>
-                <Icon name="chevron-double-down" tone="ink.600" />
+                <Icon name="chevron-double-down" size={actionIconSize} tone="ink.600" />
               </Pressable>
             ) : null}
             {canLower || (canExpand && (props.showExpandToggle !== false || clippedPreview)) ? (
@@ -538,7 +543,7 @@ export function Sheet(props: {
                 }}
                 style={disclosureStyle}
               >
-                <AppText variant="label" scaleRole="compact" tone="ink.600">
+                <AppText variant={actionText} scaleRole="compact" tone="ink.600">
                   {toggleText}
                 </AppText>
                 <Icon
@@ -549,6 +554,7 @@ export function Sheet(props: {
                         ? 'chevron-down'
                         : 'chevron-up'
                   }
+                  size={actionIconSize}
                   tone="ink.600"
                 />
               </Pressable>

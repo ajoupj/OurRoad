@@ -43,6 +43,7 @@ export interface MapMarker {
   label: string;
   muted?: boolean;
   interactive?: boolean;
+  liveBus?: { color?: string | null };
 }
 
 export type VulnLevel = 'VERY_HIGH' | 'HIGH' | 'CAUTION' | 'GOOD' | 'NO_DATA';

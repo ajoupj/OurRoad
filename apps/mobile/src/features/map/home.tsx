@@ -23,11 +23,18 @@ export function goToFavorite(f: Favorite, mode: 'walk' | 'bus' = 'walk'): void {
   router.push(mode === 'bus' ? '/bus/options?filter=bus' : '/routes');
 }
 
-export function FavoritesBar({ items, after }: { items: Favorite[]; after?: ReactNode }) {
+export function FavoritesBar({
+  items,
+  leadingAction,
+}: {
+  items: Favorite[];
+  leadingAction?: ReactNode;
+}) {
   const hasHome = items.some((f) => f.label === 'HOME');
   const hasWork = items.some((f) => f.label === 'WORK');
   return (
     <HorizontalStrip testID="map-favorites" label={t('map.favorites')} paddingVertical={space['1']}>
+      {leadingAction}
       {items.map((f) => (
         <Chip
           key={f.id}
@@ -56,7 +63,6 @@ export function FavoritesBar({ items, after }: { items: Favorite[]; after?: Reac
           onPress={() => router.push('/search?field=favorite&label=WORK')}
         />
       ) : null}
-      {after}
     </HorizontalStrip>
   );
 }

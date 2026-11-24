@@ -1,5 +1,6 @@
 package expo.modules.ourroadkakaomap
 
+import android.animation.ValueAnimator
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,6 +12,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.LruCache
@@ -37,6 +39,8 @@ private val GEOMETRY_KEYS = listOf("routes", "unverified", "blocked", "hot", "se
 private val SCENE_LABEL_KEYS = listOf("markers", "dots")
 private val SCENE_KEYS = (GEOMETRY_KEYS + SCENE_LABEL_KEYS).distinct()
 private const val MAP_LEVEL_OFFSET = 20
+private const val LIVE_BUS_MOVE_MS = 250
+private val BUS_PAINT = Regex("^#[0-9a-fA-F]{6}$")
 
 internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONObject?) {
   private val geometry = KakaoGeometry(map)
@@ -46,6 +50,7 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
   private var sceneKeys = emptyMap<String, String>()
   private val sceneLabels = mutableListOf<Label>()
   private val sceneBeams = mutableListOf<Label>()
+  private val liveBusLabels = mutableMapOf<String, LiveBusLabel>()
   private val hazardLabels = mutableMapOf<Hazard, Label>()
   private var routeLabelsPresent = false
   private var hazardZoom = -1
@@ -62,12 +67,15 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
   }
 
   private data class Hazard(val position: LatLng, val kind: String, val onRoute: Boolean)
+  private data class LiveBusLabel(val label: Label, val text: String, val color: Int?, var position: LatLng)
 
   fun setStyle(next: JSONObject?) {
     style = next
     icons.evictAll()
     geometry.render(scene, style)
     renderSceneLabels()
+    clearLiveBusLabels()
+    renderLiveBuses(scene.optJSONArray("markers").objects().filter(::isLiveBus))
     hazardLabels.values.forEach(Label::remove)
     hazardLabels.clear()
     hazardZoom = -1
@@ -79,7 +87,10 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
   fun setScene(next: JSONObject) {
     scene = next
     val previous = sceneKeys
-    sceneKeys = SCENE_KEYS.associateWith { next.optJSONArray(it)?.toString().orEmpty() }
+    val (liveBusMarkers, otherMarkers) = next.optJSONArray("markers").objects().partition(::isLiveBus)
+    sceneKeys = SCENE_KEYS.associateWith {
+      if (it == "markers") otherMarkers.joinToString("\u001f") else next.optJSONArray(it)?.toString().orEmpty()
+    }
     if (GEOMETRY_KEYS.any { previous[it] != sceneKeys[it] }) geometry.render(next, style)
     val hadRouteLabels = routeLabelsPresent
     val routesChanged = previous["routes"] != sceneKeys["routes"]
@@ -89,6 +100,7 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     if (SCENE_LABEL_KEYS.any { previous[it] != sceneKeys[it] } ||
       (routesChanged && (hadRouteLabels || routeLabelsPresent))
     ) renderSceneLabels()
+    renderLiveBuses(liveBusMarkers)
     if (previous["blocked"] != sceneKeys["blocked"]) updateHazards()
   }
 
@@ -161,7 +173,48 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       val position = dot.optJSONObject("position")?.coordinate() ?: continue
       label(position, dotIcon(dot.optString("kind")), 6)?.let(sceneLabels::add)
     }
-    for (marker in scene.optJSONArray("markers").objects()) renderMarker(marker)
+    for (marker in scene.optJSONArray("markers").objects()) {
+      if (!isLiveBus(marker)) renderMarker(marker)
+    }
+  }
+
+  private fun isLiveBus(marker: JSONObject): Boolean =
+    marker.optString("kind") == "BUS" && marker.optJSONObject("liveBus") != null
+
+  private fun renderLiveBuses(markers: List<JSONObject>) {
+    if (markers.isEmpty()) {
+      clearLiveBusLabels()
+      return
+    }
+    val visible = mutableSetOf<String>()
+    val animate = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled()
+    for (marker in markers) {
+      val position = marker.optJSONObject("position")?.coordinate() ?: continue
+      val id = marker.optString("id")
+      if (id.isEmpty() || !visible.add(id)) continue
+      val text = marker.optString("label")
+      val color = marker.optJSONObject("liveBus")?.optString("color")
+        ?.takeIf(BUS_PAINT::matches)?.let(Color::parseColor)
+      val previous = liveBusLabels[id]
+      if (previous != null && previous.text == text && previous.color == color) {
+        if (previous.position != position) {
+          if (animate) previous.label.moveTo(position, LIVE_BUS_MOVE_MS)
+          else previous.label.moveTo(position)
+          previous.position = position
+        }
+      } else {
+        liveBusLabels.remove(id)?.label?.remove()
+        label(position, chip(text, "plain", false, liveBus = true, busPaint = color), 10)?.let {
+          liveBusLabels[id] = LiveBusLabel(it, text, color, position)
+        }
+      }
+    }
+    for (id in liveBusLabels.keys - visible) liveBusLabels.remove(id)?.label?.remove()
+  }
+
+  fun clearLiveBusLabels() {
+    liveBusLabels.values.forEach { it.label.remove() }
+    liveBusLabels.clear()
   }
 
   private fun updateHazards() {
@@ -260,8 +313,8 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     }
   }
 
-  private fun chip(text: String, tone: String, interactive: Boolean): LabelStyle =
-    icon("chip:$tone:$interactive:$text", anchor = 1f) {
+  private fun chip(text: String, tone: String, interactive: Boolean, liveBus: Boolean = false, busPaint: Int? = null): LabelStyle =
+    icon("chip:$tone:$interactive:$liveBus:$busPaint:$text", anchor = if (liveBus) 0.5f else 1f) {
       val colors = style?.optJSONObject("label")
       val ink = colors.color("ink", 0xff1a2230.toInt())
       val surface = colors.color("surface", Color.WHITE)
@@ -285,9 +338,10 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
         textAlign = Paint.Align.CENTER
       }
       val display = TextUtils.ellipsize(text, textPaint, 220f, TextUtils.TruncateAt.END).toString()
-      val width = maxOf(if (interactive) 44f else 24f, textPaint.measureText(display) + 24f)
+      val leading = if (liveBus) 22f else 0f
+      val width = maxOf(if (interactive) 44f else 24f, textPaint.measureText(display) + 24f + leading)
       val height = maxOf(if (interactive) 44f else 30f, textPaint.textSize * 1.3f + 10f)
-      bitmap(width, height + 6f) { canvas, paint ->
+      bitmap(width, height + if (liveBus) 0f else 6f) { canvas, paint ->
         val rect = RectF(1f, 1f, width - 1, height - 1)
         val radius = height / 2
         paint.color = if (tone == "muted") withAlpha(fill, 204) else fill
@@ -297,9 +351,32 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
         paint.color = edge
         if (tone == "muted") paint.pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
         canvas.drawRoundRect(rect, radius, radius, paint)
-        canvas.drawText(display, width / 2, textBaseline(textPaint, height / 2), textPaint)
+        if (liveBus) drawBusSilhouette(canvas, paint, 10f, (height - 18f) / 2, ink, surface, busPaint ?: ink)
+        canvas.drawText(display, (width + leading) / 2, textBaseline(textPaint, height / 2), textPaint)
       }
     }
+
+  private fun drawBusSilhouette(canvas: Canvas, paint: Paint, x: Float, y: Float, ink: Int, surface: Int, fill: Int) {
+    val body = RectF(x + 0.75f, y + 0.75f, x + 15.25f, y + 15.25f)
+    paint.style = Paint.Style.FILL
+    paint.color = fill
+    canvas.drawRoundRect(body, 4f, 4f, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 1.5f
+    paint.color = ink
+    canvas.drawRoundRect(body, 4f, 4f, paint)
+    val glass = RectF(x + 2.5f, y + 2.5f, x + 13.5f, y + 8f)
+    paint.style = Paint.Style.FILL
+    paint.color = surface
+    canvas.drawRoundRect(glass, 1f, 1f, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 1f
+    paint.color = ink
+    canvas.drawRoundRect(glass, 1f, 1f, paint)
+    paint.style = Paint.Style.FILL
+    canvas.drawRoundRect(x + 2f, y + 14f, x + 6f, y + 18f, 1f, 1f, paint)
+    canvas.drawRoundRect(x + 10f, y + 14f, x + 14f, y + 18f, 1f, 1f, paint)
+  }
 
   private fun searchIcon(): LabelStyle = icon("search") {
     val fill = style?.optJSONObject("dot").color("facility", 0xff086950.toInt())

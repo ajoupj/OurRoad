@@ -22,7 +22,7 @@ export function hasTripCoordinates(
   return point?.lat !== undefined && point.lng !== undefined;
 }
 
-function createExternalStore<T>(initial: T) {
+export function createExternalStore<T>(initial: T) {
   let state = initial;
   const listeners = new Set<() => void>();
   return {

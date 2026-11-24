@@ -51,7 +51,22 @@ pnpm -F @modu/mobile web:build      # 시민 웹 빌드
 | 앱 내 웹 지도             | `KAKAO_MAP_WEBVIEW_ORIGIN`에 도메인을 설정하고 해당 도메인에 등록된 JavaScript 키를 `KAKAO_MAP_WEBVIEW_JS_KEY`에 넣습니다.                                                            |
 | 카카오 장소 검색          | `POI_PROVIDER=kakao`와 `KAKAO_REST_API_KEY`를 API 서버에 설정합니다.                                                                                                                  |
 | 경기버스 실시간 도착      | `TRANSIT_PROVIDER=gbis`와 `GBIS_SERVICE_KEY`를 API 서버에 설정합니다.                                                                                                                 |
+| 진주 버스 정류장·도착     | TAGO 버스도착정보 활용 승인 후 `TAGO_SERVICE_KEY`를 API 서버에 설정합니다. 같은 키로 버스정류소정보를 쓸 수 있으면 최신 정류소를 조회합니다.                                          |
 | 지하철 실시간 도착        | `SEOUL_SUBWAY_API_KEY`를 API 서버에 설정합니다.                                                                                                                                       |
+
+### 대중교통 인증키 설정
+
+웹과 iOS·Android 앱은 운영 환경에서 `https://api.ourroad.life`를 공통으로 사용합니다. 대중교통 인증키는 API 서버에 한 번만 설정합니다. 로컬 API 서버는 저장소 루트의 `.env`를 읽습니다. 운영 앱에 적용할 키도 같은 파일에서 운영 API 프로젝트로 동기화할 수 있습니다.
+
+Vercel CLI에 로그인하고 `apps/api`를 운영 API 프로젝트에 연결한 뒤 저장소 루트에서 실행합니다. 경기버스를 동기화하려면 `.env`에 `TRANSIT_PROVIDER=gbis`를 설정합니다.
+
+```bash
+pnpm run vercel:api-env -- .env production --transit-only
+```
+
+동기화 후에는 API 서버를 다시 배포합니다. 새 Android 빌드로 전환한 뒤부터는 대중교통 인증키를 바꿀 때 앱을 다시 빌드할 필요가 없습니다. 카카오 지도 SDK 키는 웹의 도메인과 Android의 패키지명·서명을 인증할 때 사용합니다.
+
+진주 TAGO 정류소 조회가 실패하면 2026년 11월 9일자 국토교통부 정류장 위치정보에서 진주BIS(도시코드 38030) 1,985개를 추출한 파일로 주변 정류장을 표시합니다. 도착 시간과 차량 유형은 TAGO에서 실시간으로 조회합니다. [정류장 위치정보 원본](https://www.data.go.kr/data/15067528/fileData.do)
 
 ## Mac에서 iOS 앱 테스트하기
 
@@ -99,8 +114,12 @@ adb install -r .\ourroad-release.apk
 
 휴대폰에서 **모두의 길 테스트**를 엽니다. 빌드마다 만든 테스트 모델 팩의 키는 네이티브 라이브러리에서 조합해 메모리에서만 사용합니다. 이 방식은 APK를 풀어 키 파일을 바로 읽는 일을 막고, 실행 중 키나 모델을 분석할 수 있는 환경에서는 추출이 가능합니다. 모델을 다시 준비한 경우 APK를 다시 빌드합니다. [Android 앱의 하드코딩된 키](https://developer.android.com/privacy-and-security/risks/hardcoded-cryptographic-secrets)
 
-## 수원 도보 길찾기
+## 수원·진주 도보 길찾기
 
-웹과 앱은 저장한 수원 보행망으로 도보 경로와 이탈 후 새 경로를 직접 계산합니다. Android 설치본에는 보행망과 장소 목록이 들어 있습니다. 지도 배경은 카카오 지도에서 불러옵니다.
+웹과 앱은 출발 지역에 맞는 수원 또는 진주 보행망으로 도보 경로와 이탈 후 새 경로를 계산합니다. Android 설치본에는 두 지역의 보행망과 장소 목록이 들어 있습니다. 지도 배경은 카카오 지도에서 불러옵니다.
 
 보행망과 저장한 시설은 OpenStreetMap 자료를 사용합니다. 현장 확인이 필요한 구간과 시설을 구분해 안내합니다. 검증된 구간을 요구하는 단계에서는 조건을 충족하는 경로가 없을 수 있습니다. 실시간 버스 도착 정보와 신고 전송에는 인터넷 연결이 필요합니다. [데이터 출처와 생성 방법](apps/mobile/assets/offline/README.md)
+
+진주시 버스정보 API 활용을 승인받으면 노선 상세에서 경유 정류장과 실시간 차량 위치를 조회할 수 있습니다. 인증키는 저장소 루트의 로컬 `.env`와 운영 API 서버의 `TAGO_SERVICE_KEY`에 설정합니다. 같은 공공데이터포털 계정에서 승인받은 TAGO 버스도착·노선정보에도 같은 키를 사용합니다. [TAGO 버스노선정보](https://www.data.go.kr/data/15098529/openapi.do) · [진주시 버스정보](https://www.data.go.kr/data/15157536/openapi.do)
+
+정류장 파일을 새로 받을 때는 `pnpm run data:fetch -- bus-stops --city-code 38030`으로 진주BIS 전체를 추출합니다. 사고다발지역 조사 자료는 승인된 키로 `pnpm run data:fetch -- accident-zone --city jinju`를 실행합니다.

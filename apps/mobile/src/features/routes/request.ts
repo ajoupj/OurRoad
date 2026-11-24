@@ -118,7 +118,7 @@ export async function calculateWalkRoutes(
   signal?: AbortSignal,
 ): Promise<WalkRouteResponse> {
   if (signal?.aborted) throw new ApiError(0, 'aborted');
-  const graph = await loadOfflineWalkingGraph();
+  const graph = await loadOfflineWalkingGraph(request.origin);
   if (signal?.aborted) throw new ApiError(0, 'aborted');
   return routeOfflineWalk(graph, { ...request, level: request.level ?? DEFAULT_ROUTE_LEVEL });
 }

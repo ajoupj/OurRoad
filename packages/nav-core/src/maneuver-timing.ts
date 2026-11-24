@@ -84,13 +84,17 @@ export function createScheduler(route: NavRoute, voice: boolean, policy: NavPoli
     for (const lead of list) if (lead > Math.min(...crossed)) done.add(key(m.seq, lead));
     const lead = Math.min(...crossed);
     const final = lead === list[list.length - 1];
+    const distanceM =
+      m.type === 'CROSSING' && remaining <= 0
+        ? 0
+        : Math.min(lead, Math.max(5, Math.round(remaining / 5) * 5));
     const out: ManeuverAnnouncement = {
       seq: m.seq,
       maneuver: m.type,
       instructionKey: m.instructionKey,
       evt: guidanceEvt(m.type),
       leadM: lead,
-      distanceM: Math.min(lead, Math.max(5, Math.round(remaining / 5) * 5)),
+      distanceM,
       final,
     };
     const after = route.maneuvers[next + 1];
@@ -110,13 +114,23 @@ export function createScheduler(route: NavRoute, voice: boolean, policy: NavPoli
     return [out];
   }
 
-  function resync(along: number): { next: RouteManeuver | null; remaining: number | null } {
+  function resync(along: number): {
+    next: RouteManeuver | null;
+    remaining: number | null;
+    announcements: ManeuverAnnouncement[];
+  } {
     advance(along);
     const m = route.maneuvers[next];
-    if (!m) return { next: null, remaining: null };
+    if (!m) return { next: null, remaining: null, announcements: [] };
     const remaining = m.along - along;
-    for (const lead of leads.get(m.seq) ?? []) if (lead >= remaining) done.add(key(m.seq, lead));
-    return { next: m, remaining };
+    const stages = leads.get(m.seq) ?? [];
+    const finalLead = stages.at(-1);
+    const announcements =
+      m.type === 'CROSSING' && finalLead !== undefined && remaining <= finalLead
+        ? update(along)
+        : [];
+    for (const lead of stages) if (lead >= remaining) done.add(key(m.seq, lead));
+    return { next: m, remaining, announcements };
   }
 
   return { update, resync };

@@ -11,9 +11,16 @@ const CITIZEN_WEB_ORIGINS = [
   'https://www.ourroad.life',
   'https://modu-web-five.vercel.app',
 ];
-const [envArg, target] = process.argv.slice(2).filter((a) => a !== '--');
-if (!envArg || (target !== 'preview' && target !== 'production')) {
-  console.error('사용법: pnpm run vercel:api-env -- .env.test preview | .env.demo production');
+const [envArg, target, option, ...extra] = process.argv.slice(2).filter((a) => a !== '--');
+if (
+  !envArg ||
+  (target !== 'preview' && target !== 'production') ||
+  (option !== undefined && option !== '--transit-only') ||
+  extra.length
+) {
+  console.error(
+    '사용법: pnpm run vercel:api-env -- <env 파일> <preview|production> [--transit-only]',
+  );
   process.exit(2);
 }
 const envFile = isAbsolute(envArg) ? envArg : join(ROOT, envArg);
@@ -31,39 +38,51 @@ function ensureSecret(name: string, bytes: number, encoding: 'hex' | 'base64' = 
   return value;
 }
 
-const pepper = ensureSecret('DEVICE_TOKEN_PEPPER', 32);
-const cronSecret = ensureSecret('CRON_SECRET', 24);
-const adminSessionSecret = ensureSecret('ADMIN_SESSION_SECRET', 32);
-const adminTotpEncKey = ensureSecret('ADMIN_TOTP_ENC_KEY', 32, 'base64');
 const env = parseEnv(readFileSync(envFile, 'utf8'));
-const caSetting = env.DATABASE_SSL_CA ?? '';
-const caPem = caSetting.includes('BEGIN CERTIFICATE')
-  ? caSetting
-  : readFileSync(isAbsolute(caSetting) ? caSetting : join(ROOT, caSetting), 'utf8');
-if (!env.DATABASE_URL_POOLED?.startsWith('postgres') || !caPem.includes('BEGIN CERTIFICATE')) {
-  console.error(`${envArg}: DATABASE_URL_POOLED와 DATABASE_SSL_CA가 필요합니다.`);
-  process.exit(2);
-}
+const vars: { name: string; value: string; sensitive: boolean }[] = [];
+if (option !== '--transit-only') {
+  const caSetting = env.DATABASE_SSL_CA ?? '';
+  const caPath = isAbsolute(caSetting) ? caSetting : join(ROOT, caSetting);
+  const caPem = caSetting.includes('BEGIN CERTIFICATE')
+    ? caSetting
+    : caSetting && existsSync(caPath)
+      ? readFileSync(caPath, 'utf8')
+      : '';
+  if (!env.DATABASE_URL_POOLED?.startsWith('postgres') || !caPem.includes('BEGIN CERTIFICATE')) {
+    console.error(`${envArg}: DATABASE_URL_POOLED와 DATABASE_SSL_CA가 필요합니다.`);
+    process.exit(2);
+  }
 
-const vars: { name: string; value: string; sensitive: boolean }[] = [
-  { name: 'APP_ENV', value: 'staging', sensitive: false },
-  { name: 'LOG_LEVEL', value: 'info', sensitive: false },
-  { name: 'DATABASE_URL', value: env.DATABASE_URL_POOLED, sensitive: true },
-  { name: 'DATABASE_SSL_CA', value: caPem.trim(), sensitive: false },
-  { name: 'DB_POOL_MAX', value: '5', sensitive: false },
-  { name: 'DEVICE_TOKEN_PEPPER', value: pepper, sensitive: true },
-  { name: 'CRON_SECRET', value: cronSecret, sensitive: true },
-  { name: 'ADMIN_SESSION_SECRET', value: adminSessionSecret, sensitive: true },
-  { name: 'ADMIN_TOTP_ENC_KEY', value: adminTotpEncKey, sensitive: true },
-  { name: 'TRUST_PROXY', value: '*', sensitive: false },
-];
-if (target === 'production') {
-  vars.push({ name: 'DASHBOARD_ORIGIN', value: 'https://admin.ourroad.life', sensitive: false });
-  vars.push({
-    name: 'CITIZEN_WEB_ORIGINS',
-    value: CITIZEN_WEB_ORIGINS.join(','),
-    sensitive: false,
-  });
+  vars.push(
+    { name: 'APP_ENV', value: 'staging', sensitive: false },
+    { name: 'LOG_LEVEL', value: 'info', sensitive: false },
+    { name: 'DATABASE_URL', value: env.DATABASE_URL_POOLED, sensitive: true },
+    { name: 'DATABASE_SSL_CA', value: caPem.trim(), sensitive: false },
+    { name: 'DB_POOL_MAX', value: '5', sensitive: false },
+    {
+      name: 'DEVICE_TOKEN_PEPPER',
+      value: ensureSecret('DEVICE_TOKEN_PEPPER', 32),
+      sensitive: true,
+    },
+    { name: 'CRON_SECRET', value: ensureSecret('CRON_SECRET', 24), sensitive: true },
+    {
+      name: 'ADMIN_SESSION_SECRET',
+      value: ensureSecret('ADMIN_SESSION_SECRET', 32),
+      sensitive: true,
+    },
+    {
+      name: 'ADMIN_TOTP_ENC_KEY',
+      value: ensureSecret('ADMIN_TOTP_ENC_KEY', 32, 'base64'),
+      sensitive: true,
+    },
+    { name: 'TRUST_PROXY', value: '*', sensitive: false },
+  );
+  if (target === 'production') {
+    vars.push(
+      { name: 'DASHBOARD_ORIGIN', value: 'https://admin.ourroad.life', sensitive: false },
+      { name: 'CITIZEN_WEB_ORIGINS', value: CITIZEN_WEB_ORIGINS.join(','), sensitive: false },
+    );
+  }
 }
 
 const pair = (provider: string, on: string, keyName: string) => {
@@ -78,12 +97,18 @@ const pair = (provider: string, on: string, keyName: string) => {
   }
 };
 pair('TRANSIT_PROVIDER', 'gbis', 'GBIS_SERVICE_KEY');
-pair('POI_PROVIDER', 'tmap', 'TMAP_APP_KEY');
-pair('POI_PROVIDER', 'kakao', 'KAKAO_REST_API_KEY');
-pair('TRANSIT_JOURNEY_PROVIDER', 'kakao', 'KAKAO_REST_API_KEY');
-const subwayApiKey = env.SEOUL_SUBWAY_API_KEY?.trim();
-if (subwayApiKey) {
-  vars.push({ name: 'SEOUL_SUBWAY_API_KEY', value: subwayApiKey, sensitive: true });
+if (option !== '--transit-only') {
+  pair('POI_PROVIDER', 'tmap', 'TMAP_APP_KEY');
+  pair('POI_PROVIDER', 'kakao', 'KAKAO_REST_API_KEY');
+  pair('TRANSIT_JOURNEY_PROVIDER', 'kakao', 'KAKAO_REST_API_KEY');
+}
+for (const name of ['TAGO_SERVICE_KEY', 'SEOUL_SUBWAY_API_KEY']) {
+  const value = env[name]?.trim();
+  if (value) vars.push({ name, value, sensitive: true });
+}
+if (!vars.length) {
+  console.error(`${envArg}: 동기화할 대중교통 설정이 없습니다.`);
+  process.exit(2);
 }
 
 let failed = 0;
@@ -107,7 +132,9 @@ for (const v of vars) {
   if (!ok) failed += 1;
   const reason = ok
     ? ''
-    : ` — ${(r.stderr || r.stdout || '').split('\n').find((l) => l.includes('Error')) ?? 'error'}`;
+    : v.sensitive
+      ? ' — Vercel CLI 오류'
+      : ` — ${(r.stderr || r.stdout || '').split('\n').find((l) => l.includes('Error')) ?? 'error'}`;
   console.log(
     `${ok ? 'OK  ' : 'FAIL'} ${v.name} → ${target}${v.sensitive ? ' (sensitive)' : ''}${reason}`,
   );

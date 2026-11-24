@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { ApiError } from '../../api/client.ts';
 import { arrivalPollWindow, type ArrivalPollDeadline } from '../bus/arrival-poll-window.ts';
-import { fetchSubwayArrivals } from './subway-arrivals';
+import { fetchSubwayArrivals } from './stations.ts';
 import type { SubwayStation } from './subway.ts';
 
 const LIVE_POLL_MS = 45_000;

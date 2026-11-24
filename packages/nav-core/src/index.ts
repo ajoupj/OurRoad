@@ -1,4 +1,5 @@
 export * from './geo.ts';
+export * from './jinju-area.ts';
 export * from './policy.ts';
 export * from './progress.ts';
 export * from './maneuver-timing.ts';
@@ -11,3 +12,5 @@ export * from './alighting.ts';
 export * from './shortest-path.ts';
 export * from './walking-maneuvers.ts';
 export * from './seoul-subway.ts';
+export * from './jinju-facilities.ts';
+export * from './unverified-facilities.ts';

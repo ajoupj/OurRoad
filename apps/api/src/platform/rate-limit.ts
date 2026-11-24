@@ -58,6 +58,7 @@ export const LIMITS = {
   'API-026': { name: 'API-026', limit: 30, windowSec: 60, key: 'device' },
   'API-027': { name: 'API-027', limit: 12, windowSec: 60, key: 'device' },
   'API-028': { name: 'API-028', limit: 12, windowSec: 60, key: 'device' },
+  'API-029': { name: 'API-029', limit: 12, windowSec: 60, key: 'device' },
   'API-120': { name: 'API-120', limit: 30, windowSec: 60, key: 'device' },
   'API-123': { name: 'API-123', limit: 10, windowSec: 60, key: 'device' },
   'API-008': { name: 'API-008', limit: 12, windowSec: 60, key: 'device' },

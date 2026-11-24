@@ -6,6 +6,7 @@ import {
   type Place,
 } from '@modu/contracts';
 import { t } from '@modu/copy';
+import { isJinjuPoint } from '@modu/nav-core';
 import { api, type ApiClient } from '../../api/client.ts';
 import { locateOnce, type HereFix } from '../map/here.ts';
 import { withOfflineFallback } from '../offline/fallback.ts';
@@ -31,7 +32,10 @@ export async function searchPlaces(
   return withOfflineFallback<{ items: Place[]; offline: boolean }>(
     async () => {
       const res = await client.post('/v1/places/search', body, PlaceSearchResponse, signal);
-      return { items: res.items, offline: false };
+      const items = res.items.map((place) =>
+        !place.in_service_area && isJinjuPoint(place) ? { ...place, in_service_area: true } : place,
+      );
+      return { items, offline: false };
     },
     () => ({ items: searchOfflinePlaces(q, near), offline: true }),
     client === api,
@@ -41,9 +45,12 @@ export async function searchPlaces(
 
 export async function reverseGeocode(point: LatLng, client: ApiClient = api) {
   return withOfflineFallback(
-    () => client.post('/v1/places/reverse', point, ReverseGeocodeResponse),
     async () => {
-      const graph = await loadOfflineWalkingGraph();
+      const result = await client.post('/v1/places/reverse', point, ReverseGeocodeResponse);
+      return { ...result, in_service_area: result.in_service_area || isJinjuPoint(point) };
+    },
+    async () => {
+      const graph = await loadOfflineWalkingGraph(point);
       const inService = containsOfflinePoint(graph, point);
       const nearby = inService ? nearbyOfflinePlace(point) : null;
       return {

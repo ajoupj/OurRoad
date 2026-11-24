@@ -264,17 +264,20 @@ def make_places(osm, area, walk_indices, coordinates, edges):
         house = clean(tags.get("addr:housenumber"))
         address = " ".join(value for value in (street, house) if value)
         facility = facility_type(tags)
+        train_station = tags.get("railway") == "station" and tags.get("station") == "train"
         name = (clean(tags.get("name:ko")) or clean(tags.get("name"))
                 or FACILITY_NAMES.get(facility, "") or (address if house else ""))
         if len(name) < 2 or name.isdecimal():
             continue
+        if train_station and not name.endswith("역") and any("가" <= ch <= "힣" for ch in name):
+            name = f"{name}역"
         is_way = element["type"] == "way"
         point = way_point(element, osm_nodes, walk_ids) if is_way else osm_nodes.get(element["id"])
         if not point:
             continue
         lng, lat = point
         meters = meter_point(lng, lat)
-        if not close_to_edge(meters, grid) or not inside_area(lng, lat, polygons):
+        if not inside_area(lng, lat, polygons) or (not train_station and not close_to_edge(meters, grid)):
             continue
         category = "PUBLIC" if facility and facility != "BUS_STOP" else place_category(tags, address)
         if is_way and tags.get("highway") and category == "ADDRESS":
@@ -296,6 +299,8 @@ def make_places(osm, area, walk_indices, coordinates, edges):
             place["address"] = address
         if facility:
             place["facilityType"] = facility
+        if train_station:
+            place["trainStation"] = True
         aliases = {
             clean(alias)
             for key in ("name", "name:en", "short_name", "official_name", "alt_name")
@@ -318,12 +323,12 @@ def write_asset(target: Path, contents: bytes):
     temp.replace(target)
 
 
-def build(snapshot: Path, output: Path):
+def build(snapshot: Path, output: Path, city: str, boundary_source: Path | None):
     files = {
         "nodes": snapshot / "nodes.csv",
         "edges": snapshot / "edges.csv",
         "area": snapshot / "boundary.query.geojson",
-        "areaSource": snapshot / "boundary.source.json",
+        "areaSource": boundary_source or snapshot / "boundary.source.json",
         "osm": snapshot / "osm_map_source/source-0001.json",
         "osmReceipt": snapshot / "osm_map_source/source-0001.receipt-0.json",
     }
@@ -341,10 +346,10 @@ def build(snapshot: Path, output: Path):
     as_of = date.fromisoformat(osm_source["retrieved_at"][:10]).isoformat()
     places = make_places(read_json(files["osm"]), area, indices, coordinates, edges)
     places_bytes = json_bytes({"version": 1, "asOf": as_of, "places": places})
-    assets = {"suwon-citywide.walkpack": graph, "suwon-places.json": places_bytes}
+    assets = {f"{city}-citywide.walkpack": graph, f"{city}-places.json": places_bytes}
     manifest = {
         "version": 1,
-        "area": "Suwon-si",
+        "area": f"{city.capitalize()}-si",
         "asOf": as_of,
         "nodes": len(indices),
         "directedEdges": len(edges) // EDGE.size,
@@ -373,7 +378,7 @@ def build(snapshot: Path, output: Path):
     output.mkdir(parents=True, exist_ok=True)
     for name, content in assets.items():
         write_asset(output / name, content)
-    write_asset(output / "suwon-offline-manifest.json", json_bytes(manifest))
+    write_asset(output / f"{city}-offline-manifest.json", json_bytes(manifest))
     print(f"Wrote {len(indices):,} nodes, {len(edges) // EDGE.size:,} directed edges, and {len(places):,} places")
     print(f"Graph {len(graph):,} bytes, place index {len(places_bytes):,} bytes, OSM snapshot {as_of}")
 
@@ -381,9 +386,11 @@ def build(snapshot: Path, output: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", required=True, type=Path, help="Prepared citywide walking snapshot directory")
+    parser.add_argument("--city", choices=("suwon", "jinju"), default="suwon")
+    parser.add_argument("--boundary-source", type=Path, help="Source receipt for the supplied boundary")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[2] / "apps/mobile/assets/offline")
     args = parser.parse_args()
-    build(args.snapshot, args.output)
+    build(args.snapshot, args.output, args.city, args.boundary_source)
 
 
 if __name__ == "__main__":

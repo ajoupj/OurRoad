@@ -10,7 +10,7 @@ import { guidanceOutput } from '../../guidance-output/index.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { getLiveBusCameraView } from '../vision/live-bus-camera.ts';
 import { busRoutes, parseNativeBusPhotoResult } from '../vision/native-results.ts';
-import { BUS_READ, createBusNumberMatcher } from './bus-number.ts';
+import { BUS_READ, createBusNumberMatcher, readConfirmedBusPhotoRoutes } from './bus-number.ts';
 import { BusReaderHost, getBusPhotoReader, type BusPhotoReader } from './bus-photo-reader';
 
 const READ_EVERY_MS = 1500;
@@ -104,7 +104,7 @@ export function BusNumberCamera(props: {
         if (!uri || !alive) return;
         const r = reader.current;
         if (!r) return;
-        const numbers = await r.read(uri);
+        const numbers = await readConfirmedBusPhotoRoutes(r, uri);
         if (!alive) return;
         confirm(numbers);
       } catch {

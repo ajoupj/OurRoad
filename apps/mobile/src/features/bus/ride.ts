@@ -106,9 +106,16 @@ export function startRideSession(
     publish(step.events);
   }, RIDE_TICK_MS);
 
+  function cancelAlightNow() {
+    if (emit === defaultEmit && ride.nowAt !== null) {
+      guidanceOutput.cancelEvent({ type: 'EVT-ALIGHT-NOW', stop: geom.alight.name });
+    }
+  }
+
   function halt() {
     if (stopped) return;
     stopped = true;
+    cancelAlightNow();
     trackingRequest.abort();
     clearTimer(timer);
     const s = stopTracking;
@@ -150,7 +157,9 @@ export function startRideSession(
   return {
     notYet() {
       if (stopped) return;
-      ride = rideNotYet(ride);
+      const next = rideNotYet(ride);
+      if (next !== ride) cancelAlightNow();
+      ride = next;
       publish([]);
     },
     end() {

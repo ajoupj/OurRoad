@@ -30,6 +30,7 @@ export const searchPillStyle = (): ViewStyle => ({
 export function SearchPill(props: {
   label: string;
   accessibilityLabel: string;
+  wrapLabel?: boolean;
   onPress: () => void;
   testID?: string;
 }) {
@@ -45,12 +46,12 @@ export function SearchPill(props: {
       })}
     >
       <Icon name="magnify" size={26} tone="ink.900" />
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <AppText
           variant="body"
           weight={600}
           tone="ink.600"
-          style={Platform.OS === 'web' ? webSearchLabelStyle : undefined}
+          style={Platform.OS === 'web' && !props.wrapLabel ? webSearchLabelStyle : undefined}
         >
           {props.label}
         </AppText>

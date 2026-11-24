@@ -183,17 +183,24 @@ async function disabledFacility() {
 }
 
 async function accidentZone() {
+  const city = opt('city', 'suwon');
+  if (city !== 'suwon' && city !== 'jinju')
+    throw new Error('사고다발지역 조회는 --city suwon 또는 --city jinju를 사용하세요.');
+  const area = {
+    suwon: { province: '41', districts: '111,113,115,117' },
+    jinju: { province: '48', districts: '170' },
+  }[city];
   const key = need('ACCIDENT_ZONE_SERVICE_KEY');
   const kinds = {
     oldman: `${process.env.ACCIDENT_ZONE_OLDMAN_API_URL ?? 'https://apis.data.go.kr/B552061/frequentzoneOldman'}/getRestFrequentzoneOldman`,
     child: `${process.env.ACCIDENT_ZONE_CHILD_API_URL ?? 'https://apis.data.go.kr/B552061/frequentzoneChild'}/getRestFrequentzoneChild`,
   };
-  const gus = opt('gu', '111,113,115,117').split(',');
+  const gus = opt('gu', area.districts).split(',');
   const from = Number(opt('from', '2019'));
   const to = Number(opt('to', '2025'));
   const file = opt(
     'out',
-    `data/raw/accident-zone/suwon/frequentzone_oldman_child_${from}-${to}.json`,
+    `data/raw/accident-zone/${city}/frequentzone_oldman_child_${from}-${to}.json`,
   );
   const res = {};
   const counts = {};
@@ -207,7 +214,7 @@ async function accidentZone() {
         const q = new URLSearchParams({
           serviceKey: key,
           searchYearCd: String(y),
-          siDo: '41',
+          siDo: area.province,
           guGun: g,
           type: 'json',
           numOfRows: '100',
@@ -285,6 +292,9 @@ async function stationElevator() {
 
 async function busStops() {
   const dir = opt('out-dir', 'data/raw/bus');
+  const cityCode = opt('city-code');
+  if (cityCode !== undefined && !/^\d{5}$/.test(cityCode))
+    throw new Error('도시코드는 숫자 5자리로 입력하세요.');
   const [w, s, e, n] = opt('bbox', '126.92,37.20,127.10,37.37').split(',').map(Number);
   const pk = '15067528';
   const page = await (await fetchRetry(`https://www.data.go.kr/data/${pk}/fileData.do`)).text();
@@ -336,18 +346,24 @@ async function busStops() {
     );
   const hi = cell(header);
   const [ilat, ilng] = [hi.indexOf('위도'), hi.indexOf('경도')];
+  const icity = hi.indexOf('도시코드');
+  if (cityCode && icity < 0) throw new Error('정류장 파일에 도시코드 열이 없어요.');
   const kept = lines.slice(1).filter((l) => {
     const c = cell(l);
+    if (cityCode) return c[icity]?.trim() === cityCode;
     const lat = Number(c[ilat]);
     const lng = Number(c[ilng]);
     return lng >= w && lng <= e && lat >= s && lat <= n;
   });
-  save(join(dir, `bbox_bus_stops_${ver}.csv`), `\uFEFF${header}\n${kept.join('\n')}\n`);
+  save(
+    join(dir, `${cityCode ?? 'bbox'}_bus_stops_${ver}.csv`),
+    `\uFEFF${header}\n${kept.join('\n')}\n`,
+  );
   out({
     status: 'SUCCEEDED',
     version: ver,
     national: lines.length - 1,
-    in_bbox: kept.length,
+    ...(cityCode ? { city_code: cityCode, in_city: kept.length } : { in_bbox: kept.length }),
     gbis_ids: kept.filter((l) => l.startsWith('GGB')).length,
   });
 }

@@ -1,8 +1,8 @@
 import type { WalkRoute, WalkRouteRequestInput, WalkRouteResponse } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
-import { colorAt, radius, space } from '@modu/ui';
+import { colorAt, radius, size, space } from '@modu/ui';
 import { EMPTY_SCENE } from '@modu/ui/map';
-import { AppText, Button, useIsLargeLayout, useLayoutScale } from '@modu/ui/native';
+import { AppText, Button, useIsLargeLayout, useTextScale } from '@modu/ui/native';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
@@ -103,8 +103,8 @@ export default function RouteResult() {
   const settings = useRoutingSettings();
   const screenReader = useScreenReaderEnabled();
   const { selectedRank } = useRouteSession();
-  const large = useIsLargeLayout();
-  const scaled = useLayoutScale() > 1;
+  const largeLayout = useIsLargeLayout();
+  const large = useTextScale() === 'XLARGE' || largeLayout;
   const [result, setResult] = useState<{ key: string; load: Load } | null>(null);
   const [tabSelection, setTabSelection] = useState<{
     value: RouteTab;
@@ -351,6 +351,7 @@ export default function RouteResult() {
       constraints={constraints}
       preferences={settings?.preferences ?? []}
       today={load.kind === 'ready' ? load.today : undefined}
+      compact={large && !expanded}
       onSelect={() => pickRoute(r.rank)}
       {...(onFocus ? { onFocus } : {})}
     />
@@ -403,6 +404,7 @@ export default function RouteResult() {
     peek = (
       <NoRouteView
         reason={res.no_route_reason}
+        origin={load.kind === 'ready' ? load.origin : undefined}
         onFindBus={() => openTripPlanner('transit')}
         onChangeConditions={() => router.push('/onboarding/conditions?mode=edit')}
       />
@@ -453,27 +455,34 @@ export default function RouteResult() {
     );
   }
 
+  const previewAction = (
+    <Button
+      testID="route-preview"
+      variant="secondary"
+      label={t('route.preview')}
+      leadingIcon={(tone) => <Icon name="eye-outline" size={18} tone={tone} />}
+      labelSuffix={t('route.practice.speech')}
+      onPress={() => router.push('/navigate?practice=1')}
+    />
+  );
   const footer =
     tab === 'info' && selected ? (
       <View
         style={{
-          flexDirection: large ? 'column-reverse' : 'row',
-          gap: space['3'],
+          flexDirection: large ? 'column' : 'row-reverse',
+          gap: space['2'],
           paddingBottom: insets.bottom,
         }}
       >
-        <View style={large ? undefined : { flex: 1 }}>
+        <View style={large ? undefined : { flex: 3 }}>
           <Button
-            testID="route-preview"
-            variant="secondary"
-            label={t('route.preview')}
-            labelSuffix={t('route.practice.speech')}
-            onPress={() => router.push('/navigate?practice=1')}
+            testID="route-start"
+            label={t('route.start')}
+            leadingIcon={(tone) => <Icon name="directions" size={20} tone={tone} />}
+            onPress={startGuidance}
           />
         </View>
-        <View style={large ? undefined : { flex: scaled ? 1 : 2 }}>
-          <Button testID="route-start" label={t('route.start')} onPress={startGuidance} />
-        </View>
+        {large ? null : <View style={{ flex: 2 }}>{previewAction}</View>}
       </View>
     ) : undefined;
 
@@ -561,7 +570,8 @@ export default function RouteResult() {
             <View style={{ flex: 1 }}>
               <TripLine
                 testID="route-origin"
-                dot="brand.teal"
+                icon="circle-outline"
+                tone="brand.teal"
                 caption={t('trip.origin')}
                 value={fromName}
                 onPress={() => router.navigate('/search?field=origin')}
@@ -569,7 +579,8 @@ export default function RouteResult() {
               <View style={{ height: 1, backgroundColor: colorAt('line.divider') }} />
               <TripLine
                 testID="route-destination"
-                dot="ink.900"
+                icon="map-marker-outline"
+                tone="brand.route-ink"
                 caption={t('trip.destination')}
                 value={toName || t('trip.destination_empty')}
                 onPress={() => router.navigate('/search?field=destination')}
@@ -685,6 +696,7 @@ export default function RouteResult() {
 
         {tab === 'info' && res && selected ? (
           <>
+            {large ? previewAction : null}
             {large && routes.length > 1 ? (
               <View style={{ gap: space['3'] }}>
                 {routes
@@ -813,7 +825,8 @@ function errorText(reason: 'offline' | 'timeout' | 'failed', fails: number): str
 
 function TripLine(props: {
   testID: string;
-  dot: string;
+  icon: IconName;
+  tone: string;
   caption: string;
   value: string;
   onPress: () => void;
@@ -825,26 +838,35 @@ function TripLine(props: {
       accessibilityLabel={`${props.caption} ${props.value}`}
       accessibilityHint={t('route.header.change')}
       onPress={props.onPress}
-      style={{
-        minHeight: 48,
+      style={({ pressed }) => ({
+        minHeight: size['touch-min-android-dp'],
         flexDirection: 'row',
         alignItems: 'center',
-        gap: space['3'],
-        paddingHorizontal: space['3'],
-      }}
+        gap: space['2'],
+        paddingHorizontal: space['2'],
+        paddingVertical: space['1'],
+        borderRadius: radius.inner,
+        backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
+      })}
     >
+      <Icon name={props.icon} size={18} tone={props.tone} />
       <View
         style={{
-          width: 14,
-          height: 14,
-          borderRadius: 7,
-          borderWidth: 4,
-          borderColor: colorAt(props.dot),
+          flex: 1,
+          minWidth: 0,
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          alignItems: 'baseline',
+          columnGap: space['2'],
         }}
-      />
-      <AppText variant="headline" style={{ flex: 1 }}>
-        {props.value}
-      </AppText>
+      >
+        <AppText variant="caption" tone="ink.600">
+          {props.caption}
+        </AppText>
+        <AppText variant="headline" style={{ flexShrink: 1, minWidth: 0 }}>
+          {props.value}
+        </AppText>
+      </View>
     </Pressable>
   );
 }

@@ -148,7 +148,7 @@ export function busWatchTimeout(
   at: number,
   pollAfterS: number,
 ): { next: BusWatch; events: BusWatchEvent[] } {
-  if (done(w.state) || w.lastInputAt === null || at - w.lastInputAt <= 2 * pollAfterS * 1000) {
+  if (done(w.state) || (w.lastInputAt !== null && at - w.lastInputAt <= 2 * pollAfterS * 1000)) {
     return { next: w, events: [] };
   }
   return stepBusWatch(w, { at, status: 'STALE', first: null });

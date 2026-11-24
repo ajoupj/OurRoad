@@ -46,6 +46,7 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
   const uncertainty = createUncertainty(policy);
   const offRoute = createOffRoute(policy);
   let state: NavState = 'IDLE';
+  let resumeAfterUncertainty: 'GUIDING' | 'OFF_ROUTE' = 'GUIDING';
   let along = 0;
   let lastT: number | null = null;
   let lastUncertainEventT = 0;
@@ -75,6 +76,13 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
     return { kind: 'UNCERTAIN', evt: 'EVT-UNCERTAIN', crossing: nearCrossing(), repeat };
   };
 
+  function enterUncertainty(t: number): NavEvent[] {
+    resumeAfterUncertainty = state === 'GUIDING' ? 'GUIDING' : 'OFF_ROUTE';
+    state = 'LOCATION_UNCERTAIN';
+    offRoute.resetStreak();
+    return [uncertainEvent(t, false)];
+  }
+
   const accept = (t: number) => {
     if (lastT !== null && t <= lastT) return false;
     lastT = t;
@@ -97,13 +105,7 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
     const change = uncertainty.onFix(fix, xy);
     const events: NavEvent[] = [];
 
-    if (change === 'entered') {
-      if (state === 'GUIDING') {
-        state = 'LOCATION_UNCERTAIN';
-        events.push(uncertainEvent(fix.t, false));
-      }
-      return events;
-    }
+    if (change === 'entered') return enterUncertainty(fix.t);
     if (uncertainty.isUncertain()) {
       if (
         state === 'LOCATION_UNCERTAIN' &&
@@ -115,17 +117,31 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
     }
 
     const p = project(route, xy, along);
+    const onRoute = p.offset <= policy.location.offroute_distance_m;
+    // A path can pass close to the destination before its final approach.
     const arrived =
       fix.accuracy_m <= policy.arrive_accuracy_m &&
-      dist(xy, route.destination) <= policy.arrive_radius_m;
+      dist(xy, route.destination) <= policy.arrive_radius_m &&
+      route.length - p.along <= policy.arrive_radius_m;
 
     if (change === 'recovered' && state === 'LOCATION_UNCERTAIN') {
-      along = p.along;
-      if (arrived) return arrive();
+      if (arrived) {
+        along = p.along;
+        return arrive();
+      }
+      if (
+        resumeAfterUncertainty === 'OFF_ROUTE' &&
+        offRoute.onFix(fix.accuracy_m, p.offset) !== 'back'
+      ) {
+        state = 'OFF_ROUTE';
+        return [{ kind: 'RECOVERED', evt: null, next: null }];
+      }
       state = 'GUIDING';
       offRoute.reset();
-      const r = scheduler.resync(along);
-      events.push({ kind: 'RECOVERED', evt: null, next: r.next ? nextManeuver() : null });
+      if (onRoute) along = p.along;
+      const r = onRoute ? scheduler.resync(along) : undefined;
+      events.push({ kind: 'RECOVERED', evt: null, next: r?.next ? nextManeuver() : null });
+      for (const a of r?.announcements ?? []) events.push({ kind: 'MANEUVER', ...a });
       return events;
     }
 
@@ -143,7 +159,8 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
         state = 'OFF_ROUTE';
         return [{ kind: 'OFF_ROUTE', evt: 'EVT-OFF-ROUTE' }];
       }
-      if (p.offset <= policy.location.offroute_distance_m) along = p.along;
+      if (!onRoute) return events;
+      along = p.along;
       for (const a of scheduler.update(along)) events.push({ kind: 'MANEUVER', ...a });
       return events;
     }
@@ -152,8 +169,9 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
       if (offRoute.onFix(fix.accuracy_m, p.offset) === 'back') {
         state = 'GUIDING';
         along = p.along;
-        scheduler.resync(along);
+        const r = scheduler.resync(along);
         events.push({ kind: 'BACK_ON_ROUTE', evt: null, next: nextManeuver() });
+        for (const a of r.announcements) events.push({ kind: 'MANEUVER', ...a });
       }
       return events;
     }
@@ -168,10 +186,7 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
   function onTick(t: number): NavEvent[] {
     if (!active() || !accept(t)) return [];
     const change = uncertainty.onTick(t);
-    if (change === 'entered' && state === 'GUIDING') {
-      state = 'LOCATION_UNCERTAIN';
-      return [uncertainEvent(t, false)];
-    }
+    if (change === 'entered') return enterUncertainty(t);
     if (
       state === 'LOCATION_UNCERTAIN' &&
       t - lastUncertainEventT >= policy.uncertain_repeat_s * 1000
@@ -181,8 +196,13 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
     return [];
   }
 
-  function requestReroute(): NavEvent[] {
-    if (state === 'OFF_ROUTE') state = 'REROUTING';
+  function requestReroute(fixAgeMs = 0): NavEvent[] {
+    if (state !== 'OFF_ROUTE') return [];
+    if (!(fixAgeMs >= 0 && fixAgeMs <= policy.no_fix_uncertain_s * 1000)) {
+      uncertainty.markUncertain();
+      return enterUncertainty(lastT ?? 0);
+    }
+    state = 'REROUTING';
     return [];
   }
 
@@ -196,7 +216,7 @@ export function createNavigator(input: NavRouteInput, opts: NavigatorOptions) {
     scheduler = createScheduler(route, opts.voice, policy);
     offRoute.reset();
     along = 0;
-    state = uncertainty.isUncertain() ? 'LOCATION_UNCERTAIN' : 'GUIDING';
+    state = 'GUIDING';
     return [{ kind: 'REROUTED', evt: null }];
   }
 

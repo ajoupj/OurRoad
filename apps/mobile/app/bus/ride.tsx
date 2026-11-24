@@ -59,7 +59,11 @@ function RideLeg() {
   const { settings } = useSettings();
   useEarphoneReplay(
     confirmed && displayOf(settings).earphone_replay === true && selected !== null,
-    () => guidanceOutput.replay(),
+    () => {
+      if (session.current && !leaving.current && view?.ride.state !== 'ENDED') {
+        guidanceOutput.replay();
+      }
+    },
   );
 
   const clearBoarded = useCallback(() => {
@@ -99,6 +103,7 @@ function RideLeg() {
 
   useEffect(() => {
     if (!confirmed || !selected || !stops || !usable || leaving.current) return;
+    guidanceOutput.stopAll();
     const s = startRideSession(
       { stops, boardSeq: selected.board_station.seq, alightSeq: selected.alight_station.seq },
       setView,

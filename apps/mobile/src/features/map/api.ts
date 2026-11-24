@@ -5,7 +5,7 @@ import {
   NearbyStopsResponse,
   type FacilitiesNearbyRequestInput,
 } from '@modu/contracts';
-import { correctedBusStopPosition, localFrame } from '@modu/nav-core';
+import { correctedBusStopPosition, isJinjuPoint, localFrame } from '@modu/nav-core';
 import { api, ApiError, apiBaseUrl, type ApiClient } from '../../api/client.ts';
 import {
   BUS_STOP_RADIUS_M,
@@ -116,6 +116,11 @@ export function fetchNearbyFacilities(
   client: ApiClient = api,
   signal?: AbortSignal,
 ) {
+  const [lng, lat] = body.center.coordinates;
+  if (client === api && isJinjuPoint({ lng, lat })) {
+    if (signal?.aborted) return Promise.reject(new ApiError(0, 'aborted'));
+    return Promise.resolve(nearbyOfflineFacilities(body));
+  }
   const { level: _level, ...legacy } = body;
   if (legacy.radius_m !== undefined) legacy.radius_m = Math.min(legacy.radius_m, 500);
   return withOfflineFallback(

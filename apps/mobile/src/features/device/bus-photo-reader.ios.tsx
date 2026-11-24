@@ -19,6 +19,7 @@ async function photoToBase64(uri: string): Promise<string> {
 }
 
 const textReader: BusPhotoReader = {
+  detectsBusRegion: false,
   async read(uri) {
     const { text } = await TextRecognition.recognize(uri, TextRecognitionScript.KOREAN);
     return busNumbersIn(text);
@@ -39,6 +40,7 @@ export function BusReaderHost({ onReader }: BusReaderHostProps) {
           return;
         }
         onReader({
+          detectsBusRegion: true,
           async read(uri) {
             const result = await readBusRouteNumber(session, await photoToBase64(uri), {
               region: params[BUS_ROLES.region] as BusReadParams | undefined,

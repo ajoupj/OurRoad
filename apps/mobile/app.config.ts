@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
@@ -21,18 +21,12 @@ const PICK = [
 const KAKAO_MAP_REPOSITORY = 'https://devrepo.kakao.com/nexus/repository/kakaomap-releases/';
 const KAKAO_MAP_NATIVE_METADATA = 'life.ourroad.KAKAO_MAP_NATIVE_APP_KEY';
 const ANDROID_QA_RELEASE = 39;
-const SEOUL_SUBWAY_METADATA = 'life.ourroad.SEOUL_SUBWAY_API_KEY';
-const SEOUL_SUBWAY_OVERLAY = 'seoulSubwayDirect';
-const SEOUL_SUBWAY_NETWORK = 'ourroad_seoul_subway_network_security';
 
-function rootEnv(
-  projectRoot: string,
-  names: readonly string[] = PICK,
-): Record<string, string | undefined> {
+function rootEnv(projectRoot: string): Record<string, string | undefined> {
   const file = join(projectRoot, '..', '..', '.env');
   if (!existsSync(file)) return {};
   const all = parseEnv(readFileSync(file, 'utf8'));
-  return Object.fromEntries(names.map((name) => [name, all[name]]));
+  return Object.fromEntries(PICK.map((name) => [name, all[name]]));
 }
 
 function withKakaoAndroid(app: ExpoConfig, nativeKey: string): ExpoConfig {
@@ -70,26 +64,14 @@ allprojects {
   });
 }
 
-function withSeoulSubwayAndroid(app: ExpoConfig, enabled: boolean): ExpoConfig {
+function removeLegacySubwayAndroid(app: ExpoConfig): ExpoConfig {
+  // A prebuild without --clean can retain the old direct-access release block and overlay.
   app = withAppBuildGradle(app, (config) => {
     const { modResults } = config;
-    if (!modResults.contents.includes('ourroadSeoulSubwayDirect')) {
-      modResults.contents += `
-def ourroadSeoulSubwayDirect = System.getenv('OURROAD_ANDROID_QA') == 'release' &&
-    System.getenv('OURROAD_ANDROID_SUBWAY_DIRECT') == '1'
-if (ourroadSeoulSubwayDirect) {
-    def overlay = file('src/${SEOUL_SUBWAY_OVERLAY}')
-    def overlayManifest = new File(overlay, 'AndroidManifest.xml')
-    if (!overlayManifest.isFile() || !new File(overlay, 'res/xml/${SEOUL_SUBWAY_NETWORK}.xml').isFile()) {
-        throw new GradleException('Generate the Seoul subway Android QA overlay with Expo prebuild first.')
-    }
-    android.sourceSets.release {
-        manifest.srcFile(overlayManifest)
-        res.srcDir(new File(overlay, 'res'))
-    }
-}
-`;
-    }
+    modResults.contents = modResults.contents.replace(
+      /^def ourroadSeoulSubwayDirect = [^\r\n]*\r?\n(?:[ \t]+[^\r\n]*\r?\n)*if \(ourroadSeoulSubwayDirect\) \{\r?\n(?:[ \t]+[^\r\n]*\r?\n)*\}\r?\n?/m,
+      '',
+    );
     return config;
   });
   return withDangerousMod(app, [
@@ -99,52 +81,12 @@ if (ourroadSeoulSubwayDirect) {
         config.modRequest.platformProjectRoot,
         'app',
         'src',
-        SEOUL_SUBWAY_OVERLAY,
+        'seoulSubwayDirect',
       );
-      const manifest = join(overlay, 'AndroidManifest.xml');
-      const xmlDir = join(overlay, 'res', 'xml');
-      const security = join(xmlDir, `${SEOUL_SUBWAY_NETWORK}.xml`);
-      if (!enabled) {
-        rmSync(manifest, { force: true });
-        rmSync(security, { force: true });
-        return config;
-      }
-      const { projectRoot } = config.modRequest;
-      const key = (
-        process.env.SEOUL_SUBWAY_API_KEY ||
-        rootEnv(projectRoot, ['SEOUL_SUBWAY_API_KEY']).SEOUL_SUBWAY_API_KEY ||
-        ''
-      ).trim();
-      if (!key)
-        throw new Error('SEOUL_SUBWAY_API_KEY is required for the direct subway Android QA build.');
-      const value = key
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;');
-
-      mkdirSync(xmlDir, { recursive: true });
-      writeFileSync(
-        security,
-        `<?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-  <base-config cleartextTrafficPermitted="false" />
-  <domain-config cleartextTrafficPermitted="true">
-    <domain includeSubdomains="false">swopenapi.seoul.go.kr</domain>
-  </domain-config>
-</network-security-config>
-`,
-      );
-      writeFileSync(
-        manifest,
-        `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:networkSecurityConfig="@xml/${SEOUL_SUBWAY_NETWORK}">
-    <meta-data android:name="${SEOUL_SUBWAY_METADATA}" android:value="${value}" />
-  </application>
-</manifest>
-`,
-      );
+      rmSync(join(overlay, 'AndroidManifest.xml'), { force: true });
+      rmSync(join(overlay, 'res', 'xml', 'ourroad_seoul_subway_network_security.xml'), {
+        force: true,
+      });
       return config;
     },
   ]);
@@ -158,7 +100,6 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     .replace(/^kakao(?=[\da-f]{32}$)/i, '');
   const qaMode = process.env.OURROAD_ANDROID_QA;
   const releaseQa = qaMode === 'release';
-  const directSubwayQa = releaseQa && process.env.OURROAD_ANDROID_SUBWAY_DIRECT === '1';
   const app: ExpoConfig = {
     ...config,
     name: releaseQa ? '모두의 길 테스트' : (config.name ?? '모두의 길'),
@@ -177,12 +118,16 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     extra: {
       ...config.extra,
       kakaoMapJsKey: pick('KAKAO_MAP_JS_KEY'),
-      kakaoMapWebViewJsKey: pick('KAKAO_MAP_WEBVIEW_JS_KEY'),
-      kakaoMapWebViewOrigin: pick('KAKAO_MAP_WEBVIEW_ORIGIN') || 'https://localhost',
+      ...(process.env.OURROAD_EXPO_WEB_EXPORT === '1'
+        ? {}
+        : {
+            kakaoMapWebViewJsKey: pick('KAKAO_MAP_WEBVIEW_JS_KEY'),
+            kakaoMapWebViewOrigin: pick('KAKAO_MAP_WEBVIEW_ORIGIN') || 'https://localhost',
+          }),
       apiBaseUrl: pick('EXPO_PUBLIC_API_BASE_URL') || 'https://api.ourroad.life',
     },
   };
-  const nativeApp = withSeoulSubwayAndroid(withKakaoAndroid(app, kakaoNativeKey), directSubwayQa);
+  const nativeApp = removeLegacySubwayAndroid(withKakaoAndroid(app, kakaoNativeKey));
   return withGradleProperties(nativeApp, (config) => {
     config.modResults = AndroidConfig.BuildProperties.updateAndroidBuildProperty(
       config.modResults,

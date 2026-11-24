@@ -1,4 +1,5 @@
 import { t } from '@modu/copy';
+import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { radius, size, space } from '../tokens.ts';
 import { AppText } from './AppText.tsx';
@@ -10,6 +11,7 @@ export interface ButtonProps {
   variant?: 'primary' | 'secondary' | 'on-brand' | 'on-brand-outline';
   disabled?: boolean;
   busy?: boolean;
+  leadingIcon?: (tone: string) => ReactNode;
   labelSuffix?: string;
   testID?: string;
 }
@@ -20,6 +22,7 @@ export function Button({
   variant = 'primary',
   disabled = false,
   busy = false,
+  leadingIcon,
   labelSuffix,
   testID,
 }: ButtonProps) {
@@ -47,7 +50,7 @@ export function Button({
       style={({ pressed }) => ({
         minHeight: size['primary-action'],
         minWidth: size['touch-min-android-dp'],
-        paddingHorizontal: space['5'],
+        paddingHorizontal: leadingIcon ? space['3'] : space['5'],
         paddingVertical: space['2'],
         borderRadius: radius.control,
         borderWidth: primary && !inactive ? 0 : outlineOnBrand && !inactive ? 2 : 1.5,
@@ -77,6 +80,7 @@ export function Button({
         gap: space['2'],
       })}
     >
+      {leadingIcon?.(tone)}
       <AppText variant="headline" tone={tone} style={{ textAlign: 'center', flexShrink: 1 }}>
         {label}
       </AppText>

@@ -1,5 +1,6 @@
 import {
   RouteStopsResponse,
+  RouteVehiclePositionsResponse,
   TransitArrivalsResponse,
   TransitJourneysResponse,
   TransitPlansResponse,
@@ -48,8 +49,21 @@ export const fetchStationArrivals = (stationId: string, signal?: AbortSignal) =>
     signal,
   );
 
-export const fetchRouteStops = (routeId: string, client: ApiClient = api) =>
-  client.get(`/v1/transit/routes/${encodeURIComponent(routeId)}/stops`, RouteStopsResponse);
+export const fetchRouteStops = (routeId: string, client: ApiClient = api, signal?: AbortSignal) =>
+  client.get(`/v1/transit/routes/${encodeURIComponent(routeId)}/stops`, RouteStopsResponse, signal);
+
+export const fetchRouteVehiclePositions = (
+  routeId: string,
+  signal?: AbortSignal,
+  routeNumber?: string,
+) => {
+  const query = routeNumber ? `?${new URLSearchParams({ route_no: routeNumber })}` : '';
+  return api.get(
+    `/v1/transit/routes/${encodeURIComponent(routeId)}/vehicles${query}`,
+    RouteVehiclePositionsResponse,
+    signal,
+  );
+};
 
 export const fetchTransitJourneys = (body: TransitJourneyRequest, signal?: AbortSignal) =>
   api.post('/v1/transit/journeys', body, TransitJourneysResponse, signal);

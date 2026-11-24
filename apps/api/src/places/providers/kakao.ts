@@ -1,7 +1,6 @@
 import type { PlaceCategory } from '@modu/contracts';
 import {
   ProviderError,
-  withTimeout,
   type LatLng,
   type PlaceProvider,
   type ProviderAddress,
@@ -72,24 +71,18 @@ export function createKakaoLocalProvider(opts: {
   const timeoutMs = opts.timeoutMs ?? 3_000;
 
   async function get(path: string, params: Record<string, string>): Promise<Row> {
-    let res: Response;
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
-      res = await withTimeout(
-        f(`${base}${path}?${new URLSearchParams(params)}`, {
-          headers: { Authorization: `KakaoAK ${opts.restKey}` },
-        }),
-        timeoutMs,
-      );
+      const res = await f(`${base}${path}?${new URLSearchParams(params)}`, {
+        headers: { Authorization: `KakaoAK ${opts.restKey}` },
+        signal,
+      });
+      if (res.status === 429) throw new ProviderError('quota');
+      if (!res.ok) throw new ProviderError('unavailable');
+      return (await res.json()) as Row;
     } catch (e) {
       if (e instanceof ProviderError) throw e;
-      throw new ProviderError('unavailable');
-    }
-    if (res.status === 429) throw new ProviderError('quota');
-    if (!res.ok) throw new ProviderError('unavailable');
-    try {
-      return (await res.json()) as Row;
-    } catch {
-      throw new ProviderError('unavailable');
+      throw new ProviderError(signal.aborted ? 'timeout' : 'unavailable');
     }
   }
 

@@ -1,8 +1,16 @@
 import type { ManeuverType, RouteLevel } from '@modu/contracts';
 import { t, tSpeech, type CopyKey } from '@modu/copy';
-import { elevation, radius, space } from '@modu/ui';
+import { elevation, radius, size, space } from '@modu/ui';
 import type { LatLng, MapMarker, MapScene } from '@modu/ui/map';
-import { AppText, Button, ButtonRow, SwitchRow, useColorAt } from '@modu/ui/native';
+import {
+  AppText,
+  Button,
+  ButtonRow,
+  SwitchRow,
+  useColorAt,
+  useIsLargeLayout,
+  useTextScale,
+} from '@modu/ui/native';
 import {
   router,
   useFocusEffect,
@@ -11,7 +19,15 @@ import {
   useNavigation,
 } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, BackHandler, Platform, Pressable, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  BackHandler,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MapView } from '../../src/features/map/MapView.tsx';
 import { distanceM } from '../../src/features/map/geo.ts';
@@ -254,6 +270,8 @@ function BannerBox({
 
 export default function Navigate() {
   const colorAt = useColorAt();
+  const largeLayout = useIsLargeLayout();
+  const large = useTextScale() === 'XLARGE' || largeLayout;
   const view = useNavSession();
   const { practice: practiceParam } = useLocalSearchParams<{ practice?: string }>();
   const navigation = useNavigation();
@@ -567,25 +585,31 @@ export default function Navigate() {
           gap: space['4'],
         }}
       >
-        {view.practice ? <PracticeTag /> : null}
-        {cautionNotice}
-        <View
-          ref={cardRef}
-          testID="nav-card"
-          accessible
-          accessibilityRole="header"
-          accessibilityLabel={cardSpeech}
-          style={{ flex: 1, justifyContent: 'center', gap: space['4'] }}
-        >
-          <AppText testID="nav-card-text" variant="tab-title" tone="ink.inverse">
-            {`${arrow ? `${arrow} ` : ''}${cardScreen}`}
-          </AppText>
-          {rest ? (
-            <AppText variant="headline" tone="ink.inverse">
-              {rest.screen}
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, gap: space['4'] }}>
+          {view.practice ? <PracticeTag /> : null}
+          {cautionNotice}
+          <View
+            ref={cardRef}
+            testID="nav-card"
+            accessible
+            accessibilityRole="header"
+            accessibilityLabel={cardSpeech}
+            style={{ flexGrow: 1, flexShrink: 0, justifyContent: 'center', gap: space['4'] }}
+          >
+            <AppText testID="nav-card-text" variant="tab-title" tone="ink.inverse">
+              {`${arrow ? `${arrow} ` : ''}${cardScreen}`}
             </AppText>
-          ) : null}
-        </View>
+            {rest ? (
+              <AppText
+                variant="headline"
+                tone="ink.inverse"
+                style={{ fontVariant: ['tabular-nums'] }}
+              >
+                {rest.screen}
+              </AppText>
+            ) : null}
+          </View>
+        </ScrollView>
         <Button
           testID="nav-dim-off"
           variant="secondary"
@@ -611,127 +635,151 @@ export default function Navigate() {
           gap: space['4'],
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['3'] }}>
-          <View accessible accessibilityRole="header" style={{ flex: 1 }}>
-            <AppText variant="sheet-title">{t('nav.title')}</AppText>
-          </View>
-          <Pressable
-            testID="nav-big-map"
-            accessibilityRole="button"
-            accessibilityLabel={t('nav.big.map')}
-            onPress={() => setBigOverride(false)}
-            style={({ pressed }) => ({
-              minHeight: 48,
-              paddingHorizontal: space['4'],
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: space['2'],
-              borderRadius: radius.pill,
-              borderWidth: 1.5,
-              borderColor: colorAt('line.control'),
-              backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
-            })}
-          >
-            <Icon name="map-outline" size={20} />
-            <AppText variant="label" weight={700}>
-              {t('nav.big.map')}
-            </AppText>
-          </Pressable>
-        </View>
-        {view.practice ? <PracticeTag /> : null}
-        {cautionNotice}
-        {view.banner ? (
-          <BannerBox
-            banner={view.banner}
-            accuracyM={view.position?.accuracyM ?? null}
-            level={view.level}
-          />
-        ) : null}
-        <View
-          ref={cardRef}
-          testID="nav-card"
-          accessible
-          accessibilityRole="header"
-          accessibilityLabel={cardSpeech}
-          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: space['5'] }}
-        >
-          {arrow ? (
-            <View
-              style={{
-                width: 200,
-                height: 200,
-                borderRadius: 48,
-                backgroundColor: colorAt(uncertain ? 'surface.sunken' : 'brand.route'),
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, gap: space['4'] }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['3'] }}>
+            <View accessible accessibilityRole="header" style={{ flex: 1, minWidth: 0 }}>
+              <AppText variant="sheet-title">{t('nav.title')}</AppText>
+            </View>
+            <Pressable
+              testID="nav-big-map"
+              accessibilityRole="button"
+              accessibilityLabel={t('nav.big.map')}
+              onPress={() => setBigOverride(false)}
+              style={({ pressed }) => ({
+                minHeight: size['touch-min-android-dp'],
+                flexShrink: 1,
+                paddingHorizontal: space['3'],
+                paddingVertical: space['1'],
+                flexDirection: 'row',
                 alignItems: 'center',
-                justifyContent: 'center',
-              }}
+                gap: space['2'],
+                borderRadius: radius.pill,
+                borderWidth: 1.5,
+                borderColor: colorAt('line.control'),
+                backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
+              })}
             >
-              <Text
-                testID="nav-arrow"
-                accessible={false}
-                allowFontScaling={false}
+              <Icon name="map-outline" size={20} />
+              <AppText variant="label" weight={700} style={{ textAlign: 'center', flexShrink: 1 }}>
+                {t('nav.big.map')}
+              </AppText>
+            </Pressable>
+          </View>
+          {view.practice ? <PracticeTag /> : null}
+          {cautionNotice}
+          {view.banner ? (
+            <BannerBox
+              banner={view.banner}
+              accuracyM={view.position?.accuracyM ?? null}
+              level={view.level}
+            />
+          ) : null}
+          <View
+            ref={cardRef}
+            testID="nav-card"
+            accessible
+            accessibilityRole="header"
+            accessibilityLabel={cardSpeech}
+            style={{
+              flexGrow: 1,
+              flexShrink: 0,
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: space['4'],
+            }}
+          >
+            {arrow ? (
+              <View
                 style={{
-                  fontSize: 132,
-                  lineHeight: 160,
-                  fontWeight: '700',
-                  color: colorAt(uncertain ? 'ink.500' : 'ink.inverse'),
+                  width: 200,
+                  maxWidth: '100%',
+                  aspectRatio: 1,
+                  borderRadius: radius.sheet,
+                  backgroundColor: colorAt(uncertain ? 'surface.sunken' : 'brand.route'),
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                {arrow}
-              </Text>
-            </View>
-          ) : null}
-          <AppText testID="nav-card-text" variant="tab-title" style={{ textAlign: 'center' }}>
-            {cardScreen}
-          </AppText>
-        </View>
-        {stepNow > 0 && steps.length > 1 ? (
-          <View
-            testID="nav-big-step"
-            accessible
-            accessibilityLabel={tSpeech('nav.big.step', { i: stepNow, n: steps.length })}
-            style={{ alignItems: 'center', gap: space['2'] }}
-          >
-            <View style={{ flexDirection: 'row', gap: space['1'] }}>
-              {steps.map((m, i) => (
-                <View
-                  key={m.seq}
+                <Text
+                  testID="nav-arrow"
+                  accessible={false}
+                  allowFontScaling={false}
                   style={{
-                    width: i + 1 === stepNow ? 24 : 10,
-                    height: 10,
-                    borderRadius: 5,
-                    backgroundColor: colorAt(
-                      i + 1 < stepNow
-                        ? 'brand.teal'
-                        : i + 1 === stepNow
-                          ? 'brand.route'
-                          : 'line.control',
-                    ),
+                    fontSize: 132,
+                    lineHeight: 160,
+                    fontWeight: '700',
+                    color: colorAt(uncertain ? 'ink.500' : 'ink.inverse'),
+                  }}
+                >
+                  {arrow}
+                </Text>
+              </View>
+            ) : null}
+            <AppText
+              testID="nav-card-text"
+              variant="tab-title"
+              style={{ textAlign: 'center', fontVariant: ['tabular-nums'] }}
+            >
+              {cardScreen}
+            </AppText>
+          </View>
+          {stepNow > 0 && steps.length > 1 ? (
+            <View
+              testID="nav-big-step"
+              accessible
+              accessibilityLabel={tSpeech('nav.big.step', { i: stepNow, n: steps.length })}
+              style={{ alignItems: 'center', gap: space['2'] }}
+            >
+              <View
+                aria-hidden
+                style={{
+                  width: '100%',
+                  height: space['2'],
+                  borderRadius: radius.pill,
+                  backgroundColor: colorAt('surface.sunken'),
+                  overflow: 'hidden',
+                }}
+              >
+                <View
+                  style={{
+                    width: `${(stepNow / steps.length) * 100}%`,
+                    height: '100%',
+                    backgroundColor: colorAt('brand.route'),
                   }}
                 />
-              ))}
+              </View>
+              <AppText variant="label" weight={700} tone="ink.600">
+                {t('nav.big.step', { i: stepNow, n: steps.length })}
+              </AppText>
             </View>
-            <AppText variant="label" weight={700} tone="ink.600">
-              {t('nav.big.step', { i: stepNow, n: steps.length })}
-            </AppText>
-          </View>
-        ) : null}
-        {rest ? (
-          <View testID="nav-remaining" accessible accessibilityLabel={rest.speech}>
-            <AppText variant="headline" tone="ink.600" style={{ textAlign: 'center' }}>
-              {rest.screen}
-            </AppText>
-          </View>
-        ) : null}
+          ) : null}
+          {rest ? (
+            <View testID="nav-remaining" accessible accessibilityLabel={rest.speech}>
+              <AppText
+                variant="headline"
+                tone="ink.600"
+                style={{ textAlign: 'center', fontVariant: ['tabular-nums'] }}
+              >
+                {rest.screen}
+              </AppText>
+            </View>
+          ) : null}
+        </ScrollView>
         {voiceOn ? <VoiceButton testID="nav-voice-command" onCommand={onVoice} /> : null}
         <ButtonRow>
           <Button
             testID="nav-big-repeat"
-            variant="secondary"
             label={t('nav.big.repeat')}
+            leadingIcon={(tone) => <Icon name="volume-high" size={20} tone={tone} />}
             onPress={repeatGuidance}
           />
-          <Button testID="nav-end" label={t('nav.end')} onPress={confirmEnd} />
+          <Button
+            testID="nav-end"
+            label={t('nav.end')}
+            leadingIcon={(tone) => <Icon name="stop-circle-outline" size={20} tone={tone} />}
+            variant="secondary"
+            onPress={confirmEnd}
+          />
         </ButtonRow>
         {speechNotice}
         {endDialog}
@@ -749,7 +797,7 @@ export default function Navigate() {
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        gap: space['4'],
+        gap: space['3'],
         backgroundColor: colorAt('surface.card'),
         borderColor: colorAt('line.card'),
         borderWidth: 1,
@@ -766,9 +814,7 @@ export default function Navigate() {
           width: 56,
           height: 56,
           borderRadius: radius.control,
-          backgroundColor: arrow
-            ? colorAt(uncertain ? 'surface.sunken' : 'brand.route')
-            : 'transparent',
+          backgroundColor: colorAt(arrow && !uncertain ? 'brand.route' : 'surface.sunken'),
           alignItems: 'center',
           justifyContent: 'center',
         }}
@@ -781,12 +827,18 @@ export default function Navigate() {
           >
             {arrow}
           </AppText>
-        ) : null}
+        ) : (
+          <Icon
+            name={waiting || uncertain ? 'crosshairs-question' : 'flag-checkered'}
+            size={24}
+            tone="ink.600"
+          />
+        )}
       </View>
       <AppText
         testID="nav-card-text"
-        variant="title"
-        style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}
+        variant="sheet-title"
+        style={{ flex: 1, minWidth: 0, fontVariant: ['tabular-nums'] }}
       >
         {cardScreen}
       </AppText>
@@ -838,25 +890,39 @@ export default function Navigate() {
           accessibilityElementsHidden={!rest}
           importantForAccessibility={rest ? 'auto' : 'no-hide-descendants'}
           aria-hidden={!rest}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}
         >
-          <AppText variant="headline" style={{ fontVariant: ['tabular-nums'] }}>
+          {rest ? <Icon name="map-marker-distance" size={20} tone="brand.route-ink" /> : null}
+          <AppText variant="headline" style={{ flex: 1, fontVariant: ['tabular-nums'] }}>
             {rest?.screen ?? '\u00a0'}
           </AppText>
         </View>
       }
       footer={
-        <View style={{ flexDirection: 'row', gap: space['2'] }}>
-          <View style={{ flex: 2 }}>
+        <View style={{ flexDirection: large ? 'column' : 'row', gap: space['2'] }}>
+          <View style={large ? undefined : { flex: 3 }}>
             <Button
               testID="nav-map-mode"
               label={t(cameraMode === 'follow' ? 'nav.map.overview' : 'nav.map.follow')}
+              leadingIcon={(tone) => (
+                <Icon
+                  name={cameraMode === 'follow' ? 'map-outline' : 'crosshairs-gps'}
+                  size={20}
+                  tone={tone}
+                />
+              )}
               onPress={changeCameraMode}
-              variant="secondary"
               disabled={!route}
             />
           </View>
-          <View style={{ flex: 1 }}>
-            <Button testID="nav-end" label={t('nav.end')} onPress={confirmEnd} />
+          <View style={large ? undefined : { flex: 2 }}>
+            <Button
+              testID="nav-end"
+              label={t('nav.end')}
+              variant="secondary"
+              leadingIcon={(tone) => <Icon name="stop-circle-outline" size={20} tone={tone} />}
+              onPress={confirmEnd}
+            />
           </View>
         </View>
       }

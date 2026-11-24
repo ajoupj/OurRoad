@@ -106,8 +106,16 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
     }
     if (voice && tts !== 'unavailable' && item.type !== 'STATUS') {
       ports.speech.speak(item.text.speech, {
-        onEnd: () => finish(item),
-        onError: () => finish(item),
+        onEnd: () => {
+          if (current !== item) return;
+          if (banner.notice === 'error.tts_unavailable') setBanner({ notice: null });
+          finish(item);
+        },
+        onError: () => {
+          if (current !== item) return;
+          setBanner({ notice: 'error.tts_unavailable' });
+          finish(item);
+        },
       });
       return;
     }
@@ -127,6 +135,19 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
     if (item.priority === 0 && current && current.priority !== 0) interrupt();
     pump();
     return result;
+  }
+
+  function cancel(key: string): void {
+    queue.remove(key);
+    if (last?.key === key) {
+      last = null;
+      if (!current) setBanner({ text: null });
+    }
+    if (current?.key === key) {
+      interrupt();
+      setBanner({ text: null });
+      pump();
+    }
   }
 
   return {
@@ -166,17 +187,11 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
     },
 
     cancelInfo(key: string): void {
-      const fullKey = `INFO|${key}`;
-      queue.remove(fullKey);
-      if (last?.key === fullKey) {
-        last = null;
-        if (!current) setBanner({ text: null });
-      }
-      if (current?.key === fullKey) {
-        interrupt();
-        setBanner({ text: null });
-        pump();
-      }
+      cancel(`INFO|${key}`);
+    },
+
+    cancelEvent(event: GuidanceEvent): void {
+      cancel(dedupeKey(event));
     },
 
     announceStatus(key: string, text: string): PushResult | 'skipped' {
@@ -217,6 +232,7 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
 
     stopAll(): void {
       queue.clear();
+      last = null;
       lastHapticAt = -Infinity;
       interrupt();
       for (const timer of previewTimers) clearTimeout(timer);

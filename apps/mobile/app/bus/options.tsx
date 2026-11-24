@@ -35,7 +35,8 @@ import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
 import { Note } from '../../src/ui/Guidance.tsx';
 import { kakaoTransitUrl } from '../../src/features/routes/handoff.ts';
 import { resolveOrigin } from '../../src/features/routes/request.ts';
-import { useTrip } from '../../src/features/search/stores.ts';
+import { isJinjuTransitArea } from '../../src/features/region/transit-area.ts';
+import { hasTripCoordinates, useTrip } from '../../src/features/search/stores.ts';
 import {
   routeRequestOptions,
   useRoutingSettings,
@@ -272,10 +273,16 @@ export default function BusOptions() {
       : null;
   const currentOrigin = origin?.kind === 'current' ? origin : null;
   const requestKey = JSON.stringify([tripKey, currentOrigin, attempt]);
-  const filter =
+  const current = lookup?.key === requestKey ? lookup : null;
+  const tripOrigin = current?.origin ?? (hasTripCoordinates(origin) ? origin : null);
+  const subwayAvailable =
+    !isJinjuTransitArea(tripOrigin) &&
+    !isJinjuTransitArea(hasDestination ? { lat: destLat, lng: destLng } : null);
+  const requestedFilter =
     selectedFilter?.entryFilter === entryFilter
       ? selectedFilter.filter
       : (entryFilter ?? rememberedTransitFilter(tripKey, wheelchair ? 'SUBWAY' : 'ALL'));
+  const filter = subwayAvailable ? requestedFilter : 'BUS';
   const searchEndpoint = (field: 'origin' | 'destination') =>
     router.navigate({
       pathname: '/search',
@@ -368,7 +375,6 @@ export default function BusOptions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey, currentOrigin]);
 
-  const current = lookup?.key === requestKey ? lookup : null;
   const bus = current?.bus ?? LOADING;
   const journeys = current?.journeys ?? LOADING;
   const response = bus.kind === 'ready' ? bus.response : null;
@@ -529,26 +535,28 @@ export default function BusOptions() {
             label={t('trip.mode.transit')}
             role="tab"
             selected
-            onPress={() => setFilter('ALL')}
+            onPress={() => setFilter(subwayAvailable ? 'ALL' : 'BUS')}
           />
         </View>
-        <View
-          testID="transit-filters"
-          accessibilityRole="tablist"
-          accessibilityLabel={t('transit.compare.filters')}
-          style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}
-        >
-          {FILTERS.map(([mode, label, id]) => (
-            <Chip
-              key={mode}
-              testID={`transit-filter-${id}`}
-              label={t(label)}
-              role="tab"
-              selected={filter === mode}
-              onPress={() => setFilter(mode)}
-            />
-          ))}
-        </View>
+        {subwayAvailable ? (
+          <View
+            testID="transit-filters"
+            accessibilityRole="tablist"
+            accessibilityLabel={t('transit.compare.filters')}
+            style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}
+          >
+            {FILTERS.map(([mode, label, id]) => (
+              <Chip
+                key={mode}
+                testID={`transit-filter-${id}`}
+                label={t(label)}
+                role="tab"
+                selected={filter === mode}
+                onPress={() => setFilter(mode)}
+              />
+            ))}
+          </View>
+        ) : null}
         {filter !== 'SUBWAY' ? (
           wheelchair ? (
             <AppText testID="transit-wheelchair-low-floor" variant="label" weight={700}>
@@ -612,7 +620,7 @@ export default function BusOptions() {
                 <AppText testID="bus-no-plan" accessibilityRole="alert">
                   {t(`bus.no_plan.${response.no_plan_reason}` as CopyKey)}
                 </AppText>
-                <MobilityCallButton testID="bus-mobility-call" />
+                <MobilityCallButton testID="bus-mobility-call" origin={tripOrigin} />
               </>
             ) : null}
             {!lowFloorOnly && ((showBus && busPlans.length > 0) || hasBusJourney) ? (

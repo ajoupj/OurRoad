@@ -24,10 +24,17 @@ import {
 } from '../../../src/features/map/api.ts';
 import { envLayers, legendLines } from '../../../src/features/map/env-layers.ts';
 import { LegendBody } from '../../../src/features/map/EnvLegendView.tsx';
-import { distanceText, rowParts, type Point } from '../../../src/features/map/geo.ts';
+import {
+  distanceText,
+  mapCenterFromParams,
+  mapCenterParams,
+  rowParts,
+  type Point,
+} from '../../../src/features/map/geo.ts';
 import { useHere } from '../../../src/features/map/here.ts';
 import { goToFavorite } from '../../../src/features/map/home.tsx';
 import { STORED_BUS_FETCH_DATE } from '../../../src/features/offline/bus-stops.ts';
+import { isJinjuTransitArea } from '../../../src/features/region/transit-area.ts';
 import { startReport } from '../../../src/features/report/start.ts';
 import { tripStore, useFavorites } from '../../../src/features/search/stores.ts';
 import { useSettings } from '../../../src/features/settings/index.ts';
@@ -39,6 +46,13 @@ import { Icon, type IconName } from '../../../src/ui/Icon.tsx';
 
 const MAX_STOPS = 5;
 const MAX_FACILITIES = 10;
+const GROUP_ICON = {
+  all: 'format-list-bulleted',
+  favorites: 'star-outline',
+  stops: 'bus-stop',
+  facilities: 'wheelchair-accessibility',
+  stations: 'subway-variant',
+} as const satisfies Record<Group | 'all', IconName>;
 
 type Load<T> =
   { kind: 'loading' } | { kind: 'ready'; data: T } | { kind: 'failed'; error: unknown };
@@ -71,21 +85,30 @@ export default function NearbyList() {
   const { settings } = useSettings();
   const { items: favorites } = useFavorites();
   const layers = useMemo(() => envLayers(settings?.preferences ?? []), [settings?.preferences]);
-  const { focus, filter } = useLocalSearchParams<{ focus?: string; filter?: string }>();
+  const { focus, filter, centerLat, centerLng } = useLocalSearchParams<{
+    focus?: string;
+    filter?: string;
+    centerLat?: string;
+    centerLng?: string;
+  }>();
+  const [browsePoint, setBrowsePoint] = useState(() => mapCenterFromParams(centerLat, centerLng));
   const focusedInterest = FacilityInterest.options.find((interest) => interest === focus);
   const interests = focusedInterest ? [focusedInterest] : (settings?.facility_interests ?? []);
   const wantStops = interests.includes('BUS_STOP') || filter === 'stops';
   const facInterests = interests.filter((i) => i !== 'BUS_STOP');
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
-  const point: Point | null = fix ? { lat: fix.lat, lng: fix.lng } : null;
+  const point: Point | null = browsePoint ?? (fix ? { lat: fix.lat, lng: fix.lng } : null);
   const pointRevision = here.kind === 'locating' ? (here.previousAttempt ?? 0) : locateAttempt;
   const facilityLocationTooUncertain =
+    !browsePoint &&
     fix?.accuracyM !== undefined &&
     fix.accuracyM !== null &&
     fix.accuracyM > MAX_FACILITY_LOCATION_ERROR_M;
   const pointKey = point ? `${point.lat.toFixed(5)},${point.lng.toFixed(5)}` : null;
-  const stopsAtCurrentLocation = point !== null && !facilityLocationTooUncertain;
-  const stopsCenter = stopsAtCurrentLocation ? point : DEFAULT_MAP_CENTER;
+  const subwayAvailable = !isJinjuTransitArea(point);
+  const stopsAtPoint = point !== null && !facilityLocationTooUncertain;
+  const stopsCenter = stopsAtPoint ? point : DEFAULT_MAP_CENTER;
+  const stopsAtCurrentLocation = stopsAtPoint && !browsePoint;
   const center = point
     ? { type: 'Point' as const, coordinates: [point.lng, point.lat] as [number, number] }
     : null;
@@ -94,7 +117,7 @@ export default function NearbyList() {
     fetchEnvMeta(),
   );
   const [stops, retryStops] = useLoad(
-    wantStops ? `stops:${stopsAtCurrentLocation ? pointKey : 'suwon-map'}` : null,
+    wantStops ? `stops:${stopsAtPoint ? pointKey : 'default-map'}` : null,
     () => fetchNearbyBusBoard(stopsCenter),
     pointRevision,
   );
@@ -121,7 +144,7 @@ export default function NearbyList() {
   );
 
   const [stations] = useLoad<StationsNearbyResponse>(
-    pointKey && !focusedInterest ? `stn:${pointKey}` : null,
+    pointKey && !focusedInterest && subwayAvailable ? `stn:${pointKey}` : null,
     () => fetchNearbyStations(point!),
     pointRevision,
   );
@@ -156,11 +179,13 @@ export default function NearbyList() {
     ...(facInterests.length > 0 ? (['facilities'] as const) : []),
     ...(stationItems.length > 0 ? (['stations'] as const) : []),
   ];
-  const [picked, setPicked] = useState<Group | 'all'>(
+  const [selectedGroup, setPicked] = useState<Group | 'all'>(
     filter === 'stops' || filter === 'facilities' || filter === 'favorites' || filter === 'stations'
       ? filter
       : 'all',
   );
+  const picked = !subwayAvailable && selectedGroup === 'stations' ? 'all' : selectedGroup;
+  if (picked !== selectedGroup) setPicked(picked);
   const shown = (g: Group) => picked === 'all' || picked === g;
   const facilityOutsideArea =
     facilities.kind === 'failed' && isFacilityOutsideArea(facilities.error);
@@ -184,54 +209,59 @@ export default function NearbyList() {
         <View
           testID="list-here"
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
             gap: space['3'],
             padding: space['3'],
-            paddingLeft: space['4'],
             borderRadius: radius.card,
             backgroundColor: colorAt('surface.card'),
             borderWidth: 1,
             borderColor: colorAt('line.card'),
           }}
         >
-          <Icon name="crosshairs-gps" tone="brand.route" />
-          <View style={{ flex: 1 }}>
-            {here.kind === 'locating' ? (
-              <AppText tone="ink.600">{t('map.location.locating')}</AppText>
-            ) : here.kind === 'ok' ? (
-              <AppText accessibilityLabel={tSpeech('map.list.here', { m: here.accuracyM ?? 0 })}>
-                {t('map.list.here', { m: here.accuracyM ?? 0 })}
-              </AppText>
-            ) : (
-              <View style={{ gap: space['2'] }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
+            <Icon name="crosshairs-gps" size={20} tone="brand.route-ink" />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {browsePoint ? (
+                <AppText tone="ink.600">{t('bus.home.map_center')}</AppText>
+              ) : here.kind === 'locating' ? (
+                <AppText tone="ink.600">{t('map.location.locating')}</AppText>
+              ) : here.kind === 'ok' ? (
+                <AppText
+                  accessibilityLabel={tSpeech('map.list.here', { m: here.accuracyM ?? 0 })}
+                  style={{ fontVariant: ['tabular-nums'] }}
+                >
+                  {t('map.list.here', { m: here.accuracyM ?? 0 })}
+                </AppText>
+              ) : (
                 <AppText tone="ink.600">{t(locationIssue)}</AppText>
-                {Platform.OS !== 'web' ? (
-                  <Button
-                    variant="secondary"
-                    label={t('map.location.open_settings')}
-                    onPress={() => void Linking.openSettings()}
-                  />
-                ) : null}
-              </View>
-            )}
+              )}
+            </View>
+            <Pressable
+              testID="list-relocate"
+              accessibilityRole="button"
+              accessibilityLabel={t('map.list.relocate')}
+              onPress={() => {
+                setBrowsePoint(undefined);
+                setLocateAttempt((n) => n + 1);
+              }}
+              style={({ pressed }) => ({
+                width: size['touch-min-android-dp'],
+                height: size['touch-min-android-dp'],
+                borderRadius: radius.pill,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: colorAt(pressed ? 'surface.selected' : 'surface.sunken'),
+              })}
+            >
+              <Icon name="refresh" tone="ink.900" />
+            </Pressable>
           </View>
-          <Pressable
-            testID="list-relocate"
-            accessibilityRole="button"
-            accessibilityLabel={t('map.list.relocate')}
-            onPress={() => setLocateAttempt((n) => n + 1)}
-            style={({ pressed }) => ({
-              width: size['touch-min-android-dp'],
-              height: size['touch-min-android-dp'],
-              borderRadius: radius.pill,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: colorAt(pressed ? 'surface.selected' : 'surface.sunken'),
-            })}
-          >
-            <Icon name="refresh" tone="ink.900" />
-          </Pressable>
+          {needLocation && Platform.OS !== 'web' ? (
+            <Button
+              variant="secondary"
+              label={t('map.location.open_settings')}
+              onPress={() => void Linking.openSettings()}
+            />
+          ) : null}
         </View>
 
         {groups.length > 1 ? (
@@ -249,6 +279,7 @@ export default function NearbyList() {
                 key={g}
                 role="tab"
                 testID={`list-filter-${g}`}
+                icon={GROUP_ICON[g]}
                 label={t(`map.list.filter.${g}`)}
                 selected={picked === g}
                 onPress={() => setPicked(g)}
@@ -305,7 +336,7 @@ export default function NearbyList() {
           <Area title={t('map.list.stops')} testID="list-stops">
             {!stopsAtCurrentLocation ? (
               <AppText variant="label" tone="ink.600">
-                {t('bus.home.map_base')}
+                {t('bus.home.map_center')}
               </AppText>
             ) : null}
             {stops.kind === 'loading' ? (
@@ -356,13 +387,13 @@ export default function NearbyList() {
                   </AppText>
                 ) : null}
                 <Button
-                  testID="list-suwon-facilities"
+                  testID="list-browse-facilities"
                   variant="secondary"
-                  label={t('map.facilities.suwon')}
+                  label={t('map.facilities.browse')}
                   onPress={() =>
                     router.push({
                       pathname: '/search-map',
-                      params: { tab: 'discover', area: 'suwon' },
+                      params: { tab: 'discover', ...mapCenterParams(browsePoint) },
                     })
                   }
                 />
@@ -445,7 +476,7 @@ function Area(props: { title?: string; testID: string; children: ReactNode }) {
   return (
     <View testID={props.testID} style={{ gap: space['2'] }}>
       {props.title ? (
-        <AppText variant="label" weight={700} tone="ink.600" accessibilityRole="header">
+        <AppText variant="headline" accessibilityRole="header">
           {props.title}
         </AppText>
       ) : null}
@@ -476,8 +507,8 @@ function Row(props: {
       style={({ pressed }) => ({
         minHeight: size['primary-action'],
         paddingVertical: space['3'],
-        paddingHorizontal: space['4'],
-        gap: space['3'],
+        paddingHorizontal: space['3'],
+        gap: space['2'],
         flexDirection: 'row',
         alignItems: 'center',
         borderRadius: radius.card,
@@ -490,7 +521,7 @@ function Row(props: {
         style={{
           width: 40,
           height: 40,
-          borderRadius: 20,
+          borderRadius: radius.inner,
           backgroundColor: colorAt('surface.sunken'),
           alignItems: 'center',
           justifyContent: 'center',
@@ -498,31 +529,20 @@ function Row(props: {
       >
         <Icon name={props.icon} tone={props.tone} />
       </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <AppText variant="headline">{`${props.parts.name} `}</AppText>
+      <View style={{ flex: 1, minWidth: 0, gap: space['1'] }}>
+        <AppText variant="headline">{props.parts.name}</AppText>
         {props.tag ? (
           <AppText variant="label" tone="ink.600">
             {props.tag.screen}
           </AppText>
         ) : null}
         {props.parts.meta ? (
-          <AppText variant="label" tone="ink.600">
-            {props.parts.meta.speech}
+          <AppText variant="label" tone="ink.600" style={{ fontVariant: ['tabular-nums'] }}>
+            {props.parts.meta.screen}
           </AppText>
         ) : null}
       </View>
-      <View
-        style={{
-          width: 40,
-          height: 40,
-          borderRadius: 20,
-          backgroundColor: colorAt('surface.selected'),
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Icon name={action.icon} tone="brand.route" />
-      </View>
+      <Icon name={action.icon} size={20} tone="brand.route-ink" />
     </Pressable>
   );
 }

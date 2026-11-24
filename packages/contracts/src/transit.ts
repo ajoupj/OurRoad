@@ -308,3 +308,48 @@ export const RouteStopsResponse = z
   })
   .meta({ id: 'RouteStopsResponse' });
 export type RouteStopsResponse = z.infer<typeof RouteStopsResponse>;
+
+const RouteVehiclePosition = z.strictObject({
+  id: z.string().min(1),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  observed_at: z.iso.datetime(),
+  low_floor: z.boolean().nullable(),
+  direction: z.string().nullable(),
+});
+
+export const RouteVehiclePositionsQuery = z.strictObject({
+  route_no: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,14}$/)
+    .optional(),
+});
+
+const routeVehiclePositionsBase = {
+  poll_after_s: z.number().int().positive(),
+};
+
+export const RouteVehiclePositionsResponse = z
+  .discriminatedUnion('status', [
+    z.strictObject({
+      ...routeVehiclePositionsBase,
+      status: z.literal('live'),
+      fetched_at: z.iso.datetime(),
+      vehicles: z.array(RouteVehiclePosition).min(1).max(50),
+    }),
+    z.strictObject({
+      ...routeVehiclePositionsBase,
+      status: z.literal('none'),
+      fetched_at: z.iso.datetime(),
+      vehicles: z.tuple([]),
+    }),
+    z.strictObject({
+      ...routeVehiclePositionsBase,
+      status: z.literal('unavailable'),
+      fetched_at: z.null(),
+      vehicles: z.tuple([]),
+    }),
+  ])
+  .meta({ id: 'RouteVehiclePositionsResponse' });
+
+export type RouteVehiclePositionsResponse = z.infer<typeof RouteVehiclePositionsResponse>;

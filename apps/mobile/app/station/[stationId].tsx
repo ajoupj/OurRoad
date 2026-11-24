@@ -11,6 +11,7 @@ import {
   stepText,
   transferTitle,
 } from '../../src/features/stations/stations.ts';
+import { SubwayLineLabels } from '../../src/features/stations/SubwayLineLabels.tsx';
 import { tripStore } from '../../src/features/search/stores.ts';
 import { announce } from '../../src/platform/a11y.ts';
 import { Icon } from '../../src/ui/Icon.tsx';
@@ -45,9 +46,9 @@ export default function StationGuideScreen() {
         ) : (
           <>
             {item.lines.length > 0 ? (
-              <AppText testID="station-lines" tone="ink.600">
-                {item.lines.join(', ')}
-              </AppText>
+              <View testID="station-lines">
+                <SubwayLineLabels lines={item.lines} />
+              </View>
             ) : null}
             {item.elevators.length > 0 ? (
               <Section title={t('station.elevators')} testID="station-elevators">

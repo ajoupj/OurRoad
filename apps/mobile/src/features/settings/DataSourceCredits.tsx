@@ -3,12 +3,15 @@ import { colorAt, radius, size, space } from '@modu/ui';
 import { AppText } from '@modu/ui/native';
 import { Link } from 'expo-router';
 import { Pressable, View } from 'react-native';
+import jinjuWalking from '../../../assets/offline/jinju-offline-manifest.json';
 import walking from '../../../assets/offline/suwon-offline-manifest.json';
 import subway from '../../../assets/offline/suwon-subway-stations.json';
+import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { STORED_BUS_FETCH_DATE } from '../offline/bus-stops.ts';
 
 type SourceCredit = {
   id: string;
+  icon: IconName;
   title: CopyKey;
   detail: string;
   links: readonly { label: CopyKey; href: `https://${string}` }[];
@@ -18,8 +21,12 @@ export function DataSourceCredits({ testID }: { testID: string }) {
   const credits = [
     {
       id: 'map',
+      icon: 'map-outline',
       title: 'settings.sources.credit.map',
-      detail: t('settings.sources.credit.map_detail', { date: walking.asOf }),
+      detail: t('settings.sources.credit.map_detail', {
+        date: walking.asOf,
+        jinjuDate: jinjuWalking.asOf,
+      }),
       links: [
         {
           label: 'settings.sources.credit.kakao',
@@ -37,6 +44,7 @@ export function DataSourceCredits({ testID }: { testID: string }) {
     },
     {
       id: 'bus',
+      icon: 'bus-stop',
       title: 'settings.sources.credit.bus',
       detail: t('settings.sources.credit.bus_detail', { date: STORED_BUS_FETCH_DATE }),
       links: [
@@ -48,10 +56,23 @@ export function DataSourceCredits({ testID }: { testID: string }) {
           label: 'settings.sources.credit.arrival',
           href: 'https://www.data.go.kr/data/15080346/openapi.do',
         },
+        {
+          label: 'settings.sources.credit.tago_arrival',
+          href: 'https://www.data.go.kr/data/15098530/openapi.do',
+        },
+        {
+          label: 'settings.sources.credit.tago_stops',
+          href: 'https://www.data.go.kr/data/15067528/fileData.do',
+        },
+        {
+          label: 'settings.sources.credit.jinju_bus',
+          href: 'https://www.data.go.kr/data/15157536/openapi.do',
+        },
       ],
     },
     {
       id: 'subway',
+      icon: 'subway-variant',
       title: 'settings.sources.credit.subway',
       detail: t('settings.sources.credit.subway_detail', { date: subway.source_release }),
       links: [
@@ -71,6 +92,7 @@ export function DataSourceCredits({ testID }: { testID: string }) {
     },
     {
       id: 'facilities',
+      icon: 'map-marker-star-outline',
       title: 'settings.sources.credit.facilities',
       detail: t('settings.sources.credit.facilities_detail'),
       links: [
@@ -86,10 +108,27 @@ export function DataSourceCredits({ testID }: { testID: string }) {
           label: 'settings.sources.credit.cooling_shelter',
           href: 'https://www.safetydata.go.kr/disaster-data/view?dataSn=1338',
         },
+        {
+          label: 'settings.sources.credit.jinju_bf',
+          href: 'https://www.data.go.kr/data/15040736/fileData.do',
+        },
+        {
+          label: 'settings.sources.credit.gyeongnam_accessible_toilet',
+          href: 'https://www.data.go.kr/data/15124721/fileData.do',
+        },
+        {
+          label: 'settings.sources.credit.wheelchair_charger',
+          href: 'https://www.data.go.kr/data/15034533/standard.do',
+        },
+        {
+          label: 'settings.sources.credit.jinju_cooling_shelter',
+          href: 'https://www.jinju.go.kr/00134/00617/07396.web',
+        },
       ],
     },
     {
       id: 'environment',
+      icon: 'leaf',
       title: 'settings.sources.credit.environment',
       detail: t('settings.sources.credit.environment_detail'),
       links: [
@@ -118,7 +157,7 @@ export function DataSourceCredits({ testID }: { testID: string }) {
       <AppText variant="headline" accessibilityRole="header">
         {t('settings.sources.credit.title')}
       </AppText>
-      {credits.map(({ id, title, detail, links }) => (
+      {credits.map(({ id, icon, title, detail, links }) => (
         <View
           key={id}
           testID={`${testID}-${id}`}
@@ -131,9 +170,12 @@ export function DataSourceCredits({ testID }: { testID: string }) {
             backgroundColor: colorAt('surface.card'),
           }}
         >
-          <AppText variant="headline" accessibilityRole="header">
-            {t(title)}
-          </AppText>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space['2'] }}>
+            <Icon name={icon} size={20} tone="brand.route-ink" />
+            <AppText variant="headline" accessibilityRole="header" style={{ flex: 1, minWidth: 0 }}>
+              {t(title)}
+            </AppText>
+          </View>
           <AppText tone="ink.600">{detail}</AppText>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}>
             {links.map(({ label, href }) => (

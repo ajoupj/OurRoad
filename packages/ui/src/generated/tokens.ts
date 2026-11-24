@@ -89,6 +89,84 @@ export const TOKENS = {
     },
     "focus": {
       "ring": "#1B64DA"
+    },
+    "subwayLine": {
+      "1호선": {
+        "ink": "#0052A4",
+        "background": "#EAF2FB"
+      },
+      "2호선": {
+        "ink": "#00743B",
+        "background": "#E8F5EB"
+      },
+      "3호선": {
+        "ink": "#9B4100",
+        "background": "#FFF0E3"
+      },
+      "4호선": {
+        "ink": "#005E89",
+        "background": "#E7F5FC"
+      },
+      "5호선": {
+        "ink": "#674391",
+        "background": "#F2EDFA"
+      },
+      "6호선": {
+        "ink": "#855009",
+        "background": "#F8F0E4"
+      },
+      "7호선": {
+        "ink": "#535910",
+        "background": "#F1F3E6"
+      },
+      "8호선": {
+        "ink": "#A51D63",
+        "background": "#FBEAF4"
+      },
+      "9호선": {
+        "ink": "#6F571F",
+        "background": "#F6F0E2"
+      },
+      "경의중앙선": {
+        "ink": "#24685D",
+        "background": "#E7F5F1"
+      },
+      "공항철도": {
+        "ink": "#006773",
+        "background": "#E5F4F6"
+      },
+      "경춘선": {
+        "ink": "#0C6A55",
+        "background": "#E6F5ED"
+      },
+      "수인분당선": {
+        "ink": "#755200",
+        "background": "#FFF2CC"
+      },
+      "신분당선": {
+        "ink": "#B41D3A",
+        "background": "#FCEBF0"
+      },
+      "경강선": {
+        "ink": "#226484",
+        "background": "#E8F2FA"
+      },
+      "우이신설선": {
+        "ink": "#4F6710",
+        "background": "#EFF5DD"
+      },
+      "서해선": {
+        "ink": "#45640E",
+        "background": "#EDF5DC"
+      },
+      "신림선": {
+        "ink": "#366389",
+        "background": "#E8F1F9"
+      },
+      "GTX-A": {
+        "ink": "#803776",
+        "background": "#F5EAF4"
+      }
     }
   },
   "type": {

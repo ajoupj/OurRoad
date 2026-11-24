@@ -1,3 +1,7 @@
+import { isJinjuPoint, type LatLng } from '@modu/nav-core';
+import jinjuWalkingAsset from '../../../assets/offline/jinju-citywide.walkpack';
+import jinjuManifest from '../../../assets/offline/jinju-offline-manifest.json';
+import jinjuEnvironmentAsset from '../../../assets/offline/jinju-route-environment.walkpack';
 import walkingAsset from '../../../assets/offline/suwon-citywide.walkpack';
 import burdenAsset from '../../../assets/offline/suwon-general-burden.walkpack';
 import environmentAsset from '../../../assets/offline/suwon-route-environment.walkpack';
@@ -5,27 +9,40 @@ import manifest from '../../../assets/offline/suwon-offline-manifest.json';
 import { readWalkingAsset } from './read-walking-asset.ts';
 import { decodeWalkingPack, type OfflineWalkingGraph } from './pack.ts';
 
-let pending: Promise<OfflineWalkingGraph> | undefined;
+const assets = {
+  suwon: {
+    graph: walkingAsset,
+    burden: burdenAsset,
+    environment: environmentAsset,
+    sha256: manifest.assets['suwon-citywide.walkpack'].sha256,
+  },
+  jinju: {
+    graph: jinjuWalkingAsset,
+    burden: undefined,
+    environment: jinjuEnvironmentAsset,
+    sha256: jinjuManifest.assets['jinju-citywide.walkpack'].sha256,
+  },
+};
+const pending: Partial<Record<keyof typeof assets, Promise<OfflineWalkingGraph>>> = {};
 
-export function loadOfflineWalkingGraph(): Promise<OfflineWalkingGraph> {
-  pending ??= Promise.all([
-    readWalkingAsset(walkingAsset),
-    readWalkingAsset(burdenAsset).catch(() => undefined),
-    readWalkingAsset(environmentAsset).catch(() => undefined),
+export function loadOfflineWalkingGraph(point: LatLng): Promise<OfflineWalkingGraph> {
+  const city = isJinjuPoint(point) ? 'jinju' : 'suwon';
+  const { graph, burden, environment, sha256: graphSha256 } = assets[city];
+  pending[city] ??= Promise.all([
+    readWalkingAsset(graph),
+    burden === undefined ? undefined : readWalkingAsset(burden).catch(() => undefined),
+    readWalkingAsset(environment).catch(() => undefined),
   ])
-    .then(([walking, burden, environment]) =>
+    .then(([walking, burdenBytes, environmentBytes]) =>
       decodeWalkingPack(
         walking,
-        burden && { bytes: burden, graphSha256: manifest.assets['suwon-citywide.walkpack'].sha256 },
-        environment && {
-          bytes: environment,
-          graphSha256: manifest.assets['suwon-citywide.walkpack'].sha256,
-        },
+        burdenBytes && { bytes: burdenBytes, graphSha256 },
+        environmentBytes && { bytes: environmentBytes, graphSha256 },
       ),
     )
     .catch((error: unknown) => {
-      pending = undefined;
+      delete pending[city];
       throw error;
     });
-  return pending;
+  return pending[city];
 }

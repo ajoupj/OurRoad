@@ -7,12 +7,15 @@ import { t } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { DEFAULT_MAP_CENTER, type LatLng } from '@modu/ui/map';
 import { AppText, Button } from '@modu/ui/native';
+import { useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { api, ApiError } from '../../api/client.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { fetchRouteStops } from '../bus/api.ts';
+import { RouteVehicleMap } from '../bus/RouteVehicleMap.tsx';
 import { isOffline } from '../offline/fallback.ts';
+import { isJinjuTransitArea } from '../region/transit-area.ts';
 import { SEARCH_DEBOUNCE_MS, searchPlaces } from '../search/places.ts';
 
 export type { BusRouteHit } from '@modu/contracts';
@@ -47,12 +50,13 @@ async function lookup(query: string, center: LatLng, signal: AbortSignal): Promi
       return { kind: 'ready', items };
     }
 
-    const matched = await searchPlaces(query, center).catch(() => null);
+    const matched = await searchPlaces(query, center, undefined, signal).catch(() => null);
     if (signal.aborted) return { kind: 'error' };
     const place = matched?.items[0];
     if (place) {
       const { items } = await nearbyRoutes('', { lat: place.lat, lng: place.lng }, signal);
-      if (items.length > 0) return { kind: 'ready', items, around: place.name };
+      if (items.length > 0 || isJinjuTransitArea(place))
+        return { kind: 'ready', items, around: place.name };
     }
     const { items } = await nearbyRoutes(query, center, signal);
     return { kind: 'ready', items };
@@ -67,24 +71,24 @@ const headwayText = ([min, max]: [number, number]) =>
   min === max ? `${min}분` : `${min}~${max}분`;
 
 function RouteStops({ route }: { route: BusRouteHit }) {
+  const focused = useIsFocused();
   const { id: routeId, schedule } = route;
-  const [stops, setStops] = useState<RouteStopsResponse['stops'] | null | undefined>();
+  const [data, setData] = useState<RouteStopsResponse | null | undefined>();
+  const stops = data ? data.stops : data;
   const [visible, setVisible] = useState(STOPS_PAGE_SIZE);
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    let alive = true;
-    void fetchRouteStops(routeId).then(
+    if (!focused || data !== undefined) return undefined;
+    const request = new AbortController();
+    void fetchRouteStops(routeId, undefined, request.signal).then(
       (response) => {
-        if (alive) setStops(response.stops);
+        if (!request.signal.aborted) setData(response);
       },
       () => {
-        if (alive) setStops(null);
+        if (!request.signal.aborted) setData(null);
       },
     );
-    return () => {
-      alive = false;
-    };
-  }, [routeId, attempt]);
+    return () => request.abort();
+  }, [routeId, data, focused]);
 
   return (
     <View
@@ -116,6 +120,7 @@ function RouteStops({ route }: { route: BusRouteHit }) {
           </AppText>
         </View>
       ) : null}
+      {routeId.startsWith('JJB') ? <RouteVehicleMap route={route} routeStops={data} /> : null}
       <AppText variant="label" weight={700} accessibilityRole="header">
         {t('bus.stops_title')}
       </AppText>
@@ -125,14 +130,7 @@ function RouteStops({ route }: { route: BusRouteHit }) {
       {stops === null ? (
         <>
           <AppText accessibilityRole="alert">정류장 순서를 불러오지 못했어요.</AppText>
-          <Button
-            label={t('bus.retry')}
-            variant="secondary"
-            onPress={() => {
-              setStops(undefined);
-              setAttempt((n) => n + 1);
-            }}
-          />
+          <Button label={t('bus.retry')} variant="secondary" onPress={() => setData(undefined)} />
         </>
       ) : null}
       {stops?.length === 0 ? <AppText tone="ink.600">등록된 정류장이 없어요.</AppText> : null}
@@ -165,6 +163,7 @@ export function BusRouteSearch({
   center?: LatLng;
   onRoutePress?: (route: BusRouteHit) => void;
 }) {
+  const focused = useIsFocused();
   const q = query.trim().slice(0, 64);
   const lat = Math.round(center.lat * 10_000) / 10_000;
   const lng = Math.round(center.lng * 10_000) / 10_000;
@@ -174,6 +173,7 @@ export function BusRouteSearch({
   const [open, setOpen] = useState<{ key: string; id: string } | null>(null);
 
   useEffect(() => {
+    if (!focused) return undefined;
     const controller = new AbortController();
     const timer = setTimeout(
       () => {
@@ -187,7 +187,7 @@ export function BusRouteSearch({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [q, lat, lng, key]);
+  }, [q, lat, lng, key, focused]);
 
   const value = result?.key === key ? result.value : null;
   const title =
@@ -214,7 +214,7 @@ export function BusRouteSearch({
           {title}
         </AppText>
         <AppText variant="label" tone="ink.600">
-          서비스 지역에 등록된 경기버스정보 노선을 보여줘요.
+          지도 주변에서 조회할 수 있는 버스 노선을 보여줘요.
         </AppText>
       </View>
       {message ? (

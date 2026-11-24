@@ -1,6 +1,6 @@
-# Suwon offline walking data
+# Suwon and Jinju walking data
 
-The graph and search index use the November 21, 2026 OpenStreetMap snapshot for Suwon. The graph preserves directed connectivity, segment length, and the original known or unknown state of each accessibility attribute. The date identifies the data snapshot. It does not certify an individual segment or a place entrance.
+The graphs and search indexes use the November 21, 2026 OpenStreetMap snapshot. The Jinju graph covers 30 administrative districts and contains 130,515 nodes and 274,438 directed edges. Each graph preserves directed connectivity, segment length, and the original known or unknown state of each accessibility attribute. The snapshot date does not certify an individual segment or place entrance.
 
 ## Build
 
@@ -11,6 +11,8 @@ python infra/scripts/build-offline-walking.py --snapshot ../mobility-ai/data/pre
 ```
 
 The generator writes the binary graph, the place index, and `suwon-offline-manifest.json` with source attribution, snapshot metadata, and SHA-256 hashes. The place index retains OSM point coordinates or an original point on an OSM way. Entries are limited to the service boundary and approximately 50 metres from a walking segment. Optional `facilityType` entries use explicit OSM facility tags. Public toilets require an explicit public access tag. Generic OSM shelters are not labelled as designated cooling shelters.
+
+Jinju uses the same Geofabrik South Korea extract clipped to the union of the `sgg=48170` boundaries. Use `--city jinju --snapshot <prepared Jinju snapshot> --boundary-source <Jinju boundary source receipt>`. The index includes active rail station points for search, including Jinju and Banseong stations. Walking to those points depends on the availability of a nearby path; the markers identify the stations.
 
 Use the mobility-ai walking Python environment to regenerate the optional burden scores for this exact graph.
 
@@ -27,6 +29,8 @@ The optional route environment asset stores display estimates for individual wal
 ```
 
 Greenery samples the road and both sides 8 m away. ESA WorldCover maps tree cover, shrubland, grassland, herbaceous wetland, and mangroves. Where the supplied aerial inference covers the whole route, the app displays the model's street trees and forest instead and identifies the aerial source. The shade estimate uses the existing worker's projection for July 15, 2026 at 10:00, 12:00, 14:00, and 16:00 KST with building heights and CHMv2 canopy estimates. The app weights estimates by the length travelled on each edge. Missing edge coverage prevents a route-level estimate for that metric. The short unverified connectors to route endpoints are excluded. These estimates are reference information and do not affect routing, passability, or accessibility warnings.
+
+Jinju uses ESA WorldCover tile `N33E126` for greenery. Generate its environment pack with `--greenery-only --worldcover <N33E126 GeoTIFF> --graph apps/mobile/assets/offline/jinju-citywide.walkpack --out apps/mobile/assets/offline/jinju-route-environment.walkpack`. The Jinju pack has no shade or aerial model measurements.
 
 ## Binary format
 
@@ -49,7 +53,7 @@ The environment asset starts with 8 ASCII bytes `ORWENV01`, a `u32` directed edg
 
 The graph and place index are derived from © OpenStreetMap contributors, with a regional extract from Geofabrik, under the [Open Data Commons Open Database License (ODbL 1.0)](https://opendatacommons.org/licenses/odbl/1-0/). [OpenStreetMap data and attribution](https://www.openstreetmap.org/copyright)
 
-The service boundary is derived from Statistics Korea SGIS administrative boundaries (KOGL Type 1) via `vuski/admdongkor` (CC BY 4.0). The prepared snapshot dissolved Suwon district boundaries into one service coverage geometry. [Boundary source and data license](https://github.com/vuski/admdongkor/blob/078ef4ac13b8bfeb215d2eabace49f4fdea71d5e/LICENSE-DATA)
+The service boundaries are derived from Statistics Korea SGIS administrative boundaries (KOGL Type 1) via `vuski/admdongkor` (CC BY 4.0). The prepared snapshots dissolve each city's administrative areas into its service coverage geometry. [Boundary source and data license](https://github.com/vuski/admdongkor/blob/078ef4ac13b8bfeb215d2eabace49f4fdea71d5e/LICENSE-DATA)
 
 The greenery estimates modify and summarize © ESA WorldCover project 2021, containing modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium. Shade estimates use VWorld building data from the Ministry of Land, Infrastructure and Transport and above-ground canopy height estimates from Meta and World Resources Institute (CHMv2, CC BY 4.0). [WorldCover data access and license](https://esa-worldcover.org/en/data-access)
 

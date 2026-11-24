@@ -26,6 +26,7 @@ export const facilities = {
   'fac.type.REST_AREA': '휴식시설',
   'fac.type.BUS_STOP': '버스정류장',
   'fac.type.OTHER': '편의시설',
+  'fac.type.bf_certified': '무장애 인증시설',
 
   'fac.side.LEFT': '왼쪽',
   'fac.side.RIGHT': '오른쪽',
@@ -68,4 +69,10 @@ export const facilities = {
   'fac.source.inspection': '현장 점검',
   'fac.source.satellite_derived': '위성 자료',
   'fac.source.gbis': '경기도 버스정보',
+  'fac.source.jinju_bf': '진주시 무장애도시 시설정보 · 2026년 9월 기준',
+  'fac.source.jinju_public_toilet': '공중화장실 표준데이터 · 2018년 8월 기준',
+  'fac.source.gyeongnam_accessible_toilet': '경상남도 장애인 화장실 현황 · 2023년 10월 기준',
+  'fac.source.jinju_charger': '전동휠체어 급속충전기 표준데이터 · 2026년 7월 기준',
+  'fac.source.jinju_cooling_shelter':
+    '진주시 무더위쉼터 목록과 TAGO 정류장 자료 · 2026년 11월 기준',
 } as const satisfies CopyTable;

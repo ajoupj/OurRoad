@@ -131,8 +131,8 @@ export function walkLeg(
     geometry: { coordinates: number[][] };
     unverified_spans: { geometry: { coordinates: number[][] } }[];
   } | null,
-  from: LatLng | null,
-  to: LatLng | null,
+  _from: LatLng | null,
+  _to: LatLng | null,
 ): { path: LatLng[] | null; dashed: LatLng[][] } {
   const pts = (c: number[][]) => c.map(([lng, lat]) => ({ lat: lat!, lng: lng! }));
   if (w)
@@ -140,7 +140,6 @@ export function walkLeg(
       path: pts(w.geometry.coordinates),
       dashed: w.unverified_spans.map((s) => pts(s.geometry.coordinates)),
     };
-  if (from && to) return { path: [from, to], dashed: [[from, to]] };
   return { path: null, dashed: [] };
 }
 
@@ -230,7 +229,7 @@ export function planScene(q: {
   markers.push({ id: 'alight', kind: 'END', position: lastAlight, label: t('bus.map.alight') });
   if (q.dest) markers.push(destMarker(q.dest));
   const fit = [
-    ...(toWalk ?? []),
+    ...(toWalk ?? (q.start ? [q.start] : [])),
     ...ride1,
     ...(midWalk ?? []),
     ...ride2,

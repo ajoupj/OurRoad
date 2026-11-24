@@ -33,10 +33,16 @@ export interface SharedPlace {
   lng: number;
 }
 
-export function parseShared(p: { lat?: string; lng?: string; name?: string }): SharedPlace | null {
+type SharedQuery = Partial<Record<'lat' | 'lng' | 'name', string | readonly string[]>>;
+
+export function parseShared(p: SharedQuery): SharedPlace | null {
+  if (typeof p.lat !== 'string' || typeof p.lng !== 'string' || typeof p.name !== 'string') {
+    return null;
+  }
+  if (!p.lat.trim() || !p.lng.trim()) return null;
   const lat = Number(p.lat);
   const lng = Number(p.lng);
-  const name = (p.name ?? '').trim();
+  const name = p.name.trim();
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
   if (name.length === 0 || name.length > MAX_NAME) return null;

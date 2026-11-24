@@ -1,6 +1,6 @@
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, size, space } from '@modu/ui';
-import { AppText } from '@modu/ui/native';
+import { AppText, useIsLargeLayout, useTextScale } from '@modu/ui/native';
 import { router } from 'expo-router';
 import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Alert, Platform, Pressable, View } from 'react-native';
@@ -23,6 +23,8 @@ const SLOT_ICON: Record<'HOME' | 'WORK', IconName> = { HOME: 'home', WORK: 'brie
 
 export default function FavoritesTab() {
   const { items } = useFavorites();
+  const largeLayout = useIsLargeLayout();
+  const stackActions = useTextScale() === 'XLARGE' || largeLayout;
   const [editing, setEditing] = useState(false);
   const addRef = useRef<ComponentRef<typeof Pressable>>(null);
   const custom = items.filter((f) => f.label === 'CUSTOM');
@@ -67,33 +69,25 @@ export default function FavoritesTab() {
   };
 
   return (
-    <Scaffold
-      surface="card"
-      title={t('fav.title')}
-      sub={t('fav.role')}
-      subIcon="star-outline"
-      titleAction={
-        <View style={{ flexDirection: 'row', gap: space['2'] }}>
-          {items.length > 0 ? (
-            <Pill
-              testID="favorites-edit"
-              label={t(editing ? 'fav.edit_done' : 'fav.edit')}
-              selected={editing}
-              onPress={() => setEditing((v) => !v)}
-            />
-          ) : null}
+    <Scaffold surface="card" title={t('fav.title')} sub={t('fav.role')} subIcon="star-outline">
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}>
+        <Pill
+          ref={addRef}
+          testID="add-favorite"
+          icon="plus"
+          label={t('fav.add')}
+          primary
+          onPress={() => add(items.length ? undefined : 'HOME')}
+        />
+        {items.length > 0 ? (
           <Pill
-            ref={addRef}
-            testID="add-favorite"
-            icon="plus"
-            label={t('fav.add_short')}
-            accessibilityLabel={t('fav.add')}
-            primary
-            onPress={() => add(items.length ? undefined : 'HOME')}
+            testID="favorites-edit"
+            label={t(editing ? 'fav.edit_done' : 'fav.edit')}
+            selected={editing}
+            onPress={() => setEditing((v) => !v)}
           />
-        </View>
-      }
-    >
+        ) : null}
+      </View>
       {items.length === 0 ? (
         <EmptyState
           testID="favorites-empty"
@@ -137,6 +131,7 @@ export default function FavoritesTab() {
               title={name}
               detail={f.name}
               editing={editing}
+              stackActions={stackActions}
               a11y={a11yActions(f)}
               onRemove={() => confirmRemove(f)}
             />
@@ -159,6 +154,7 @@ export default function FavoritesTab() {
             title={f.name}
             detail={f.address || undefined}
             editing={editing}
+            stackActions={stackActions}
             a11y={a11yActions(f)}
             onRemove={() => confirmRemove(f)}
           />
@@ -195,15 +191,11 @@ const rowStyle = () => ({
   borderBottomColor: colorAt('line.divider'),
 });
 
-const WEB_ACTION_WIDTH = 2 * size['touch-min-android-dp'] + space['2'];
-
 function Section(props: { title: string; speech?: string; testID: string; children: ReactNode }) {
   return (
     <View testID={props.testID} style={{ gap: space['2'] }}>
       <AppText
-        variant="label"
-        weight={700}
-        tone="ink.600"
+        variant="headline"
         accessibilityRole="header"
         accessibilityLabel={props.speech ?? props.title}
       >
@@ -232,21 +224,25 @@ function FavRow(props: {
   title: string;
   detail?: string;
   editing: boolean;
+  stackActions: boolean;
   a11y: object;
   onRemove: () => void;
 }) {
   const { f } = props;
   const spoken = props.detail ? `${props.title}, ${props.detail}` : props.title;
   return (
-    <View testID={`fav-row-${f.id}`} style={rowStyle()}>
+    <View
+      testID={`fav-row-${f.id}`}
+      style={[rowStyle(), { flexDirection: 'column', alignItems: 'stretch', gap: space['2'] }]}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${spoken}, ${t(props.editing ? 'fav.remove' : 'fav.go_walk')}`}
         {...props.a11y}
         onPress={() => (props.editing ? props.onRemove() : goToFavorite(f))}
         style={{
-          flex: 1,
           minWidth: 0,
+          minHeight: size['touch-min-android-dp'],
           flexDirection: 'row',
           alignItems: 'center',
           gap: space['3'],
@@ -254,7 +250,7 @@ function FavRow(props: {
       >
         <IconCircle icon={props.icon} bg={props.iconBg} tone={props.iconTone} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <AppText variant="headline">{`${props.title} `}</AppText>
+          <AppText variant="headline">{props.title}</AppText>
           {props.detail ? (
             <AppText variant="label" tone="ink.600">
               {props.detail}
@@ -262,41 +258,46 @@ function FavRow(props: {
           ) : null}
         </View>
       </Pressable>
-      {props.editing ? (
-        <View
-          style={
-            Platform.OS === 'web' ? { width: WEB_ACTION_WIDTH, alignItems: 'flex-end' } : undefined
-          }
-        >
-          <RoundButton
+      <View
+        style={{
+          flexDirection: props.stackActions ? 'column' : 'row',
+          flexWrap: props.stackActions ? 'nowrap' : 'wrap',
+          gap: space['2'],
+        }}
+      >
+        {props.editing ? (
+          <FavoriteAction
             testID={`fav-remove-${f.id}`}
             icon="trash-can-outline"
             tone="status.danger"
             bg="status.danger-bg"
-            label={`${t('fav.remove')}, ${props.title}`}
+            label={t('fav.remove')}
+            place={props.title}
             onPress={props.onRemove}
           />
-        </View>
-      ) : (
-        <View style={{ flexDirection: 'row', gap: space['2'] }}>
-          <RoundButton
-            testID={`fav-walk-${f.id}`}
-            icon="walk"
-            tone="ink.inverse"
-            bg="brand.route"
-            label={`${t('fav.go_walk')}, ${props.title}`}
-            onPress={() => goToFavorite(f)}
-          />
-          <RoundButton
-            testID={`fav-bus-${f.id}`}
-            icon="bus"
-            tone="brand.route"
-            bg="surface.selected"
-            label={`${t('fav.go_bus')}, ${props.title}`}
-            onPress={() => goToFavorite(f, 'bus')}
-          />
-        </View>
-      )}
+        ) : (
+          <>
+            <FavoriteAction
+              testID={`fav-walk-${f.id}`}
+              icon="walk"
+              tone="ink.inverse"
+              bg="brand.route"
+              label={t('fav.go_walk')}
+              place={props.title}
+              onPress={() => goToFavorite(f)}
+            />
+            <FavoriteAction
+              testID={`fav-bus-${f.id}`}
+              icon="bus"
+              tone="brand.route-ink"
+              bg="surface.selected"
+              label={t('fav.go_bus')}
+              place={props.title}
+              onPress={() => goToFavorite(f, 'bus')}
+            />
+          </>
+        )}
+      </View>
     </View>
   );
 }
@@ -318,31 +319,40 @@ function IconCircle(props: { icon: IconName; bg: string; tone: string }) {
   );
 }
 
-function RoundButton(props: {
+function FavoriteAction(props: {
   testID: string;
   icon: IconName;
   tone: string;
   bg: string;
   label: string;
+  place: string;
   onPress: () => void;
 }) {
   return (
     <Pressable
       testID={props.testID}
       accessibilityRole="button"
-      accessibilityLabel={props.label}
+      accessibilityLabel={`${props.label}, ${props.place}`}
       onPress={props.onPress}
       style={({ pressed }) => ({
-        width: size['touch-min-android-dp'],
-        height: size['touch-min-android-dp'],
-        borderRadius: radius.pill,
+        flexGrow: 1,
+        flexShrink: 1,
+        minHeight: size['touch-min-android-dp'],
+        paddingVertical: space['2'],
+        paddingHorizontal: space['3'],
+        borderRadius: radius.inner,
+        flexDirection: 'row',
+        gap: space['1'],
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: colorAt(props.bg),
         opacity: pressed ? 0.85 : 1,
       })}
     >
-      <Icon name={props.icon} tone={props.tone} />
+      <Icon name={props.icon} size={20} tone={props.tone} />
+      <AppText variant="label" weight={700} tone={props.tone} style={{ flexShrink: 1 }}>
+        {props.label}
+      </AppText>
     </Pressable>
   );
 }
@@ -354,7 +364,6 @@ function Pill({
   ref?: Ref<ComponentRef<typeof Pressable>>;
   testID: string;
   label: string;
-  accessibilityLabel?: string;
   icon?: IconName;
   primary?: boolean;
   selected?: boolean;
@@ -365,13 +374,14 @@ function Pill({
       ref={ref}
       testID={props.testID}
       accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityLabel={props.label}
       accessibilityState={props.selected === undefined ? undefined : { selected: props.selected }}
-      hitSlop={4}
       onPress={props.onPress}
       style={({ pressed }) => ({
-        minHeight: 40,
-        minWidth: 56,
+        minHeight: size['touch-min-android-dp'],
+        minWidth: size['touch-min-android-dp'],
+        maxWidth: '100%',
+        paddingVertical: space['2'],
         paddingHorizontal: space['3'],
         flexDirection: 'row',
         alignItems: 'center',
@@ -395,6 +405,7 @@ function Pill({
         weight={700}
         tone={props.primary ? 'ink.inverse' : 'ink.900'}
         scaleRole="compact"
+        style={{ flexShrink: 1 }}
       >
         {props.label}
       </AppText>

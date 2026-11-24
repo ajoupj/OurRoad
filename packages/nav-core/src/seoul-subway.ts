@@ -5,6 +5,9 @@ import type {
 } from '@modu/contracts';
 
 const SOURCE_MAX_AGE_MS = 180_000;
+const SOURCE_MAX_FUTURE_MS = 15_000;
+const SHINBUNDANG_LINE_ID = '1077';
+const SHINBUNDANG_STATUS_CLOCK_SKEW_MS = 600_000;
 
 const LINE_IDS: Readonly<Record<string, string>> = {
   '1001': '1호선',
@@ -22,7 +25,7 @@ const LINE_IDS: Readonly<Record<string, string>> = {
   '1065': '공항철도',
   '1067': '경춘선',
   '1075': '수인분당선',
-  '1077': '신분당선',
+  [SHINBUNDANG_LINE_ID]: '신분당선',
   '1081': '경강선',
   '1092': '우이신설선',
   '1093': '서해선',
@@ -68,7 +71,8 @@ function sourceTime(value: unknown): number {
 }
 
 type Train = SubwayArrivalGroup['trains'][number];
-type Observation = { train: Train; toward: string; observed: number; order: number };
+type ArrivalObservation = { train: Train; toward: string; observed: number; order: number };
+type Observation = ArrivalObservation | { train: null; observed: number };
 
 export function groupSeoulSubwayArrivals(
   rows: readonly unknown[],
@@ -80,30 +84,52 @@ export function groupSeoulSubwayArrivals(
   for (const row of rows) {
     const data = object(row);
     if (!data || stationName(text(data.statnNm)) !== station) continue;
-    const line = LINE_IDS[text(data.subwayId)];
+    const lineId = text(data.subwayId);
+    const line = LINE_IDS[lineId];
     const direction = parseDirection(data.updnLine);
     if (!line || !lines.includes(line) || !direction) continue;
 
     const observed = sourceTime(data.recptnDt);
-    if (!Number.isFinite(observed) || now - observed > SOURCE_MAX_AGE_MS || observed > now + 15_000)
+    const delay = text(data.barvlDt);
+    // Shinbundang can stamp text-only station updates ahead of the provider's HTTP clock.
+    // Keep the reported position without deriving a countdown from the skewed timestamp.
+    const futureLimit =
+      lineId === SHINBUNDANG_LINE_ID && delay === '0'
+        ? SHINBUNDANG_STATUS_CLOCK_SKEW_MS
+        : SOURCE_MAX_FUTURE_MS;
+    if (
+      !Number.isFinite(observed) ||
+      now - observed > SOURCE_MAX_AGE_MS ||
+      observed > now + futureLimit
+    )
       continue;
-    const arrivalCode = text(data.arvlCd);
-    if (arrivalCode === '2') continue; // This train already left the requested station.
-    const seconds = Number(text(data.barvlDt));
-    const target = text(data.trainLineNm);
-    const destination = text(data.bstatnNm);
     const orderKey = text(data.ordkey);
     const id = text(data.btrainNo) || orderKey;
-    if (!id || !destination) continue;
+    if (!id) continue;
+
+    const groupId = `${line}:${direction}`;
+    const group = byDirection.get(groupId) ?? new Map<string, Observation>();
+    const previous = group.get(id);
+    const departed = text(data.arvlCd) === '2';
+    if (previous && (previous.observed > observed || (!departed && previous.observed === observed)))
+      continue;
+    if (departed) {
+      // A departure supersedes an older or simultaneous countdown for the same train.
+      group.set(id, { observed, train: null });
+      byDirection.set(groupId, group);
+      continue;
+    }
+
+    const seconds = Number(delay);
+    const target = text(data.trainLineNm);
+    const destination = text(data.bstatnNm);
+    if (!destination) continue;
     const arrivesAt = Number.isFinite(seconds) && seconds > 0 ? observed + seconds * 1_000 : null;
     if (arrivesAt !== null && (arrivesAt < now - 15_000 || seconds > 7_200)) continue;
     const detail = text(data.arvlMsg2);
     if (arrivesAt === null && !detail) continue;
 
-    const groupId = `${line}:${direction}`;
-    const group = byDirection.get(groupId) ?? new Map<string, Observation>();
     byDirection.set(groupId, group);
-    if ((group.get(id)?.observed ?? 0) >= observed) continue;
     group.set(id, {
       toward: target.split(' - ')[1]?.split('방면')[0]?.trim() ?? '',
       observed,
@@ -119,15 +145,21 @@ export function groupSeoulSubwayArrivals(
   }
 
   const groups = lines.flatMap((line) => {
-    const reported = DIRECTIONS.filter((direction) => byDirection.has(`${line}:${direction}`));
+    const arrivals = new Map(
+      DIRECTIONS.map((direction) => {
+        const items = [...(byDirection.get(`${line}:${direction}`)?.values() ?? [])].filter(
+          (item): item is ArrivalObservation => item.train !== null,
+        );
+        return [direction, items] as const;
+      }),
+    );
+    const reported = DIRECTIONS.filter((direction) => arrivals.get(direction)?.length);
     const loop = reported.length
       ? reported.some((direction) => direction === '내선' || direction === '외선')
       : line === '2호선';
     const directions = new Set([...DIRECTIONS.slice(loop ? 2 : 0, loop ? 4 : 2), ...reported]);
     return [...directions].map((direction) => {
-      const items = [...(byDirection.get(`${line}:${direction}`)?.values() ?? [])]
-        .sort((a, b) => a.order - b.order)
-        .slice(0, 3);
+      const items = (arrivals.get(direction) ?? []).sort((a, b) => a.order - b.order).slice(0, 3);
       const toward = items[0]?.toward;
       return {
         line,

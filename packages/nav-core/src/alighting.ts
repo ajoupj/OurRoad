@@ -248,6 +248,16 @@ export function rideFix(g: RideGeometry, prev: Ride, fix: RideFix): RideStep {
           prev.along + ALIGHT.windowAheadM,
         );
   const onRoute = proj.offset <= ALIGHT.snapM;
+  const alightApproach = Math.min(g.beforeAlight.along + ALIGHT.passedStopM, g.alight.along);
+  // Until the preceding stop is reached, a fix near the boarding stop may match either leg.
+  if (
+    onRoute &&
+    (prev.along === null || prev.along < g.beforeAlight.along) &&
+    proj.along >= alightApproach &&
+    dist(p, g.board.xy) <= fix.accuracy_m
+  ) {
+    return { ride: r, events };
+  }
   if (onRoute) r.along = proj.along;
   const dAlight = dist(p, g.alight.xy);
   const good = fix.accuracy_m <= ALIGHT.nowAccuracyM;
@@ -285,15 +295,20 @@ export function rideFix(g: RideGeometry, prev: Ride, fix: RideFix): RideStep {
 
   if (!r.nowArmed && dAlight > ALIGHT.rearmRadiusM) r.nowArmed = true;
 
-  const passedPrev =
-    r.seqNow >= g.beforeAlight.seq &&
-    r.along !== null &&
-    r.along >= g.beforeAlight.along + ALIGHT.passedStopM;
-  if (r.state === 'BOARDED' && (passedPrev || dAlight <= ALIGHT.nextRadiusM)) {
+  const alongToAlight = g.alight.along - proj.along;
+  const onAlightLeg =
+    onRoute && proj.along >= g.beforeAlight.along && alongToAlight >= -ALIGHT.nowRadiusM;
+  const passedPrev = onAlightLeg && proj.along >= g.beforeAlight.along + ALIGHT.passedStopM;
+  if (r.state === 'BOARDED' && (passedPrev || (onAlightLeg && dAlight <= ALIGHT.nextRadiusM))) {
     r.state = 'NEXT_IS_ALIGHT';
   }
+
+  // On a loop, a rider can be close to the alighting stop long before reaching its route leg.
   if (
     (r.state === 'NEXT_IS_ALIGHT' || r.state === 'BOARDED') &&
+    onAlightLeg &&
+    proj.along >= alightApproach &&
+    alongToAlight <= ALIGHT.nowRadiusM &&
     dAlight <= ALIGHT.nowRadiusM &&
     good &&
     r.nowArmed

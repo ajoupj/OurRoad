@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="satellite", description="위성 배치(수동 일회성, JOB-06·07)")
     parser.add_argument("command", choices=COMMANDS)
     parser.add_argument("--metric", choices=("NDVI", "LST"), help="lst-ndvi: 지표")
-    parser.add_argument("--region", help="지역 코드(core.region.code) — AOI는 그 지역 간선 범위")
+    parser.add_argument("--region", help="지역 코드(core.region.code). AOI는 해당 지역 간선 범위")
     parser.add_argument("--start", type=date.fromisoformat, help="관측 기간 시작(YYYY-MM-DD)")
     parser.add_argument("--end", type=date.fromisoformat, help="관측 기간 끝(YYYY-MM-DD)")
     parser.add_argument("--max-cloud", type=float, default=50.0, help="장면 단위 구름 비율 상한(%%)")

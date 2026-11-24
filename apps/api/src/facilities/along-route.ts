@@ -9,6 +9,11 @@ import {
   type RouteFacilityItem,
 } from '@modu/contracts';
 import { ACCESS_ENTRY_RADIUS_M, decideAccess, type AccessEdge } from '@modu/core';
+import {
+  findUnverifiedFacilitiesAlongRoute,
+  isJinjuPoint,
+  jinjuPublicFacilities,
+} from '@modu/nav-core';
 import { degreeMargin, maxAbsLat } from '../platform/geo-box.ts';
 import { decideArea } from '../routing/allowed-edges.ts';
 import { inRegionSql, loadRoutingArea, type Queryable } from '../routing/area.sql.ts';
@@ -166,6 +171,13 @@ export async function facilitiesAlongRoute(
   const [sLng, sLat] = coords[0]!;
   const [eLng, eLat] = coords[coords.length - 1]!;
   const area = await loadRoutingArea(db, { lat: sLat, lng: sLng }, { lat: eLat, lng: eLng });
+  if (
+    area.kind !== 'AREA' &&
+    isJinjuPoint({ lat: sLat, lng: sLng }) &&
+    isJinjuPoint({ lat: eLat, lng: eLng })
+  ) {
+    return findUnverifiedFacilitiesAlongRoute(req, jinjuPublicFacilities, policy.version);
+  }
   if (area.kind === 'OUT_OF_SERVICE_AREA') {
     throw new ProblemError('route-geometry-invalid', { detail: 'out-of-service-area' });
   }

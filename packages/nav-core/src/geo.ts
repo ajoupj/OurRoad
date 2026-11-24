@@ -26,6 +26,40 @@ export function localFrame(origin: LatLng): LocalFrame {
 
 export const dist = (a: XY, b: XY): number => Math.hypot(a.x - b.x, a.y - b.y);
 
+export type PolygonRings = readonly (readonly (readonly number[])[])[];
+
+function containsRing(ring: PolygonRings[number], { lng, lat }: LatLng): boolean {
+  let inside = false;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!;
+    const b = ring[i]!;
+    const aLng = a[0]!;
+    const aLat = a[1]!;
+    const bLng = b[0]!;
+    const bLat = b[1]!;
+    const cross = (lng - aLng) * (bLat - aLat) - (lat - aLat) * (bLng - aLng);
+    if (
+      Math.abs(cross) < 1e-12 &&
+      lng >= Math.min(aLng, bLng) &&
+      lng <= Math.max(aLng, bLng) &&
+      lat >= Math.min(aLat, bLat) &&
+      lat <= Math.max(aLat, bLat)
+    )
+      return true;
+    if (aLat > lat !== bLat > lat && lng < aLng + ((bLng - aLng) * (lat - aLat)) / (bLat - aLat)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function containsPolygon(rings: PolygonRings, point: LatLng): boolean {
+  const [outer, ...holes] = rings;
+  return Boolean(
+    outer && containsRing(outer, point) && !holes.some((hole) => containsRing(hole, point)),
+  );
+}
+
 export function projectOnSegment(p: XY, a: XY, b: XY): { t: number; d: number } {
   const dx = b.x - a.x;
   const dy = b.y - a.y;

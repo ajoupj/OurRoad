@@ -29,6 +29,9 @@ export function createOffRoute(policy: NavPolicy) {
 
   return {
     onFix,
+    resetStreak() {
+      count = 0;
+    },
     reset() {
       off = false;
       count = 0;

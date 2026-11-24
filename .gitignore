@@ -48,6 +48,10 @@ next-env.d.ts
 
 test-results/
 playwright-report/
+/qa/benchmarks/
+/qa/logs/
+/qa/reports/
+/qa/.heartbeat-qa.lock
 
 # Local model parity fixtures are read from the source pack during import.
 /engines/models/*-int8/sample.*

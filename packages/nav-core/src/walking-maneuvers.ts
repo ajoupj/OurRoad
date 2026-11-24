@@ -93,7 +93,11 @@ export function buildManeuvers(segments: readonly ManeuverSegment[], lead: LeadT
     sinceLast = 0;
   };
 
-  push('DEPART', segments[0]!.coords[0]!, headingIn(segments[0]!.coords));
+  const first = segments[0]!;
+  const origin = first.coords[0]!;
+  const initialHeading = headingIn(first.coords);
+  push('DEPART', origin, initialHeading);
+  if (first.isCrossing) push('CROSSING', origin, initialHeading);
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!;
     if (i > 0) {

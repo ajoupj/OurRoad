@@ -15,6 +15,7 @@ export interface MapSearchResult extends LatLng {
   name: string;
   detail: string;
   address?: string;
+  lines?: readonly string[];
   interest?: FacilityInterest;
   stationGuide?: StationGuide;
   stopCode?: string;
@@ -122,7 +123,8 @@ export async function searchMapSubway(
     lat,
     lng,
     address,
-    detail: [...lines, resultDistance(distance_m)].join(' · '),
+    lines,
+    detail: resultDistance(distance_m),
     stationGuide: guide,
   }));
 }

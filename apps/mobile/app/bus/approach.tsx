@@ -92,7 +92,8 @@ function ApproachLeg() {
   }, [selected]);
 
   const last = view?.last ?? null;
-  const arrivals = last?.status === 'OK' ? last.arrivals : null;
+  const status = view?.watch.state === 'STALE' ? 'STALE' : (last?.status ?? null);
+  const arrivals = status === 'OK' ? last?.arrivals : null;
   const meLat = here.kind === 'ok' ? here.lat : null;
   const meLng = here.kind === 'ok' ? here.lng : null;
   const startLat = leg === 1 && full ? full.alight_station.lat : (origin?.lat ?? meLat ?? null);
@@ -144,7 +145,6 @@ function ApproachLeg() {
     );
   }
 
-  const status = view?.watch.state === 'STALE' ? 'STALE' : (last?.status ?? null);
   const first = last?.arrivals[0] ?? null;
   const sourceAt = Date.parse(last?.source_time ?? last?.fetched_at ?? '');
   const receivedAt = view?.receivedAt ?? 0;

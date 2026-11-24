@@ -10,7 +10,7 @@ import {
 import { t, tSpeech } from '@modu/copy';
 import { api, type ApiClient } from '../../api/client.ts';
 
-export const fetchSubwayArrivalsFromServer = (input: SubwayArrivalsRequest, signal: AbortSignal) =>
+export const fetchSubwayArrivals = (input: SubwayArrivalsRequest, signal: AbortSignal) =>
   api.post('/v1/stations/arrivals', input, SubwayArrivalsResponse, signal);
 
 export const fetchNearbyStations = (

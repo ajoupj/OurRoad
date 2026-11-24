@@ -152,6 +152,7 @@ function createNavSession() {
   let tick: ReturnType<typeof setInterval> | null = null;
   let netSub: { remove(): void } | null = null;
   let lastFix: NavFix | null = null;
+  let fixAgeLimitMs = DEFAULT_NAV_POLICY.no_fix_uncertain_s * 1_000;
   let generation = 0;
   let rerouteRequest: AbortController | null = null;
   let clockT = 0;
@@ -207,6 +208,8 @@ function createNavSession() {
           }
           break;
         case 'UNCERTAIN':
+          rerouteRequest?.abort();
+          rerouteRequest = null;
           guidanceOutput.setLocationUncertain(true);
           guidanceOutput.emit({ type: 'EVT-UNCERTAIN', crossing: e.crossing });
           patch.banner = { kind: 'uncertain', crossing: e.crossing };
@@ -214,7 +217,7 @@ function createNavSession() {
         case 'RECOVERED':
           guidanceOutput.setLocationUncertain(false);
           guidanceOutput.say('nav.recovered', text('nav.recovered'));
-          patch.banner = null;
+          patch.banner = navigator?.snapshot().state === 'OFF_ROUTE' ? { kind: 'off_route' } : null;
           break;
         case 'OFF_ROUTE':
           guidanceOutput.emit({ type: 'EVT-OFF-ROUTE' });
@@ -291,11 +294,15 @@ function createNavSession() {
     );
   }
 
+  function isCurrentFix(fix: NavFix): boolean {
+    const age = Date.now() - fix.t;
+    return age >= 0 && age <= fixAgeLimitMs && (lastFix === null || fix.t >= lastFix.t);
+  }
+
   function onFix(fix: NavFix): void {
-    if (!navigator) return;
+    if (!navigator || view.phase !== 'active' || !isCurrentFix(fix)) return;
     lastFix = fix;
-    if (view.phase !== 'active') return;
-    const events = navigator.onFix({ ...fix, t: stamp(fix.t) });
+    const events = navigator.onFix({ ...fix, speed_mps: fix.speed ?? null, t: stamp(fix.t) });
     const { lat, lng, accuracy_m: accuracyM } = fix;
     const reliable =
       !navigator.isLocationUncertain() &&
@@ -329,6 +336,7 @@ function createNavSession() {
     stopTracking = null;
     navigator = null;
     lastFix = null;
+    fixAgeLimitMs = DEFAULT_NAV_POLICY.no_fix_uncertain_s * 1_000;
     nearDone = new Set();
     lastHundred = null;
     unverifiedDone = new Set();
@@ -378,8 +386,9 @@ function createNavSession() {
       const voice = settingsStore.getState().settings?.accessibility.voice ?? false;
       const receiveFix = (fix: NavFix) => {
         if (gen !== generation) return;
-        if (view.phase === 'starting') lastFix = fix;
-        else onFix(fix);
+        if (view.phase === 'starting') {
+          if (isCurrentFix(fix)) lastFix = fix;
+        } else onFix(fix);
       };
       const trackingController = new AbortController();
       trackingRequest = trackingController;
@@ -402,6 +411,7 @@ function createNavSession() {
         ? DEFAULT_NAV_POLICY
         : (await loadNavPolicy()).policy;
       if (gen !== generation) return view.phase;
+      fixAgeLimitMs = policy.no_fix_uncertain_s * 1_000;
       navigator = createNavigator(
         { geometry: route.geometry, maneuvers: route.maneuvers },
         { voice: voice || isScreenReaderOn(), policy },
@@ -433,8 +443,10 @@ function createNavSession() {
         return view.phase;
       }
       clockT = 0;
+      const initialFix = lastFix;
+      lastFix = null;
       handle(navigator.start(stamp(Date.now())), { phase: 'active', tracking: tracking.mode });
-      if (lastFix) onFix(lastFix);
+      if (initialFix) onFix(initialFix);
       if (gen !== generation) return view.phase;
       if (practice) guidanceOutput.say('nav.practice.start', text('nav.practice.start'));
       else if (tracking.mode === 'foreground') {
@@ -479,14 +491,19 @@ function createNavSession() {
         !view.destination
       )
         return 'skipped';
+      const fix = lastFix;
+      const events = navigator.requestReroute(fix ? Date.now() - fix.t : Infinity);
+      if (navigator.snapshot().state !== 'REROUTING') {
+        handle(events);
+        return 'skipped';
+      }
       const gen = generation;
-      handle(navigator.requestReroute(), { banner: { kind: 'rerouting' } });
+      handle(events, { banner: { kind: 'rerouting' } });
       guidanceOutput.say('nav.rerouting', text(reroutingKey(view.level)));
       const settings = settingsStore.getState().settings;
-      const fix = lastFix;
       let response: WalkRouteResponse | undefined;
+      const controller = new AbortController();
       if (settings && fix) {
-        const controller = new AbortController();
         rerouteRequest = controller;
         try {
           response = await calculateWalkRoutes(
@@ -509,7 +526,7 @@ function createNavSession() {
           if (rerouteRequest === controller) rerouteRequest = null;
         }
       }
-      if (gen !== generation || !navigator) return 'skipped';
+      if (gen !== generation || !navigator || controller.signal.aborted) return 'skipped';
       const route = response?.routes[0];
       if (route && response) {
         const { level } = response;

@@ -215,7 +215,18 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   const get = <S extends z.ZodType>(path: string, schema: S, signal?: AbortSignal) =>
     call('GET', path, undefined, schema, undefined, signal);
 
-  return { post, postNoContent, get, postForm, del, deviceToken };
+  async function getPublic<S extends z.ZodType>(
+    path: string,
+    schema: S,
+    signal?: AbortSignal,
+  ): Promise<z.infer<S>> {
+    const res = await request(path, undefined, {}, { method: 'GET', signal });
+    assertNotAborted(signal);
+    if (!res.ok) throw responseError(res.status, res.json);
+    return schema.parse(res.json);
+  }
+
+  return { post, postNoContent, get, getPublic, postForm, del, deviceToken };
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;
