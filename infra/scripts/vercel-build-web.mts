@@ -1,19 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseEnv } from 'node:util';
+import { join, relative, resolve, sep } from 'node:path';
+import { ROOT, isMain, loadDotEnv } from './shared/workspace.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MOBILE = join(ROOT, 'apps/mobile');
 const WEB_DIST = join(MOBILE, 'dist/web');
 const require = createRequire(import.meta.url);
@@ -126,9 +116,7 @@ export function buildWebOutput({
     throw new Error(
       `출력에 올리면 안 되는 파일: ${forbidden.map((f) => toPosix(relative(WEB_DIST, f))).join(', ')}`,
     );
-  const envFile = join(ROOT, '.env');
-  const env = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
-  const leaked = leakedSecretNames(built, { ...env, ...process.env });
+  const leaked = leakedSecretNames(built, { ...loadDotEnv(), ...process.env });
   if (leaked.length > 0)
     throw new Error(`번들에 서버 비밀 값이 들어 있음(이름만): ${leaked.join(', ')}`);
   const manifest = readFileSync(
@@ -147,7 +135,7 @@ export function buildWebOutput({
   return { outDir, files: built.length, api };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   if (process.argv.includes('--export-only')) {
     exportCitizenWeb();
   } else {

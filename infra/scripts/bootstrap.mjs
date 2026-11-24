@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { COMPOSE, ENV_FILE, ROOT, run } from './lib.mjs';
+import { COMPOSE, ENV_FILE, ROOT, run } from './shared/workspace.mjs';
 
 const rand = (n = 24) => randomBytes(n).toString('base64url');
 

@@ -6,6 +6,7 @@ import { Pressable, View } from 'react-native';
 import jinjuWalking from '../../../assets/offline/jinju-offline-manifest.json';
 import walking from '../../../assets/offline/suwon-offline-manifest.json';
 import subway from '../../../assets/offline/suwon-subway-stations.json';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { STORED_BUS_FETCH_DATE } from '../offline/bus-stops.ts';
 
@@ -94,7 +95,11 @@ export function DataSourceCredits({ testID }: { testID: string }) {
       id: 'facilities',
       icon: 'map-marker-star-outline',
       title: 'settings.sources.credit.facilities',
-      detail: t('settings.sources.credit.facilities_detail'),
+      detail: t(
+        usesDirectNativeApi
+          ? 'settings.sources.credit.facilities_device_detail'
+          : 'settings.sources.credit.facilities_detail',
+      ),
       links: [
         {
           label: 'settings.sources.credit.public_toilet',

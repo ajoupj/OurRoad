@@ -7,6 +7,8 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../../../src/api/client.ts';
+import { usesDirectNativeApi } from '../../../src/api/runtime.ts';
+import { LocalReportDetail } from '../../../src/features/report/LocalReportScreens.tsx';
 import { categoryLabel, spellCode } from '../../../src/features/report/start.ts';
 import { announce } from '../../../src/platform/a11y.ts';
 
@@ -25,6 +27,14 @@ function sentence(v: View_): string {
 
 export default function ReportResult() {
   const { reportId, code } = useLocalSearchParams<{ reportId: string; code?: string }>();
+  return usesDirectNativeApi ? (
+    <LocalReportDetail reportId={reportId} />
+  ) : (
+    <SentReportResult reportId={reportId} code={code} />
+  );
+}
+
+function SentReportResult({ reportId, code }: { reportId: string; code?: string }) {
   const [view, setView] = useState<View_>({ kind: 'PENDING', category: null });
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const said = useRef<string | null>(null);

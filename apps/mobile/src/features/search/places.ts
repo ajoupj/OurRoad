@@ -7,7 +7,8 @@ import {
 } from '@modu/contracts';
 import { t } from '@modu/copy';
 import { isJinjuPoint } from '@modu/nav-core';
-import { api, type ApiClient } from '../../api/client.ts';
+import { api, ApiError, type ApiClient } from '../../api/client.ts';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { locateOnce, type HereFix } from '../map/here.ts';
 import { withOfflineFallback } from '../offline/fallback.ts';
 import { containsOfflinePoint } from '../offline/pack.ts';
@@ -28,6 +29,11 @@ export async function searchPlaces(
   client: ApiClient = api,
   signal?: AbortSignal,
 ): Promise<{ items: Place[]; offline: boolean }> {
+  const stored = () => ({ items: searchOfflinePlaces(q, near), offline: true });
+  if (client === api && usesDirectNativeApi) {
+    if (signal?.aborted) throw new ApiError(0, 'aborted');
+    return stored();
+  }
   const body = near ? { q: q.trim(), lat: near.lat, lng: near.lng } : { q: q.trim() };
   return withOfflineFallback<{ items: Place[]; offline: boolean }>(
     async () => {
@@ -37,31 +43,33 @@ export async function searchPlaces(
       );
       return { items, offline: false };
     },
-    () => ({ items: searchOfflinePlaces(q, near), offline: true }),
+    stored,
     client === api,
     signal,
   );
 }
 
 export async function reverseGeocode(point: LatLng, client: ApiClient = api) {
+  const stored = async () => {
+    const graph = await loadOfflineWalkingGraph(point);
+    const inService = containsOfflinePoint(graph, point);
+    const nearby = inService ? nearbyOfflinePlace(point) : null;
+    return {
+      ...point,
+      label: nearby
+        ? t('search.offline.nearby', { name: nearby.name })
+        : t('search.current_location'),
+      address: '',
+      in_service_area: inService,
+    };
+  };
+  if (client === api && usesDirectNativeApi) return stored();
   return withOfflineFallback(
     async () => {
       const result = await client.post('/v1/places/reverse', point, ReverseGeocodeResponse);
       return { ...result, in_service_area: result.in_service_area || isJinjuPoint(point) };
     },
-    async () => {
-      const graph = await loadOfflineWalkingGraph(point);
-      const inService = containsOfflinePoint(graph, point);
-      const nearby = inService ? nearbyOfflinePlace(point) : null;
-      return {
-        ...point,
-        label: nearby
-          ? t('search.offline.nearby', { name: nearby.name })
-          : t('search.current_location'),
-        address: '',
-        in_service_area: inService,
-      };
-    },
+    stored,
     client === api,
   );
 }

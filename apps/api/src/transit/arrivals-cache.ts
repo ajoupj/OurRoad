@@ -4,7 +4,8 @@ import {
   type TransitStationArrivalsResponse,
 } from '@modu/contracts';
 import type { Pool } from '@modu/db';
-import { ArrivalFetchError, type ArrivalSource } from './gbis-client.ts';
+import type { ArrivalSource } from './gbis-client.ts';
+import { ArrivalFetchError } from './provider-http.ts';
 import { isTagoStationId, type TagoTransitSource } from './tago.ts';
 import {
   decideStatus,

@@ -2,12 +2,13 @@ import { FACILITY_NEARBY_RADIUS, type FacilityInterest, type StationGuide } from
 import { t } from '@modu/copy';
 import type { LatLng } from '@modu/ui/map';
 import { api } from '../../api/client.ts';
+import { fetchNearbyBusBoard } from '../bus/nearby-stops.ts';
 import { servingRouteSummary } from '../bus/serving-routes.ts';
 import { statusText, typeName } from '../facilities/present.ts';
 import { busStopQuery, searchStoredBusStops, type NearbyBusStop } from '../offline/bus-stops.ts';
 import { searchPlaces } from '../search/places.ts';
 import { searchSubwayStations } from '../stations/subway.ts';
-import { fetchNearbyBusBoard, fetchNearbyFacilities } from './api.ts';
+import { fetchNearbyFacilities } from './api.ts';
 import { distanceText } from './geo.ts';
 
 export interface MapSearchResult extends LatLng {

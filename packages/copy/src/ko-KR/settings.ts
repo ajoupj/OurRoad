@@ -63,6 +63,8 @@ export const settings = {
   'settings.sources.credit.facilities': '주변 편의시설',
   'settings.sources.credit.facilities_detail':
     '수원 주변 시설은 OpenStreetMap과 서버 공공자료를 사용해요. 진주는 무장애 인증시설, 휠체어 충전기, 화장실, 무더위쉼터 공공자료를 사용해요. 진주 화장실 위치는 2018년 자료 기준이에요.',
+  'settings.sources.credit.facilities_device_detail':
+    '수원 주변 시설은 OpenStreetMap 자료를 사용해요. 진주는 무장애 인증시설, 휠체어 충전기, 화장실, 무더위쉼터 공공자료를 사용해요. 진주 화장실 위치는 2018년 자료 기준이에요.',
   'settings.sources.credit.public_toilet': '공중화장실 자료',
   'settings.sources.credit.accessible_facility': '장애인 편의시설 자료',
   'settings.sources.credit.cooling_shelter': '무더위쉼터 자료',

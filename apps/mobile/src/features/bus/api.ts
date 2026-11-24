@@ -1,4 +1,6 @@
 import {
+  BusRoutesSearchResponse,
+  NearbyStopsResponse,
   RouteStopsResponse,
   RouteVehiclePositionsResponse,
   TransitArrivalsResponse,
@@ -10,17 +12,28 @@ import {
 } from '@modu/contracts';
 import { api, type ApiClient } from '../../api/client.ts';
 import {
+  fetchDirectNearbyStops,
+  fetchDirectRouteArrivals,
+  fetchDirectRouteStops,
+  fetchDirectRouteVehiclePositions,
+  fetchDirectStationArrivals,
+  searchDirectBusRoutes,
+} from '../../api/direct-transit.ts';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
+import {
   CompatibleTransitPlansResponse,
   legacyRouteBody,
   postWithLegacySupport,
 } from '../routes/compatibility.ts';
 import { DEFAULT_ROUTE_LEVEL } from '../routes/level.ts';
+import { calculateDirectBusPlans } from './direct-plans.ts';
 
-export function fetchTransitPlans(
+export async function fetchTransitPlans(
   body: Partial<TransitPlanRequest>,
   client: ApiClient = api,
 ): Promise<TransitPlansResponse> {
   const request = { ...body, level: body.level ?? DEFAULT_ROUTE_LEVEL };
+  if (usesDirectNativeApi && client === api) return calculateDirectBusPlans(request);
   const legacy = legacyRouteBody(request);
   return postWithLegacySupport(
     client,
@@ -37,26 +50,68 @@ export const fetchArrivals = (
   client: ApiClient = api,
   stopOrder?: number,
 ) => {
+  if (usesDirectNativeApi && client === api)
+    return fetchDirectRouteArrivals(stationId, routeId, stopOrder);
   const params = new URLSearchParams({ station_id: stationId, route_id: routeId });
   if (stopOrder !== undefined) params.set('sta_order', String(stopOrder));
   return client.get(`/v1/transit/arrivals?${params}`, TransitArrivalsResponse);
 };
 
 export const fetchStationArrivals = (stationId: string, signal?: AbortSignal) =>
-  api.get(
-    `/v1/transit/stops/${encodeURIComponent(stationId)}/arrivals?vehicle_types=1`,
-    TransitStationArrivalsResponse,
-    signal,
-  );
+  usesDirectNativeApi
+    ? fetchDirectStationArrivals(stationId, signal)
+    : api.get(
+        `/v1/transit/stops/${encodeURIComponent(stationId)}/arrivals?vehicle_types=1`,
+        TransitStationArrivalsResponse,
+        signal,
+      );
+
+export const fetchNearbyStops = (
+  point: { lat: number; lng: number },
+  radiusM: number,
+  client: ApiClient = api,
+  signal?: AbortSignal,
+) =>
+  usesDirectNativeApi && client === api
+    ? fetchDirectNearbyStops(point, radiusM, signal)
+    : client.post(
+        '/v1/transit/stops/nearby',
+        { lat: point.lat, lng: point.lng, radius_m: radiusM },
+        NearbyStopsResponse,
+        signal,
+      );
+
+const NEARBY_ROUTE_RADIUS_M = 600;
+
+export const searchNearbyBusRoutes = (
+  center: { lat: number; lng: number },
+  query: string,
+  signal?: AbortSignal,
+) =>
+  usesDirectNativeApi
+    ? searchDirectBusRoutes(center, query, NEARBY_ROUTE_RADIUS_M, signal)
+    : api.post(
+        '/v1/transit/routes/search',
+        { lat: center.lat, lng: center.lng, query, radius_m: NEARBY_ROUTE_RADIUS_M },
+        BusRoutesSearchResponse,
+        signal,
+      );
 
 export const fetchRouteStops = (routeId: string, client: ApiClient = api, signal?: AbortSignal) =>
-  client.get(`/v1/transit/routes/${encodeURIComponent(routeId)}/stops`, RouteStopsResponse, signal);
+  usesDirectNativeApi && client === api
+    ? fetchDirectRouteStops(routeId, signal)
+    : client.get(
+        `/v1/transit/routes/${encodeURIComponent(routeId)}/stops`,
+        RouteStopsResponse,
+        signal,
+      );
 
 export const fetchRouteVehiclePositions = (
   routeId: string,
   signal?: AbortSignal,
   routeNumber?: string,
 ) => {
+  if (usesDirectNativeApi) return fetchDirectRouteVehiclePositions(routeId, signal, routeNumber);
   const query = routeNumber ? `?${new URLSearchParams({ route_no: routeNumber })}` : '';
   return api.get(
     `/v1/transit/routes/${encodeURIComponent(routeId)}/vehicles${query}`,
@@ -65,5 +120,10 @@ export const fetchRouteVehiclePositions = (
   );
 };
 
-export const fetchTransitJourneys = (body: TransitJourneyRequest, signal?: AbortSignal) =>
-  api.post('/v1/transit/journeys', body, TransitJourneysResponse, signal);
+export const fetchTransitJourneys = async (
+  body: TransitJourneyRequest,
+  signal?: AbortSignal,
+): Promise<TransitJourneysResponse> =>
+  usesDirectNativeApi
+    ? { status: 'unavailable', journeys: [] }
+    : api.post('/v1/transit/journeys', body, TransitJourneysResponse, signal);

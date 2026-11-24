@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError } from '../../../src/api/client.ts';
+import { usesDirectNativeApi } from '../../../src/api/runtime.ts';
 import { InfoBox } from '../../../src/features/onboarding/Scaffold.tsx';
 import { evidenceRows } from '../../../src/features/routes/present.ts';
 import { fetchEdgeGroupEvidence } from '../../../src/features/routes/request.ts';
@@ -24,7 +25,7 @@ export default function SegmentSheet() {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; state: State } | null>(null);
   const titleRef = useRef<ComponentRef<typeof View>>(null);
-  const valid = EdgeGroupId.safeParse(edgeGroupId).success;
+  const valid = !usesDirectNativeApi && EdgeGroupId.safeParse(edgeGroupId).success;
   const key = `${edgeGroupId}:${attempt}`;
   const state: State = !valid
     ? { kind: 'not_found' }
@@ -130,7 +131,11 @@ export default function SegmentSheet() {
           backgroundColor: colorAt('surface.card'),
         }}
       >
-        <Button testID="segment-report" label={t('segment.report')} onPress={startReport} />
+        <Button
+          testID="segment-report"
+          label={t(usesDirectNativeApi ? 'report.local.camera_title' : 'segment.report')}
+          onPress={startReport}
+        />
         <Button
           testID="segment-close"
           variant="secondary"

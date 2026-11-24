@@ -1,14 +1,16 @@
 import type { TransitStationArrivalsResponse } from '@modu/contracts';
+import { isTagoStationId } from '@modu/nav-core/transit';
 import type { LatLng } from '@modu/ui/map';
 import { useNetworkState } from 'expo-network';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ApiError } from '../../api/client.ts';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { isNetworkDisconnected } from '../../platform/network.ts';
 import { fetchStationArrivals } from './api.ts';
 import { arrivalPollWindow, type ArrivalPollDeadline } from './arrival-poll-window.ts';
 import { LOW_FLOOR_ARRIVAL_MAX_AGE_MS } from './low-floor-plans.ts';
-import { fetchNearbyBusBoard } from '../map/api.ts';
+import { fetchNearbyBusBoard } from './nearby-stops.ts';
 
 interface NearbyArrivalStop extends LatLng {
   id: string;
@@ -18,13 +20,14 @@ interface NearbyArrivalStop extends LatLng {
 }
 
 type StopsStatus = 'idle' | 'loading' | 'ready' | 'error';
-type ArrivalsStatus = 'idle' | 'loading' | 'live' | 'none' | 'unavailable' | 'offline' | 'error';
+type ArrivalsStatus =
+  'idle' | 'loading' | 'live' | 'none' | 'unconfigured' | 'unavailable' | 'offline' | 'error';
 
 type StopsLoad = { centerKey: string; stops: NearbyArrivalStop[]; offline: boolean };
 
 type ArrivalsLoad = {
   key: string;
-  status: 'live' | 'none' | 'unavailable' | 'error';
+  status: 'live' | 'none' | 'unconfigured' | 'unavailable' | 'error';
   items: TransitStationArrivalsResponse['items'];
   fetchedAt: string | null;
   expiresAt?: number;
@@ -135,7 +138,11 @@ export function useNearbyArrivals({
   const localStops = stopResult?.offline === true;
   // Focus controls polling. The station ID identifies the display data across tab switches.
   const arrivalScope =
-    !offline && currentStationId && (!localStops || /^\d+$/.test(currentStationId))
+    !offline &&
+    currentStationId &&
+    (!localStops ||
+      /^\d+$/.test(currentStationId) ||
+      (usesDirectNativeApi && isTagoStationId(currentStationId)))
       ? currentStationId
       : null;
   const [arrivalRequest, setArrivalRequest] = useState({ scope: arrivalScope, revision: 0 });
@@ -207,8 +214,14 @@ export function useNearbyArrivals({
       } catch (error) {
         if (signal.aborted) return;
         nextArrivalPoll.current = null;
-        const httpStatus = error instanceof ApiError ? error.status : undefined;
-        const status = httpStatus === 404 ? 'unavailable' : 'error';
+        const apiError = error instanceof ApiError ? error : undefined;
+        const httpStatus = apiError?.status;
+        const status =
+          apiError?.slug === 'direct-transit-unconfigured'
+            ? 'unconfigured'
+            : httpStatus === 404
+              ? 'unavailable'
+              : 'error';
         setLoadedArrivals({ key: arrivalsKey, status, items: EMPTY_ARRIVALS, fetchedAt: null });
         if (
           httpStatus === 0 ||

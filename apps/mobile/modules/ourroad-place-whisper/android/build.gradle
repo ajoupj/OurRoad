@@ -34,7 +34,7 @@ if (pointer.isFile()) {
     throw new GradleException('Invalid bundled Whisper model metadata. Stage it again.')
   }
 } else if (qaMode in ['1', 'release']) {
-  throw new GradleException('Stage Whisper Tiny Q4_1 with infra/scripts/android-whisper-model.mjs.')
+  throw new GradleException('Stage Whisper Tiny Q4_1 with infra/scripts/android/android-whisper-model.mjs.')
 }
 
 android {

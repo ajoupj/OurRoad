@@ -3,7 +3,6 @@ import {
   FacilityInterest,
   type EnvTilesMetaResponse,
   type FacilitiesNearbyResponse,
-  type StationsNearbyResponse,
 } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, size, space } from '@modu/ui';
@@ -13,12 +12,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { usesDirectNativeApi } from '../../../src/api/runtime.ts';
+import { fetchNearbyBusBoard } from '../../../src/features/bus/nearby-stops.ts';
 import { servingRouteSummary } from '../../../src/features/bus/serving-routes.ts';
 import { isUnverified, statusText, typeName } from '../../../src/features/facilities/present.ts';
 import {
   fetchEnvMeta,
   fetchNearbyFacilities,
-  fetchNearbyBusBoard,
   isFacilityOutsideArea,
   MAX_FACILITY_LOCATION_ERROR_M,
 } from '../../../src/features/map/api.ts';
@@ -39,6 +39,10 @@ import { startReport } from '../../../src/features/report/start.ts';
 import { tripStore, useFavorites } from '../../../src/features/search/stores.ts';
 import { useSettings } from '../../../src/features/settings/index.ts';
 import { fetchNearbyStations, stationSession } from '../../../src/features/stations/stations.ts';
+import {
+  searchOfflineSubwayStations,
+  type SubwayStation,
+} from '../../../src/features/stations/subway.ts';
 import { routeLevelOf } from '../../../src/features/settings/schema.ts';
 import { BackButton } from '../../../src/ui/BackButton.tsx';
 import { Chip } from '../../../src/ui/Chip.tsx';
@@ -113,7 +117,8 @@ export default function NearbyList() {
     ? { type: 'Point' as const, coordinates: [point.lng, point.lat] as [number, number] }
     : null;
 
-  const [meta, retryMeta] = useLoad<EnvTilesMetaResponse>(layers.length > 0 ? 'meta' : null, () =>
+  const showEnv = !usesDirectNativeApi && layers.length > 0;
+  const [meta, retryMeta] = useLoad<EnvTilesMetaResponse>(showEnv ? 'meta' : null, () =>
     fetchEnvMeta(),
   );
   const [stops, retryStops] = useLoad(
@@ -143,16 +148,20 @@ export default function NearbyList() {
     pointRevision,
   );
 
-  const [stations] = useLoad<StationsNearbyResponse>(
+  const [stations] = useLoad<SubwayStation[]>(
     pointKey && !focusedInterest && subwayAvailable ? `stn:${pointKey}` : null,
-    () => fetchNearbyStations(point!),
+    async () => {
+      if (usesDirectNativeApi) return searchOfflineSubwayStations('', point!);
+      const { items } = await fetchNearbyStations(point!);
+      return items.map((guide) => ({ ...guide, id: guide.station_id, guide }));
+    },
     pointRevision,
   );
   const stationData = stations.kind === 'ready' ? stations.data : null;
   useEffect(() => {
-    if (stationData) stationSession.put(stationData.items);
+    if (stationData) stationSession.put(stationData.flatMap(({ guide }) => (guide ? [guide] : [])));
   }, [stationData]);
-  const stationItems = stationData?.items ?? [];
+  const stationItems = stationData ?? [];
 
   useEffect(() => {
     if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
@@ -288,7 +297,7 @@ export default function NearbyList() {
           </ScrollView>
         ) : null}
 
-        {layers.length > 0 && picked === 'all' ? (
+        {showEnv && picked === 'all' ? (
           <Area title={t('map.list.env')} testID="list-env">
             {meta.kind === 'loading' ? (
               <AppText tone="ink.600">{t('map.list.loading')}</AppText>
@@ -433,8 +442,8 @@ export default function NearbyList() {
           <Area title={t('station.list')} testID="list-stations">
             {stationItems.map((st) => (
               <Row
-                key={st.station_id}
-                testID={`list-station-${st.station_id}`}
+                key={st.id}
+                testID={`list-station-${st.id}`}
                 icon="subway-variant"
                 tone="brand.route"
                 tag={
@@ -446,14 +455,24 @@ export default function NearbyList() {
                     : undefined
                 }
                 parts={rowParts(st.name, point, { lat: st.lat, lng: st.lng }, st.distance_m)}
-                action={{ label: t('station.guide'), icon: 'information-outline' }}
-                onGo={() => router.push(`/station/${st.station_id}`)}
+                action={
+                  st.guide ? { label: t('station.guide'), icon: 'information-outline' } : undefined
+                }
+                onGo={() =>
+                  st.guide
+                    ? router.push(`/station/${st.guide.station_id}`)
+                    : goTo(st.name, st.lat, st.lng)
+                }
               />
             ))}
           </Area>
         ) : null}
 
-        <Button testID="list-report" label={t('map.list.report')} onPress={startReport} />
+        <Button
+          testID="list-report"
+          label={t(usesDirectNativeApi ? 'report.local.camera_title' : 'map.list.report')}
+          onPress={startReport}
+        />
       </ScrollView>
     </SafeAreaView>
   );

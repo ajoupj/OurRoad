@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
@@ -8,6 +8,7 @@ import {
   withAppBuildGradle,
   withDangerousMod,
   withGradleProperties,
+  withInfoPlist,
   withProjectBuildGradle,
 } from 'expo/config-plugins';
 
@@ -17,10 +18,24 @@ const PICK = [
   'KAKAO_MAP_WEBVIEW_JS_KEY',
   'KAKAO_MAP_WEBVIEW_ORIGIN',
   'EXPO_PUBLIC_API_BASE_URL',
+  'OURROAD_NATIVE_GBIS_CLIENT_KEY',
+  'OURROAD_NATIVE_TAGO_CLIENT_KEY',
+  'OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY',
 ] as const;
 const KAKAO_MAP_REPOSITORY = 'https://devrepo.kakao.com/nexus/repository/kakaomap-releases/';
 const KAKAO_MAP_NATIVE_METADATA = 'life.ourroad.KAKAO_MAP_NATIVE_APP_KEY';
 const ANDROID_QA_RELEASE = 39;
+const SEOUL_SUBWAY_HOST = 'swopenapi.seoul.go.kr';
+const TRANSIT_NETWORK_CONFIG = 'ourroad_direct_transit_network';
+const TRANSIT_NETWORK_RESOURCE = `@xml/${TRANSIT_NETWORK_CONFIG}`;
+const TRANSIT_NETWORK_XML = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false" />
+  <domain-config cleartextTrafficPermitted="true">
+    <domain>${SEOUL_SUBWAY_HOST}</domain>
+  </domain-config>
+</network-security-config>
+`;
 
 function rootEnv(projectRoot: string): Record<string, string | undefined> {
   const file = join(projectRoot, '..', '..', '.env');
@@ -92,6 +107,55 @@ function removeLegacySubwayAndroid(app: ExpoConfig): ExpoConfig {
   ]);
 }
 
+function withSeoulDirectTransit(app: ExpoConfig, enabled: boolean): ExpoConfig {
+  app = withAndroidManifest(app, (config) => {
+    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults);
+    const resource = application.$['android:networkSecurityConfig'];
+    if (enabled) {
+      if (resource && resource !== TRANSIT_NETWORK_RESOURCE) {
+        throw new Error(
+          'Merge the Seoul Subway host into the existing Android network security config.',
+        );
+      }
+      application.$['android:networkSecurityConfig'] = TRANSIT_NETWORK_RESOURCE;
+    } else if (resource === TRANSIT_NETWORK_RESOURCE) {
+      delete application.$['android:networkSecurityConfig'];
+    }
+    return config;
+  });
+  app = withDangerousMod(app, [
+    'android',
+    (config) => {
+      const directory = join(
+        config.modRequest.platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'res',
+        'xml',
+      );
+      const file = join(directory, `${TRANSIT_NETWORK_CONFIG}.xml`);
+      if (enabled) {
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(file, TRANSIT_NETWORK_XML);
+      } else {
+        rmSync(file, { force: true });
+      }
+      return config;
+    },
+  ]);
+  return withInfoPlist(app, (config) => {
+    const security = config.modResults.NSAppTransportSecurity;
+    const exceptions = security?.NSExceptionDomains;
+    if (!enabled && !exceptions?.[SEOUL_SUBWAY_HOST]) return config;
+    const domains = { ...exceptions };
+    if (enabled) domains[SEOUL_SUBWAY_HOST] = { NSExceptionAllowsInsecureHTTPLoads: true };
+    else delete domains[SEOUL_SUBWAY_HOST];
+    config.modResults.NSAppTransportSecurity = { ...security, NSExceptionDomains: domains };
+    return config;
+  });
+}
+
 export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
   const env = rootEnv(projectRoot);
   const pick = (name: (typeof PICK)[number]): string => process.env[name] || env[name] || '';
@@ -100,6 +164,26 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     .replace(/^kakao(?=[\da-f]{32}$)/i, '');
   const qaMode = process.env.OURROAD_ANDROID_QA;
   const releaseQa = qaMode === 'release';
+  const webExport =
+    process.env.OURROAD_EXPO_WEB_EXPORT === '1' ||
+    process.argv.some((arg) =>
+      ['--web', 'web', 'all', '--platform=web', '--platform=all'].includes(arg),
+    );
+  const nativeBuild =
+    !webExport &&
+    (Boolean(qaMode) ||
+      process.env.OURROAD_EXPO_NATIVE_BUILD === '1' ||
+      /^(android|ios)$/.test(process.env.EAS_BUILD_PLATFORM ?? '') ||
+      process.argv.some((arg) =>
+        /^(?:prebuild|(?:run:|--platform=|--)?(?:android|ios))$/.test(arg),
+      ));
+  const directTransit = nativeBuild
+    ? {
+        gbisServiceKey: pick('OURROAD_NATIVE_GBIS_CLIENT_KEY').trim(),
+        tagoServiceKey: pick('OURROAD_NATIVE_TAGO_CLIENT_KEY').trim(),
+        seoulSubwayApiKey: pick('OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY').trim(),
+      }
+    : undefined;
   const app: ExpoConfig = {
     ...config,
     name: releaseQa ? '모두의 길 테스트' : (config.name ?? '모두의 길'),
@@ -118,16 +202,20 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     extra: {
       ...config.extra,
       kakaoMapJsKey: pick('KAKAO_MAP_JS_KEY'),
-      ...(process.env.OURROAD_EXPO_WEB_EXPORT === '1'
+      ...(webExport
         ? {}
         : {
             kakaoMapWebViewJsKey: pick('KAKAO_MAP_WEBVIEW_JS_KEY'),
             kakaoMapWebViewOrigin: pick('KAKAO_MAP_WEBVIEW_ORIGIN') || 'https://localhost',
           }),
+      ...(directTransit ? { directTransit } : {}),
       apiBaseUrl: pick('EXPO_PUBLIC_API_BASE_URL') || 'https://api.ourroad.life',
     },
   };
-  const nativeApp = removeLegacySubwayAndroid(withKakaoAndroid(app, kakaoNativeKey));
+  const nativeApp = withSeoulDirectTransit(
+    removeLegacySubwayAndroid(withKakaoAndroid(app, kakaoNativeKey)),
+    Boolean(directTransit?.seoulSubwayApiKey),
+  );
   return withGradleProperties(nativeApp, (config) => {
     config.modResults = AndroidConfig.BuildProperties.updateAndroidBuildProperty(
       config.modResults,

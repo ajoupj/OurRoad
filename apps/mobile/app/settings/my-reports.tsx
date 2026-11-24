@@ -5,7 +5,9 @@ import { AppText, Button } from '@modu/ui/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { api, ApiError } from '../../src/api/client.ts';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { InfoBox, Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
+import { LocalReportList } from '../../src/features/report/LocalReportScreens.tsx';
 import { outbox, type OutboxEntry } from '../../src/features/report/outbox.ts';
 import {
   categoryLabel,
@@ -22,6 +24,10 @@ import { EmptyState } from '../../src/ui/EmptyState.tsx';
 type Item = MyReportsResponse['items'][number];
 
 export default function MyReports() {
+  return usesDirectNativeApi ? <LocalReportList /> : <SentReports />;
+}
+
+function SentReports() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);

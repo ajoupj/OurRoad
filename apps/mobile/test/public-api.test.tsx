@@ -22,6 +22,17 @@ test('reads public metadata without registering or authenticating a device', asy
   );
 });
 
+test('blocks public requests and device registration when the app uses direct providers', async () => {
+  const fetchImpl = jest.fn(async () => new Response('{}'));
+  const api = createApiClient({ baseUrl, fetchImpl, serverRequests: false });
+
+  await expect(api.getPublic(path, schema)).rejects.toMatchObject({ slug: 'server-disabled' });
+  await expect(api.get('/v1/reports/mine', schema)).rejects.toMatchObject({
+    slug: 'server-disabled',
+  });
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
 test('ends a public request whose JSON never completes', async () => {
   jest.useFakeTimers();
   const response = new Response();

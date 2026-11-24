@@ -5,6 +5,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { MapView } from '../../src/features/map/MapView.tsx';
 import { reportDraft, useReportDraft } from '../../src/features/report/draft.ts';
 import { LOCATION_CONFIRM_ACCURACY_M, relocate } from '../../src/features/report/location.ts';
@@ -68,6 +69,7 @@ export default function ReportLocation() {
   }
 
   const pickedName = loc?.source === 'MAP_PICK' ? loc.name : undefined;
+  const title = usesDirectNativeApi ? 'report.local.location' : 'report.location.title';
 
   return (
     <SafeAreaView
@@ -79,9 +81,9 @@ export default function ReportLocation() {
           ref={titleRef}
           accessible
           accessibilityRole="header"
-          accessibilityLabel={tSpeech('report.location.title')}
+          accessibilityLabel={tSpeech(title)}
         >
-          <AppText variant="title">{t('report.location.title')}</AppText>
+          <AppText variant="title">{t(title)}</AppText>
         </View>
         <AppText
           testID="location-reason"
@@ -109,7 +111,7 @@ export default function ReportLocation() {
                       id: 'report',
                       kind: 'POINT',
                       position: { lat: loc.lat, lng: loc.lng },
-                      label: t('report.camera.title'),
+                      label: t(usesDirectNativeApi ? title : 'report.camera.title'),
                     },
                   ],
                 }

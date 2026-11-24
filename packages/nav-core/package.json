@@ -5,7 +5,8 @@
   "type": "module",
   "description": "순수 TS 안내 상태기계(기동점·이탈·버스 감시·하차)",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./transit": "./src/transit/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"

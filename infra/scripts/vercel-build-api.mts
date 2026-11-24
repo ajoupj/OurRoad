@@ -1,9 +1,7 @@
 import { build } from 'esbuild';
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+import { join, relative, resolve } from 'node:path';
+import { ROOT, isMain } from './shared/workspace.mjs';
 
 export const API_REGION = 'icn1';
 export const DAILY_CRON = { path: '/internal/cron/daily', schedule: '0 18 * * *' };
@@ -61,7 +59,7 @@ export async function buildApiOutput({
   return { outDir, funcDir, outfile, bytes: statSync(outfile).size };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   const i = process.argv.indexOf('--out');
   const arg = i > 0 ? process.argv[i + 1] : undefined;
   const outDir = arg ? resolve(arg) : undefined;

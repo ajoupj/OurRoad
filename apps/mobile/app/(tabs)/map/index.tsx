@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { usesDirectNativeApi } from '../../../src/api/runtime.ts';
 import { interestName } from '../../../src/features/facilities/present.ts';
 import { homeScene } from '../../../src/features/map/favorites-scene.ts';
 import { mapCenterParams, type Point } from '../../../src/features/map/geo.ts';
@@ -299,8 +300,10 @@ export default function MapHome() {
             testID="map-report"
             icon="camera-outline"
             iconTone="brand.coral"
-            label={t('home.report')}
-            accessibilityLabel={tSpeech('map.report_button')}
+            label={t(usesDirectNativeApi ? 'report.local.camera_title' : 'home.report')}
+            accessibilityLabel={
+              usesDirectNativeApi ? t('report.local.camera_title') : tSpeech('map.report_button')
+            }
             onPress={startReport}
           />
           <Chip

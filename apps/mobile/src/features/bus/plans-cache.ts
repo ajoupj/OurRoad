@@ -46,8 +46,8 @@ function createCache<Body, Result>(
   return {
     read,
     request,
-    invalidate(key?: string) {
-      if (key === undefined || entry?.key === key) entry = null;
+    invalidate(key: string) {
+      if (entry?.key === key) entry = null;
     },
   };
 }
@@ -81,24 +81,6 @@ export function transitPlanBody(
     ...options,
     max_plans: PLAN_COUNT,
   };
-}
-
-export function prefetchTransitPlans(
-  key: string,
-  origin: Coord,
-  body: Partial<TransitPlanRequest>,
-  now: number = Date.now(),
-): void {
-  if (!plans.read(key, now)) void plans.request(key, origin, body, now);
-}
-
-export function takePrefetchedPlans(key: string, now: number = Date.now()) {
-  const entry = plans.read(key, now);
-  return entry ? { origin: entry.origin, promise: entry.promise } : null;
-}
-
-export function resetTransitPrefetch(): void {
-  plans.invalidate();
 }
 
 export function requestTransitComparison(

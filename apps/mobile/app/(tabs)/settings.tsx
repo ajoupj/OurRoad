@@ -3,6 +3,7 @@ import { space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
 import { router } from 'expo-router';
 import { Alert, View } from 'react-native';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { AccessibilityForm, conditionsSummary } from '../../src/features/onboarding/forms.tsx';
 import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
 import { levelName } from '../../src/features/routes/level.ts';
@@ -152,8 +153,8 @@ export default function SettingsTab() {
           testID="open-my-reports"
           icon="camera-outline"
           iconTone="teal"
-          title={t('settings.my_reports')}
-          speech={tSpeech('report.mine.device_note')}
+          title={t(usesDirectNativeApi ? 'report.local.list_title' : 'settings.my_reports')}
+          speech={tSpeech(usesDirectNativeApi ? 'report.local.storage' : 'report.mine.device_note')}
           onPress={() => router.push('/settings/my-reports')}
         />
       </SectionCard>

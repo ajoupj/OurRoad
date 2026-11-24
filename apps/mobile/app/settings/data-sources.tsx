@@ -5,6 +5,7 @@ import { AppText } from '@modu/ui/native';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { api } from '../../src/api/client.ts';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { InfoBox, Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
 import { DataSourceCredits } from '../../src/features/settings/DataSourceCredits.tsx';
 import { Icon } from '../../src/ui/Icon.tsx';
@@ -34,6 +35,7 @@ export default function DataSources() {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (usesDirectNativeApi) return;
     const controller = new AbortController();
     api
       .getPublic('/v1/meta/data-sources', MetaDataSourcesResponse, controller.signal)
@@ -67,10 +69,12 @@ export default function DataSources() {
           text={t('settings.sources.no_bus_door')}
           speech={tSpeech('settings.sources.no_bus_door')}
         />
-        <AppText variant="headline" accessibilityRole="header">
-          {t('settings.sources.server.title')}
-        </AppText>
-        {failed ? (
+        {!usesDirectNativeApi ? (
+          <AppText variant="headline" accessibilityRole="header">
+            {t('settings.sources.server.title')}
+          </AppText>
+        ) : null}
+        {usesDirectNativeApi ? null : failed ? (
           <AppText testID="sources-error" accessibilityRole="alert" tone="status.danger">
             {t('settings.sources.server.error')}
           </AppText>

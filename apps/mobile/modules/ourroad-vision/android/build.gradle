@@ -44,7 +44,7 @@ if (qaDebug || qaRelease) {
   def pointer = file('.qa-models/active-pack.txt')
   def packId = pointer.isFile() ? pointer.getText('UTF-8').trim() : ''
   if (!(packId ==~ /[a-f0-9]{64}/)) {
-    throw new GradleException('Stage an offline Android QA model pack with infra/scripts/android-vision-qa.mjs.')
+    throw new GradleException('Stage an offline Android QA model pack with infra/scripts/android/android-vision-qa.mjs.')
   }
   def packDirectory = file(".qa-models/${packId}")
   qaAssets = new File(packDirectory, 'assets')

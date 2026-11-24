@@ -34,10 +34,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "지금 있는 곳에서 길을 찾고 안내하려고 위치를 사용해요. 위치는 기기 밖으로 보내지 않아요.",
+          "locationWhenInUsePermission": "현재 위치에서 길을 찾고 주변 정류장을 확인하려고 위치를 사용해요.",
           "locationAlwaysAndWhenInUsePermission": "화면이 꺼져도 길 안내를 이어 가려고 안내 중에만 위치를 사용해요. 안내가 끝나면 바로 멈춰요.",
           "locationAlwaysPermission": "화면이 꺼져도 길 안내를 이어 가려고 안내 중에만 위치를 사용해요. 안내가 끝나면 바로 멈춰요.",
-          "locationFullAccuracyPermission": "길 안내와 신고 위치는 정확한 위치가 있어야 맞게 알려 드릴 수 있어요.",
+          "locationFullAccuracyPermission": "길을 안내하고 사진을 찍은 곳을 기록하려고 정확한 위치를 사용해요.",
           "motionUsagePermission": false,
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
@@ -47,7 +47,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "돋보기를 쓰거나 버스 번호를 비추거나 불편한 곳을 사진으로 신고할 때 카메라를 사용해요.",
+          "cameraPermission": "돋보기를 쓰거나 버스 번호를 읽거나 사진을 기록할 때 카메라를 사용해요.",
           "microphonePermission": "[말로 하기]를 누르면 한 문장만 마이크로 들어요. 녹음은 저장하지 않아요.",
           "barcodeScannerEnabled": false,
           "recordAudioAndroid": false

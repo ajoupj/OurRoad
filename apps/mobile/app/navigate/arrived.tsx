@@ -5,6 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { sendPassed, type PassedResult } from '../../src/features/navigate/passed.ts';
 import { navSession } from '../../src/features/navigate/session.ts';
 import { isOfflineRouteId } from '../../src/features/offline/solver.ts';
@@ -20,7 +21,7 @@ export default function Arrived() {
     const state = navSession.getState();
     return isOfflineRouteId(state.route?.route_id ?? '') ? [] : state.walked;
   });
-  const canPass = !isPractice && kind !== 'ended' && walked.length > 0;
+  const canPass = !usesDirectNativeApi && !isPractice && kind !== 'ended' && walked.length > 0;
   const [passed, setPassed] = useState<'idle' | 'sending' | PassedResult>('idle');
   const onPassed = async () => {
     setPassed('sending');
@@ -136,7 +137,7 @@ export default function Arrived() {
         ) : (
           <Button
             testID="arrived-report"
-            label={t('nav.arrived.report')}
+            label={t(usesDirectNativeApi ? 'report.local.camera_title' : 'nav.arrived.report')}
             onPress={() => {
               navSession.reset();
               startReport();

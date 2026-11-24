@@ -1,6 +1,7 @@
 import { ClientPolicyResponse } from '@modu/contracts';
 import { DEFAULT_NAV_POLICY, navPolicyFrom, type NavPolicy } from '@modu/nav-core';
 import { apiBaseUrl } from '../../api/client.ts';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { isOffline } from '../offline/fallback.ts';
 
 const TTL_MS = 10 * 60_000;
@@ -12,7 +13,8 @@ export async function loadNavPolicy(
 ): Promise<{ policy: NavPolicy; version: string | null }> {
   if (cached && now() - cached.at < TTL_MS)
     return { policy: cached.policy, version: cached.version };
-  if (await isOffline()) return { policy: DEFAULT_NAV_POLICY, version: null };
+  if (usesDirectNativeApi || (await isOffline()))
+    return { policy: DEFAULT_NAV_POLICY, version: null };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

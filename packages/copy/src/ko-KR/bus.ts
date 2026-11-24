@@ -40,6 +40,7 @@ export const bus = {
   'bus.home.stop_number': '정류장 번호 {number}',
   'bus.home.arrival_loading': '도착 정보를 불러오고 있어요.',
   'bus.home.arrival_none': '현재 도착 예정 정보가 없어요.',
+  'bus.home.arrival_unconfigured': '실시간 버스 도착 서비스가 아직 연결되지 않았어요.',
   'bus.home.arrival_unavailable': '지금은 실시간 도착 정보를 받을 수 없어요.',
   'bus.home.arrival_error': '실시간 도착 정보를 불러오지 못했어요.',
   'bus.home.arrival_soon': '곧 도착',
@@ -80,6 +81,10 @@ export const bus = {
     '휠체어 이용 시 역의 엘리베이터 운행 여부와 승강장 틈을 확인해 주세요.',
   'transit.compare.subway_estimated':
     '철도 자료와 역 위치로 계산한 예상 경로예요. 열차 대기 시간은 따로 확인해 주세요.',
+  'transit.compare.native_coverage':
+    '앱에서는 환승 없는 버스와 지원 구간의 지하철 예상 경로를 찾을 수 있어요. 버스 환승을 포함한 경로는 웹에서 찾아볼 수 있어요.',
+  'transit.compare.native_nearby': '주변 대중교통 보기',
+  'transit.compare.native_no_bus': '주변 정류장에서 환승 없이 갈 수 있는 버스를 찾지 못했어요.',
   'transit.compare.subway_transfer': '{station}에서 갈아타기',
   'transit.compare.loading': '지하철이 포함된 경로를 찾고 있어요.',
   'transit.compare.bus_loading': '다른 버스 경로를 찾고 있어요.',

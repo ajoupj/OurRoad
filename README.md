@@ -9,13 +9,25 @@
 | 폴더                   | 내용                                           |
 | ---------------------- | ---------------------------------------------- |
 | `apps/api`             | API 서버(Fastify)                              |
-| `apps/mobile`          | 시민 앱(Expo — iOS·Android·웹)                 |
+| `apps/mobile`          | 시민 화면 한 곳에서 웹·iOS·Android를 빌드      |
 | `apps/dashboard`       | 지자체 대시보드(Next.js)                       |
 | `packages/*`           | 공용 코드(계약·DB·경로 규칙·화면 부품·문구·AI) |
 | `workers`              | 공공자료 적재·동기화 작업                      |
 | `workers-py/satellite` | 위성 지표 계산(Python)                         |
 | `engines`              | 기기 AI 엔진(WASM)·모델                        |
-| `infra`                | 로컬 DB(docker compose)·배포 스크립트          |
+| `infra`                | 로컬 DB 설정과 데이터·빌드·배포 도구           |
+
+시민 화면 경로는 `apps/mobile/app`, 기능 코드는 `apps/mobile/src/features`, 네이티브 모듈은 `apps/mobile/modules`에서 수정합니다. 버스 검색·정류장·도착 조회는 `features/bus`에 모여 있습니다. 웹 API 구현은 `apps/api/src`, 웹과 앱이 공통으로 해석하는 응답 형식은 `packages/contracts`에 있습니다.
+
+도구는 `infra/scripts` 아래에서 목적에 따라 찾을 수 있습니다.
+
+| 폴더             | 도구                                                        |
+| ---------------- | ----------------------------------------------------------- |
+| `android`        | Android 모델 준비와 릴리즈 빌드 보조 설정                   |
+| `ai`, `assets`   | 모델 팩 관리와 공용 아이콘·글꼴 생성                        |
+| `data`, `db`     | 공공데이터 수집, 기기용 데이터 생성, DB 초기화·마이그레이션 |
+| `demo`, `checks` | 시연 데이터 준비와 배포·객체 저장소 점검                    |
+| `shared`         | 스크립트에서 공유하는 저장소 경로와 모델 파일 처리          |
 
 ## 준비
 
@@ -54,9 +66,9 @@ pnpm -F @modu/mobile web:build      # 시민 웹 빌드
 | 진주 버스 정류장·도착     | TAGO 버스도착정보 활용 승인 후 `TAGO_SERVICE_KEY`를 API 서버에 설정합니다. 같은 키로 버스정류소정보를 쓸 수 있으면 최신 정류소를 조회합니다.                                          |
 | 지하철 실시간 도착        | `SEOUL_SUBWAY_API_KEY`를 API 서버에 설정합니다.                                                                                                                                       |
 
-### 대중교통 인증키 설정
+### 웹 대중교통 인증키 설정
 
-웹과 iOS·Android 앱은 운영 환경에서 `https://api.ourroad.life`를 공통으로 사용합니다. 대중교통 인증키는 API 서버에 한 번만 설정합니다. 로컬 API 서버는 저장소 루트의 `.env`를 읽습니다. 운영 앱에 적용할 키도 같은 파일에서 운영 API 프로젝트로 동기화할 수 있습니다.
+시민 웹은 운영 환경에서 `https://api.ourroad.life`를 사용합니다. 로컬 API 서버는 저장소 루트의 `.env`를 읽습니다. 웹에서 사용할 운영 키도 같은 파일에서 운영 API 프로젝트로 동기화할 수 있습니다.
 
 Vercel CLI에 로그인하고 `apps/api`를 운영 API 프로젝트에 연결한 뒤 저장소 루트에서 실행합니다. 경기버스를 동기화하려면 `.env`에 `TRANSIT_PROVIDER=gbis`를 설정합니다.
 
@@ -64,13 +76,27 @@ Vercel CLI에 로그인하고 `apps/api`를 운영 API 프로젝트에 연결한
 pnpm run vercel:api-env -- .env production --transit-only
 ```
 
-동기화 후에는 API 서버를 다시 배포합니다. 새 Android 빌드로 전환한 뒤부터는 대중교통 인증키를 바꿀 때 앱을 다시 빌드할 필요가 없습니다. 카카오 지도 SDK 키는 웹의 도메인과 Android의 패키지명·서명을 인증할 때 사용합니다.
+동기화 후에는 API 서버를 다시 배포합니다. 카카오 지도 SDK 키는 웹의 도메인과 Android의 패키지명·서명을 인증할 때 사용합니다.
 
 진주 TAGO 정류소 조회가 실패하면 2026년 11월 9일자 국토교통부 정류장 위치정보에서 진주BIS(도시코드 38030) 1,985개를 추출한 파일로 주변 정류장을 표시합니다. 도착 시간과 차량 유형은 TAGO에서 실시간으로 조회합니다. [정류장 위치정보 원본](https://www.data.go.kr/data/15067528/fileData.do)
 
+### iOS·Android에서 제공처 직접 조회
+
+설치 앱은 카카오 지도 SDK와 기기에 포함된 수원·진주 데이터를 사용합니다. 도보 경로, 장소와 시설 검색, 사진 기록은 기기에서 처리합니다. 실시간 교통은 공식 제공처를 직접 조회합니다. 제공처에서 앱에 포함할 수 있도록 승인받은 키를 저장소 루트의 `.env`에 다음 이름으로 지정하고 네이티브 앱을 다시 빌드합니다.
+
+| 빌드 환경변수                            | 기능                                        |
+| ---------------------------------------- | ------------------------------------------- |
+| `OURROAD_NATIVE_GBIS_CLIENT_KEY`         | 경기버스 정류장·도착·노선                   |
+| `OURROAD_NATIVE_TAGO_CLIENT_KEY`         | 진주 버스 정류장·도착·노선·실시간 차량 위치 |
+| `OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY` | 서울 열린데이터광장의 지하철 도착           |
+
+앱에 포함하는 키는 설치 파일에서 확인할 수 있습니다. 웹 운영용 키는 서버 환경변수로 관리합니다. 서울 지하철 키를 설정하면 운영체제가 해당 제공처 호스트에 HTTP 요청을 허용합니다. 키를 바꾼 뒤 기존 네이티브 프로젝트를 사용한다면 대상 플랫폼으로 Expo prebuild를 다시 실행한 다음 빌드합니다. 기본 개발 명령과 EAS의 대상 플랫폼으로 네이티브 빌드를 구분합니다. 플랫폼 인자가 없는 빌드에서는 `OURROAD_EXPO_NATIVE_BUILD=1`을 지정합니다.
+
+설치 앱의 대중교통 길찾기는 주변 정류장에서 환승 없이 갈 수 있는 버스와 앱에 포함된 지하철 구간의 예상 경로를 제공합니다. 버스 환승을 포함한 경로 비교, 서버의 환경 지도 타일, 공동 신고는 웹에서 제공합니다.
+
 ## Mac에서 iOS 앱 테스트하기
 
-Xcode와 iOS 시뮬레이터, Node 24, pnpm 10을 설치합니다. 지도까지 확인하려면 저장소 루트의 로컬 `.env`에 `KAKAO_MAP_WEBVIEW_ORIGIN`과 해당 도메인에 등록한 `KAKAO_MAP_WEBVIEW_JS_KEY`를 설정합니다. 도착 정보와 장소 검색은 기존 API 서버를 사용합니다.
+Xcode와 iOS 시뮬레이터, Node 24, pnpm 10을 설치합니다. 지도까지 확인하려면 저장소 루트의 로컬 `.env`에 `KAKAO_MAP_WEBVIEW_ORIGIN`과 해당 도메인에 등록한 `KAKAO_MAP_WEBVIEW_JS_KEY`를 설정합니다. 실시간 도착 정보는 위의 네이티브 앱 키로 연결합니다.
 
 저장소 루트에서 실행합니다. 처음 빌드할 때 Expo가 `apps/mobile/ios` 프로젝트를 생성합니다.
 
@@ -83,11 +109,11 @@ pnpm -F @modu/mobile ios
 
 ## 지하철 실시간 도착 정보
 
-서울 열린데이터광장에서 지하철 실시간 도착정보 API 인증키를 발급받고 API 서버 환경 변수 `SEOUL_SUBWAY_API_KEY`에 등록합니다. 로컬 개발에서는 저장소 루트의 `.env`에 넣고 API 서버를 다시 시작합니다. 앱 빌드나 Git에는 키를 넣지 않습니다. 수도권 지원 역의 상행·하행 또는 내선·외선 도착 정보를 표시합니다. 공식 샘플 키로 조회할 수 있는 역은 서울역입니다. [서울 열린데이터광장 API](https://data.seoul.go.kr/dataList/OA-12764/F/1/datasetView.do)
+서울 열린데이터광장에서 지하철 실시간 도착정보 API 인증키를 발급받습니다. 웹은 API 서버의 `SEOUL_SUBWAY_API_KEY`, 설치 앱은 앱용 `OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY`를 사용합니다. 수도권 지원 역의 상행·하행 또는 내선·외선 도착 정보를 표시합니다. [서울 열린데이터광장 API](https://data.seoul.go.kr/dataList/OA-12764/F/1/datasetView.do)
 
 ## Android에서 네이티브 AI 확인하기
 
-Android 테스트 앱의 **대중교통 → 버스 번호 읽기**에서 카메라를 켜고 버스 번호판을 비춥니다. CameraX 미리보기 프레임을 C++ 엔진이 처리해 NanoDet로 번호 영역을 찾고 PaddleOCR로 숫자를 읽습니다. 새로 인식한 번호는 화면과 음성으로 안내합니다. 지도 연동에 사용할 토지피복 모델과 호출 인터페이스도 포함합니다. 신고용 힌트는 `VisionHost`에서 생성합니다. [Expo 모듈](apps/mobile/modules/ourroad-vision) · [C++ 소스 정보](engines/ourroad-native/source.json) · [신고 사진 연결부](apps/mobile/src/features/vision/VisionHost.tsx)
+Android 테스트 앱의 **대중교통 → 버스 번호 읽기**에서 카메라를 켜고 버스 번호판을 비춥니다. CameraX 미리보기 프레임을 C++ 엔진이 처리해 NanoDet로 번호 영역을 찾고 PaddleOCR로 숫자를 읽습니다. 새로 인식한 번호는 화면과 음성으로 안내합니다. 지도 연동에 사용할 토지피복 모델과 호출 인터페이스도 포함합니다. iOS에서는 기기에 설치된 ML Kit로 촬영한 프레임의 문자를 읽습니다. [Expo 모듈](apps/mobile/modules/ourroad-vision) · [C++ 소스 정보](engines/ourroad-native/source.json)
 
 Node.js, Android SDK·NDK, CMake 4.1.2와 Expo 앱의 의존성을 설치합니다. 모델을 포함한 릴리즈 APK를 만들 때에는 학습 모델을 내보낸 로컬 OurRoadAI 저장소의 경로를 지정합니다. 아래 예시에서는 OurRoad가 OurRoadAI 폴더 바로 아래에 있습니다. 설치용 APK는 별도의 테스트 릴리즈 키로 서명합니다. [Android APK 서명](https://developer.android.com/tools/apksigner)
 
@@ -95,7 +121,7 @@ Node.js, Android SDK·NDK, CMake 4.1.2와 Expo 앱의 의존성을 설치합니�
 
 ```powershell
 $ourRoadAiRoot = (Resolve-Path ..).Path
-node infra/scripts/android-vision-qa.mjs stage $ourRoadAiRoot
+node infra/scripts/android/android-vision-qa.mjs stage $ourRoadAiRoot
 $openCvSource = Join-Path $ourRoadAiRoot 'OurRoadEngine/third_party/opencv'
 if (Test-Path -LiteralPath $openCvSource) { $env:OURROAD_OPENCV_SOURCE = $openCvSource }
 $env:OURROAD_ANDROID_CXX_ROOT = Join-Path $ourRoadAiRoot 'out/av-gradle'
@@ -103,7 +129,7 @@ Set-Location apps/mobile
 $env:OURROAD_ANDROID_QA = 'release'
 pnpm exec expo prebuild --platform android --no-install
 Set-Location android
-.\gradlew.bat -I ../../../infra/scripts/android-vision-qa-windows.init.gradle :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-PourroadHardwareAcceleration=true' '-Pexpo.useLegacyPackaging=true' --max-workers=4
+.\gradlew.bat -I ../../../infra/scripts/android/android-vision-qa-windows.init.gradle :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-PourroadHardwareAcceleration=true' '-Pexpo.useLegacyPackaging=true' --max-workers=4
 ```
 
 릴리즈 APK에는 JS 번들, 암호화된 비전 모델 3개, 한국어 음성 검색용 `whisper.model`이 들어갑니다. CPU 추론에는 앱에 할당된 코어를 쓰고, 가속 빌드는 Android 10 이상에서 호환되는 비전 모델 연산을 NNAPI 또는 WebGPU로 실행할 수 있습니다. 가속 경로를 사용할 수 없으면 OpenCV CPU로 실행합니다. ARM64 휴대폰에 직접 설치하거나, 서명한 APK를 `ourroad-release.apk`로 저장한 폴더에서 다음 명령을 실행합니다.

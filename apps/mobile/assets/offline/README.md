@@ -7,7 +7,7 @@ The graphs and search indexes use the November 21, 2026 OpenStreetMap snapshot. 
 Run the following from the repository root. These examples use a `mobility-ai` directory beside the OurRoad checkout.
 
 ```powershell
-python infra/scripts/build-offline-walking.py --snapshot ../mobility-ai/data/prepared/walking/suwon-citywide-20261121
+python infra/scripts/data/build-offline-walking.py --snapshot ../mobility-ai/data/prepared/walking/suwon-citywide-20261121
 ```
 
 The generator writes the binary graph, the place index, and `suwon-offline-manifest.json` with source attribution, snapshot metadata, and SHA-256 hashes. The place index retains OSM point coordinates or an original point on an OSM way. Entries are limited to the service boundary and approximately 50 metres from a walking segment. Optional `facilityType` entries use explicit OSM facility tags. Public toilets require an explicit public access tag. Generic OSM shelters are not labelled as designated cooling shelters.
@@ -17,7 +17,7 @@ Jinju uses the same Geofabrik South Korea extract clipped to the union of the `s
 Use the mobility-ai walking Python environment to regenerate the optional burden scores for this exact graph.
 
 ```powershell
-& ../mobility-ai/.venv-walking/Scripts/python.exe infra/scripts/build-offline-walking-burden.py --mobility-ai ../mobility-ai
+& ../mobility-ai/.venv-walking/Scripts/python.exe infra/scripts/data/build-offline-walking-burden.py --mobility-ai ../mobility-ai
 ```
 
 The burden asset contains ordered scores from the fitted LightGBM model's `general` profile. Its model was trained on rule-generated targets with zero observed ratings. Offline searches apply these scores to the cost of eligible edges and cap the cost increase at 20%. Verification requirements and reported distances and times use the graph's existing data. Missing or incompatible score assets leave the graph usable with distance costs.
@@ -25,7 +25,7 @@ The burden asset contains ordered scores from the fitted LightGBM model's `gener
 The optional route environment asset stores display estimates for individual walking edges. It is generated with the satellite shade worker using the mobility-ai MRT Python environment.
 
 ```powershell
-& ../mobility-ai/.venv-mrt/Scripts/python.exe infra/scripts/build-offline-route-environment.py --canopy <CHMv2 GeoTIFF> --buildings <VWorld GeoJSON with height estimates> --height-profile <shade-height-scenarios.json> --landcover <landcover inference manifest.json>
+& ../mobility-ai/.venv-mrt/Scripts/python.exe infra/scripts/data/build-offline-route-environment.py --canopy <CHMv2 GeoTIFF> --buildings <VWorld GeoJSON with height estimates> --height-profile <shade-height-scenarios.json> --landcover <landcover inference manifest.json>
 ```
 
 Greenery samples the road and both sides 8 m away. ESA WorldCover maps tree cover, shrubland, grassland, herbaceous wetland, and mangroves. Where the supplied aerial inference covers the whole route, the app displays the model's street trees and forest instead and identifies the aerial source. The shade estimate uses the existing worker's projection for July 15, 2026 at 10:00, 12:00, 14:00, and 16:00 KST with building heights and CHMv2 canopy estimates. The app weights estimates by the length travelled on each edge. Missing edge coverage prevents a route-level estimate for that metric. The short unverified connectors to route endpoints are excluded. These estimates are reference information and do not affect routing, passability, or accessibility warnings.
@@ -60,5 +60,5 @@ The greenery estimates modify and summarize © ESA WorldCover project 2021, cont
 The bus-stop index uses [Gyeonggi Bus Information System (GBIS)](https://gbis.go.kr/) stop, route, and stop-sequence files fetched on November 21, 2026. It keeps the stops in the prepared snapshot's Suwon-area bounding box and uses each GBIS stop ID to join the route numbers. It supports nearby stop lookup and lists recorded serving routes. Live arrivals and vehicle types come from the separate [GBIS arrival API](https://www.data.go.kr/data/15080346/openapi.do).
 
 ```powershell
-node infra/scripts/build-offline-bus-stops.mjs ../mobility-ai/data/prepared/transit/suwon-gbis-20261121/network.json apps/mobile/assets/offline/suwon-gbis-bus-stops.json
+node infra/scripts/data/build-offline-bus-stops.mjs ../mobility-ai/data/prepared/transit/suwon-gbis-20261121/network.json apps/mobile/assets/offline/suwon-gbis-bus-stops.json
 ```

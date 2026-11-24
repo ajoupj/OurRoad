@@ -1,4 +1,5 @@
 import { AppState } from 'react-native';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { outbox } from './outbox.ts';
 
 export const OUTBOX_BACKOFF_MS = [60_000, 120_000, 240_000, 480_000] as const;
@@ -22,7 +23,9 @@ const defaultDeps = (): AutoSendDeps => ({
   onAdded: (cb) => outbox.onAdded(cb),
 });
 
-export function startOutboxAutoSend(deps: AutoSendDeps = defaultDeps()): () => void {
+export function startOutboxAutoSend(overrides?: AutoSendDeps): () => void {
+  if (usesDirectNativeApi && !overrides) return () => undefined;
+  const deps = overrides ?? defaultDeps();
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;

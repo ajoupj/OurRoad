@@ -15,8 +15,10 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { InfoBox } from '../../src/features/onboarding/Scaffold.tsx';
 import { reportDraft, useReportDraft } from '../../src/features/report/draft.ts';
+import { localReports } from '../../src/features/report/local-reports.ts';
 import {
   createLocationBuffer,
   freshFix,
@@ -47,6 +49,8 @@ export default function ReportCamera() {
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const announced = useRef(false);
+  const cameraTitle = t(usesDirectNativeApi ? 'report.local.camera_title' : 'report.camera.title');
+  const reviewTitle = t(usesDirectNativeApi ? 'report.local.review_title' : 'report.review.title');
 
   const screen = useRef<AbortController | null>(null);
   const photoRequest = useRef<AbortSignal | null>(null);
@@ -112,11 +116,13 @@ export default function ReportCamera() {
       const shotAt = Date.now();
       const uri = await preparePhoto(photo.uri, photo);
       if (signal.aborted) return;
-      const location = await freshFix(buffer, shotAt, signal);
+      const location = usesDirectNativeApi
+        ? buffer.best(shotAt)
+        : await freshFix(buffer, shotAt, signal);
       if (signal.aborted || reportDraft.getState().clientReportId !== draftId) return;
       reportDraft.update({ photoUri: uri, shotAt: new Date(shotAt).toISOString(), location });
       announce(t('report.camera.shot'));
-      if (needsLocationCheck(location)) router.push('/report/location');
+      if (!usesDirectNativeApi && needsLocationCheck(location)) router.push('/report/location');
     } catch {
       if (!signal.aborted) showError(errorMessage);
     } finally {
@@ -145,13 +151,22 @@ export default function ReportCamera() {
     const d = reportDraft.getState();
     const signal = screen.current?.signal;
     if (!signal || !canEdit() || !d.photoUri) return;
-    if (!d.location) {
+    if (!usesDirectNativeApi && !d.location) {
       fixLocation();
       return;
     }
     reportDraft.update({ sending: true });
     setError(null);
     try {
+      if (usesDirectNativeApi) {
+        const id = await localReports.save(d);
+        if (reportDraft.getState().clientReportId !== d.clientReportId) return;
+        reportDraft.reset();
+        if (signal.aborted) return;
+        announce(t('report.local.saved'));
+        router.replace({ pathname: '/report/result/[reportId]', params: { reportId: id } });
+        return;
+      }
       const meta = buildMeta(d);
       const result = await sendReport(meta, d.photoUri);
       if (result.kind === 'offline') await outbox.add(meta, d.photoUri);
@@ -184,7 +199,8 @@ export default function ReportCamera() {
         );
       }
     } catch {
-      if (!signal.aborted) showError(t('report.error.failed'));
+      if (!signal.aborted)
+        showError(t(usesDirectNativeApi ? 'report.local.save_failed' : 'report.error.failed'));
     } finally {
       if (reportDraft.getState().clientReportId === d.clientReportId) {
         reportDraft.update({ sending: false });
@@ -215,20 +231,17 @@ export default function ReportCamera() {
       />
     ) : null;
     const errorNotice = error ? <InfoBox testID="camera-error" text={error} /> : null;
+    const deniedText = usesDirectNativeApi ? 'report.local.camera_denied' : 'perm.camera.denied';
+    const permissionText = waiting ? 'report.camera.starting' : deniedText;
     const permissionContent = (
       <>
-        <View
-          ref={titleRef}
-          accessible
-          accessibilityRole="header"
-          accessibilityLabel={t('report.camera.title')}
-        >
-          <AppText variant="title">{t('report.camera.title')}</AppText>
+        <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={cameraTitle}>
+          <AppText variant="title">{cameraTitle}</AppText>
         </View>
         <EmptyState
           icon={waiting ? 'camera-outline' : 'camera-off-outline'}
-          title={t(waiting ? 'report.camera.starting' : 'perm.camera.denied')}
-          speech={tSpeech(waiting ? 'report.camera.starting' : 'perm.camera.denied')}
+          title={t(permissionText)}
+          speech={tSpeech(permissionText)}
           alert={!waiting}
         />
         <PhotoFileButton
@@ -299,13 +312,15 @@ export default function ReportCamera() {
               ref={titleRef}
               accessible
               accessibilityRole="header"
-              accessibilityLabel={t('report.camera.title')}
+              accessibilityLabel={cameraTitle}
             >
               <AppText variant="headline" tone="ink.inverse">
-                {t('report.camera.title')}
+                {cameraTitle}
               </AppText>
             </View>
-            <AppText tone="ink.inverse">{t('report.camera.privacy')}</AppText>
+            <AppText tone="ink.inverse">
+              {t(usesDirectNativeApi ? 'report.local.privacy' : 'report.camera.privacy')}
+            </AppText>
             {error ? (
               <AppText tone="ink.inverse" accessibilityRole="alert">
                 {error}
@@ -344,13 +359,14 @@ export default function ReportCamera() {
   }
 
   const loc = draft.location;
+  const noLocation = usesDirectNativeApi ? 'report.local.no_location' : 'report.location.none';
   const locText = !loc
-    ? t('report.location.none')
+    ? t(noLocation)
     : loc.source === 'MAP_PICK' && loc.name
       ? t('report.location_picked', { name: loc.name })
       : t('report.location_summary', { m: loc.accuracy_m });
   const locSpeech = !loc
-    ? t('report.location.none')
+    ? tSpeech(noLocation)
     : loc.source === 'MAP_PICK' && loc.name
       ? t('report.location_picked', { name: loc.name })
       : tSpeech('report.location_summary', { m: loc.accuracy_m });
@@ -361,23 +377,20 @@ export default function ReportCamera() {
       style={{ flex: 1, backgroundColor: colorAt('surface.bg') }}
     >
       <ScrollView contentContainerStyle={{ padding: space['5'], gap: space['4'] }}>
-        <View
-          ref={titleRef}
-          accessible
-          accessibilityRole="header"
-          accessibilityLabel={t('report.review.title')}
-        >
-          <AppText variant="title">{t('report.review.title')}</AppText>
+        <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={reviewTitle}>
+          <AppText variant="title">{reviewTitle}</AppText>
         </View>
         <Image
           testID="review-photo"
           source={{ uri: draft.photoUri! }}
           accessible
-          accessibilityLabel={t('report.review.photo')}
+          accessibilityLabel={t(
+            usesDirectNativeApi ? 'report.local.review_photo' : 'report.review.photo',
+          )}
           style={{ width: '100%', height: 260, borderRadius: radius.card }}
           resizeMode="cover"
         />
-        <VisionHintCard />
+        {usesDirectNativeApi ? null : <VisionHintCard />}
         <View style={{ gap: space['2'] }}>
           <AppText testID="review-location" accessibilityLabel={locSpeech}>
             {locText}
@@ -418,8 +431,10 @@ export default function ReportCamera() {
         {error ? <InfoBox testID="report-error" text={error} /> : null}
         <Button
           testID="report-submit"
-          label={t('report.submit')}
-          labelSuffix={t('report.reflect_after_check')}
+          label={t(usesDirectNativeApi ? 'report.local.save' : 'report.submit')}
+          labelSuffix={t(
+            usesDirectNativeApi ? 'report.local.privacy' : 'report.reflect_after_check',
+          )}
           busy={draft.sending}
           disabled={takingPhoto}
           onPress={() => void submit()}

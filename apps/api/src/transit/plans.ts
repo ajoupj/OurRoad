@@ -13,7 +13,7 @@ import { inRegionSql } from '../routing/area.sql.ts';
 import { walkRouteResponse } from '../routing/routes.ts';
 import type { WalkPlanner } from '../routing/plan-walk.ts';
 import { directCandidates, type StopCandidate } from './plan-direct.ts';
-import { dropDetours, transferCandidates } from './plan-transfer.ts';
+import { dropDetours, haversineM, transferCandidates } from './plan-transfer.ts';
 
 export const PLAN_STOP_RADIUS_M = 500;
 export const LEG_CONCURRENCY = 3;
@@ -43,14 +43,6 @@ export function limiter(n: number) {
 }
 export const STALE_REFERENCE_DAYS = 7;
 const AT_STOP_M = 10;
-
-const haversineM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
-  const rad = Math.PI / 180;
-  const h =
-    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
-    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  return 2 * 6_371_008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
-};
 
 type PlansBody = Omit<TransitPlansResponse, 'source_mode'>;
 

@@ -30,6 +30,8 @@ import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { IconTile } from '../../ui/ListRow.tsx';
 import { searchPillStyle } from '../../ui/SearchPill.tsx';
 import { choiceTabIndex, tablistKeys } from '../../ui/web-choice-keys.ts';
+import { busStopsAtTap } from '../bus/bus-stop-tap.ts';
+import { BusRouteSearch } from '../bus/BusRouteSearch.tsx';
 import { interestName } from '../facilities/present.ts';
 import { isJinjuTransitArea } from '../region/transit-area.ts';
 import { rememberRouteOrigin } from '../routes/request.ts';
@@ -44,8 +46,6 @@ import { favoritesStore, tripStore, useFavorites } from '../search/stores.ts';
 import { stationSession } from '../stations/stations.ts';
 import { SubwayLineLabels } from '../stations/SubwayLineLabels.tsx';
 import { isFacilityOutsideArea, MAX_FACILITY_LOCATION_ERROR_M } from './api.ts';
-import { BusRouteSearch } from './BusRouteSearch.tsx';
-import { busStopsAtTap } from './bus-stop-tap.ts';
 import { distanceM, mapCenterFromParams } from './geo.ts';
 import { selectMapPlace } from './viewport.ts';
 import {

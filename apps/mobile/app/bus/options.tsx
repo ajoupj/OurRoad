@@ -11,6 +11,7 @@ import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { ApiError } from '../../src/api/client.ts';
+import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import {
   invalidateTransitComparison,
   rememberTransitFilter,
@@ -443,7 +444,7 @@ export default function BusOptions() {
   const busFallback = !lowFloorOnly && showBus && bus.kind !== 'loading' && busPlans.length === 0;
   const estimate =
     'estimate' in journeys && (filter === 'ALL' || filter === 'SUBWAY') ? journeys.estimate : null;
-  const showProviderStatus = (showJourneys && !estimate) || busFallback;
+  const showProviderStatus = !usesDirectNativeApi && ((showJourneys && !estimate) || busFallback);
   const matchingJourneys =
     journeys.kind === 'ready'
       ? journeys.journeys.filter(
@@ -467,7 +468,8 @@ export default function BusOptions() {
   const busNoPlan =
     showBus &&
     response?.no_plan_reason &&
-    (staleBusReference ||
+    (usesDirectNativeApi ||
+      staleBusReference ||
       (!lowFloorOnly &&
         (response.no_plan_reason === 'ACCESS_ALL_VIOLATE' ||
           (journeys.kind !== 'loading' && !hasBusAlternative))));
@@ -557,7 +559,7 @@ export default function BusOptions() {
             ))}
           </View>
         ) : null}
-        {filter !== 'SUBWAY' ? (
+        {showBus || (!usesDirectNativeApi && filter === 'BUS_AND_SUBWAY') ? (
           wheelchair ? (
             <AppText testID="transit-wheelchair-low-floor" variant="label" weight={700}>
               {t('bus.home.low_floor_required')}
@@ -588,6 +590,19 @@ export default function BusOptions() {
           </>
         ) : (
           <>
+            {usesDirectNativeApi ? (
+              <>
+                <AppText testID="transit-native-coverage" variant="label" tone="ink.600">
+                  {t('transit.compare.native_coverage')}
+                </AppText>
+                <Button
+                  testID="transit-native-nearby"
+                  variant="secondary"
+                  label={t('transit.compare.native_nearby')}
+                  onPress={() => router.dismissTo('/bus')}
+                />
+              </>
+            ) : null}
             {showBus && bus.kind === 'loading' ? (
               <AppText>{t('bus.options.loading')}</AppText>
             ) : null}
@@ -604,7 +619,7 @@ export default function BusOptions() {
                 )}
               </AppText>
             ) : null}
-            {mixedLowFloor ? (
+            {!usesDirectNativeApi && mixedLowFloor ? (
               <AppText testID="transit-mixed-low-floor-status" accessibilityLiveRegion="polite">
                 {t('transit.compare.mixed_low_floor_unavailable')}
               </AppText>
@@ -618,7 +633,11 @@ export default function BusOptions() {
             {busNoPlan ? (
               <>
                 <AppText testID="bus-no-plan" accessibilityRole="alert">
-                  {t(`bus.no_plan.${response.no_plan_reason}` as CopyKey)}
+                  {t(
+                    usesDirectNativeApi && response.no_plan_reason === 'NO_DIRECT_ROUTE'
+                      ? 'transit.compare.native_no_bus'
+                      : (`bus.no_plan.${response.no_plan_reason}` as CopyKey),
+                  )}
                 </AppText>
                 <MobilityCallButton testID="bus-mobility-call" origin={tripOrigin} />
               </>
@@ -675,7 +694,7 @@ export default function BusOptions() {
                 {t('transit.compare.failed')}
               </AppText>
             ) : null}
-            {showJourneys && !estimate && journeys.kind === 'unavailable' ? (
+            {showProviderStatus && showJourneys && !estimate && journeys.kind === 'unavailable' ? (
               <AppText testID="transit-journeys-unavailable" accessibilityLiveRegion="polite">
                 {t('transit.compare.unavailable')}
               </AppText>

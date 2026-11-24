@@ -9,9 +9,13 @@ import {
 } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { api, type ApiClient } from '../../api/client.ts';
+import { fetchDirectSubwayArrivals } from '../../api/direct-transit.ts';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 
 export const fetchSubwayArrivals = (input: SubwayArrivalsRequest, signal: AbortSignal) =>
-  api.post('/v1/stations/arrivals', input, SubwayArrivalsResponse, signal);
+  usesDirectNativeApi
+    ? fetchDirectSubwayArrivals(input, signal)
+    : api.post('/v1/stations/arrivals', input, SubwayArrivalsResponse, signal);
 
 export const fetchNearbyStations = (
   p: { lat: number; lng: number },

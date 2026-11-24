@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import type { z } from 'zod';
 import { secureStore, STORAGE_KEYS, type KeyValueStore } from '../platform/storage.ts';
+import { usesDirectNativeApi } from './runtime.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -38,6 +39,7 @@ export interface ApiClientOptions {
   store?: KeyValueStore;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  serverRequests?: boolean;
 }
 
 function responseError(status: number, body: unknown): ApiError {
@@ -82,6 +84,7 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     } = {},
   ): Promise<DecodedResponse> {
     assertNotAborted(signal);
+    if (opts.serverRequests === false) throw new ApiError(0, 'server-disabled');
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -131,6 +134,7 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   }
 
   async function deviceToken(forceNew = false): Promise<string> {
+    if (opts.serverRequests === false) throw new ApiError(0, 'server-disabled');
     if (!forceNew) {
       const saved = await store.get(STORAGE_KEYS.deviceToken);
       if (saved) return saved;
@@ -231,4 +235,4 @@ export function createApiClient(opts: ApiClientOptions = {}) {
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 
-export const api = createApiClient();
+export const api = createApiClient({ serverRequests: !usesDirectNativeApi });

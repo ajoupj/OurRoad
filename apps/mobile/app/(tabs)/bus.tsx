@@ -7,11 +7,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { arrivalEta, lowFloorEta } from '../../src/features/bus/arrival-estimate.ts';
+import { busStopsAtTap } from '../../src/features/bus/bus-stop-tap.ts';
 import { useArrivalClock } from '../../src/features/bus/useArrivalClock.ts';
 import { useNearbyArrivals } from '../../src/features/bus/useNearbyArrivals.ts';
 import { useStationVehicleMarkers } from '../../src/features/bus/useStationVehicleMarkers.ts';
 import { MAX_FACILITY_LOCATION_ERROR_M } from '../../src/features/map/api.ts';
-import { busStopsAtTap } from '../../src/features/map/bus-stop-tap.ts';
 import { homeScene } from '../../src/features/map/favorites-scene.ts';
 import { distanceText, mapCenterParams } from '../../src/features/map/geo.ts';
 import {
@@ -880,6 +880,7 @@ function BusArrivalList({
   if (stopsStatus === 'error') status = t('bus.home.stop_error');
   else if (!station)
     status = t(stopsStatus === 'ready' ? 'bus.home.stop_empty' : 'bus.home.stop_loading');
+  else if (arrivalsStatus === 'unconfigured') status = t('bus.home.arrival_unconfigured');
   else if (arrivalsStatus === 'unavailable' || arrivalsStatus === 'offline')
     status = t('bus.home.arrival_unavailable');
   else if (arrivalsStatus === 'error') status = t('bus.home.arrival_error');

@@ -2,10 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
+import { ROOT } from './shared/workspace.mjs';
 
-const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
 const CITIZEN_WEB_ORIGINS = [
   'https://ourroad.life',
   'https://www.ourroad.life',

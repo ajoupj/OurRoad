@@ -10,10 +10,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { stageDashboardAi } from './stage-dashboard-ai.mts';
+import { stageDashboardAi } from './ai/stage-dashboard-ai.mts';
+import { ROOT, isMain } from './shared/workspace.mjs';
 
-const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
 const ROOT_FILES = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json'];
 const TREES = ['apps/dashboard', 'packages'];
 const SKIP_DIRS = new Set(['node_modules', '.next', 'dist', 'coverage', '.vercel', '.turbo']);
@@ -39,7 +38,7 @@ export function forbiddenIn(files: readonly string[]): string[] {
   return files.filter((f) => FORBIDDEN.test(f));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   const prod = process.argv.includes('--prod');
   const link = join(ROOT, '.vercel', 'project.json');
   if (!existsSync(link)) {
