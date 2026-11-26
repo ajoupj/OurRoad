@@ -78,5 +78,19 @@ export function useStepValue<T>(
   };
 
   const requestCloseEdit = () => confirmExit(closeEdit);
-  return { value, set, commit, closeEdit, requestCloseEdit };
+  const requestLeave = (go: () => void) =>
+    confirmExit(() => {
+      disablePrevention();
+      go();
+    });
+  return {
+    settings,
+    value,
+    set,
+    commit,
+    closeEdit,
+    requestCloseEdit,
+    requestLeave,
+    onboardingDone: settings?.onboarding_done === true,
+  };
 }

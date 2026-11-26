@@ -74,6 +74,15 @@ export function setTransitViewport(
   if (transit !== current.transit) save({ ...current, transit });
 }
 
+export function clearTransitViewport(expected: TransitViewport): TransitViewport | undefined {
+  const current = viewports.get();
+  if (current.transit !== expected) return undefined;
+  if (!expected.center && !expected.stationId) return expected;
+  const transit: TransitViewport = {};
+  save({ ...current, transit });
+  return transit;
+}
+
 export const useSelectedMapPlace = () =>
   useSyncExternalStore(viewports.subscribe, getPlace, getPlace);
 

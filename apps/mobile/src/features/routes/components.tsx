@@ -1,15 +1,25 @@
 import type { ConstraintKey, NoRouteReason, PreferenceKey, WalkRoute } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, size, space } from '@modu/ui';
-import type { LatLng } from '@modu/ui/map';
-import { AppText, Button, StatusBadge, useColorAt } from '@modu/ui/native';
+import {
+  mapRouteCandidateTone,
+  mapRouteConditionColor,
+  type LatLng,
+  type MapRouteConditionKind,
+  type MapScene,
+} from '@modu/ui/map';
+import { AppText, Button, useColorAt, useColorMode } from '@modu/ui/native';
 import { Pressable, View } from 'react-native';
+import type { RouteProfileChoice } from '../settings/schema.ts';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
-import { choiceTabIndex, spaceActivationKeys } from '../../ui/web-choice-keys.ts';
+import { ConditionSymbol } from '../../ui/ConditionSymbol.tsx';
+import { choiceTabIndex, tablistKeys } from '../../ui/web-choice-keys.ts';
 import { EnvChips } from './EnvChips.tsx';
+import { ProfileIcon, withRo } from './RouteProfileChoices.tsx';
 import { callMobilityCenter, mobilityCenterAt } from '../region/mobility-center.ts';
 import {
   cardSpeech,
+  candidateName,
   cautionsPhrase,
   conditionsMayHelp,
   envChips,
@@ -21,10 +31,121 @@ import {
   distancePhrase,
   violationsPhrase,
   NO_ROUTE_REASON_KEY,
-  rankLabel,
+  routeProfiles,
 } from './present.ts';
 
 export type RouteTab = 'info' | 'facilities';
+
+export function ActiveRouteProfile(props: { profile: RouteProfileChoice; onChange: () => void }) {
+  const colorAt = useColorAt();
+  const name = t(`route.profile.${props.profile}`);
+  const applied = t('profile.applied', { name_ro: withRo(name) });
+  return (
+    <Pressable
+      testID="route-profile-change"
+      accessibilityRole="button"
+      accessibilityLabel={`${applied}, ${t('profile.change.speech')}`}
+      onPress={props.onChange}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: size['touch-min-android-dp'],
+        paddingVertical: space['1'],
+        gap: space['2'],
+        borderRadius: radius.inner,
+        backgroundColor: pressed ? colorAt('surface.sunken') : 'transparent',
+      })}
+    >
+      <ProfileIcon profile={props.profile} />
+      <AppText variant="label" weight={700} style={{ flex: 1, minWidth: 0 }}>
+        {applied}
+      </AppText>
+      <AppText variant="label" tone="brand.route-ink">
+        {t('profile.change')}
+      </AppText>
+      <Icon name="chevron-right" size={16} tone="brand.route-ink" />
+    </Pressable>
+  );
+}
+
+const ROUTE_CONDITION_SYMBOL = {
+  SHADE: 'PREFER_SHADE',
+  GREEN: 'PREFER_GREEN',
+  STAIRS: 'AVOID_STAIRS',
+  STEEP_SLOPE: 'AVOID_STEEP_SLOPE',
+  NARROW: 'AVOID_NARROW',
+  KERB: 'AVOID_KERB',
+} as const;
+
+export function RouteConditionLegend({
+  conditions,
+  blocked,
+}: {
+  conditions: MapScene['routeConditions'];
+  blocked?: MapScene['blocked'];
+}) {
+  const mode = useColorMode();
+  const knownHazards = ['STAIRS', 'STEEP_SLOPE', 'NARROW', 'KERB'] as const;
+  const kinds = new Set<MapRouteConditionKind | (typeof knownHazards)[number]>(
+    conditions?.map(({ kind }) => kind),
+  );
+  for (const hazard of knownHazards) {
+    if (blocked?.some(({ onRoute, kind }) => onRoute && kind === hazard)) kinds.add(hazard);
+  }
+  if (!kinds.size) return null;
+  return (
+    <View
+      testID="route-condition-legend"
+      style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space['3'], rowGap: space['1'] }}
+    >
+      {(['SHADE', 'GREEN', ...knownHazards, 'CROSSING'] as const)
+        .filter((kind) => kinds.has(kind))
+        .map((kind) => (
+          <View
+            key={kind}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: space['1'],
+              maxWidth: '100%',
+            }}
+          >
+            {kind === 'CROSSING' ? (
+              <View
+                aria-hidden
+                style={{
+                  flexDirection: 'row',
+                  gap: space['1'],
+                  padding: 2,
+                  borderRadius: radius.pill,
+                  backgroundColor: colorAt('surface.sunken', mode),
+                }}
+              >
+                {[0, 1, 2].map((dot) => (
+                  <View
+                    key={dot}
+                    style={{
+                      width: 4,
+                      height: 4,
+                      borderRadius: radius.pill,
+                      backgroundColor: mapRouteConditionColor(kind, mode),
+                    }}
+                  />
+                ))}
+              </View>
+            ) : (
+              <ConditionSymbol condition={ROUTE_CONDITION_SYMBOL[kind]} size={18} />
+            )}
+            <AppText variant="label" tone="ink.600" style={{ flexShrink: 1 }}>
+              {kind === 'SHADE' || kind === 'GREEN' || kind === 'CROSSING'
+                ? t(`route.condition.${kind}`)
+                : t(`cond.short.${ROUTE_CONDITION_SYMBOL[kind]}`)}
+            </AppText>
+          </View>
+        ))}
+    </View>
+  );
+}
 
 export function RouteTabs(props: {
   value: RouteTab;
@@ -45,6 +166,7 @@ export function RouteTabs(props: {
     <View
       testID="route-tabs"
       accessibilityRole="tablist"
+      {...tablistKeys}
       style={{
         flexDirection: 'row',
         gap: space['1'],
@@ -65,6 +187,7 @@ export function RouteTabs(props: {
             accessibilityState={{ selected, disabled: tab.disabled }}
             aria-selected={selected}
             aria-disabled={tab.disabled}
+            {...choiceTabIndex(selected)}
             disabled={tab.disabled}
             onPress={() => props.onChange(tab.value)}
             style={({ pressed }) => ({
@@ -103,6 +226,7 @@ export function RouteTabs(props: {
 
 export function RouteCard(props: {
   route: WalkRoute;
+  routeProfile: RouteProfileChoice;
   total: number;
   selected: boolean;
   constraints: readonly ConstraintKey[];
@@ -114,10 +238,11 @@ export function RouteCard(props: {
 }) {
   const colorAt = useColorAt();
   const { route: r } = props;
-  const env =
-    props.today && !props.compact
-      ? envChips(r.environment, props.preferences ?? [], props.today)
-      : null;
+  const profiles = routeProfiles(r);
+  const profile = profiles[0];
+  const candidateTone = mapRouteCandidateTone(r.rank);
+  const mappedRestPlaces = r.mapped_rest_place_count ?? 0;
+  const env = props.today ? envChips(r.environment, props.preferences ?? [], props.today) : null;
   const violations = violationsPhrase(r);
   const cautions = cautionsPhrase(r);
   return (
@@ -126,30 +251,59 @@ export function RouteCard(props: {
       accessibilityRole="radio"
       accessibilityState={{ checked: props.selected }}
       aria-checked={props.selected}
-      {...(props.onFocus ? choiceTabIndex(props.selected) : spaceActivationKeys)}
+      {...choiceTabIndex(props.selected)}
       accessibilityLabel={cardSpeech(
         r,
         props.total,
         props.constraints,
         env ? envSpeech(env) : null,
+        props.routeProfile,
       )}
       onPress={props.onSelect}
-      {...(props.onFocus ? { onFocus: props.onFocus } : {})}
-      style={{
-        padding: space['4'],
+      onFocus={
+        props.onFocus ??
+        ((event) => {
+          const element = event.currentTarget as unknown as HTMLElement | null;
+          element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        })
+      }
+      style={({ pressed }) => ({
+        flexGrow: 1,
+        minWidth: 0,
+        padding: props.compact ? space['3'] : space['4'],
         gap: space['2'],
         borderRadius: radius.card,
         borderWidth: 2,
-        borderColor: colorAt(props.selected ? 'brand.route' : 'line.card'),
-        backgroundColor: colorAt(props.selected ? 'surface.selected' : 'surface.card'),
-      }}
+        borderColor: colorAt(props.selected ? candidateTone : 'line.card'),
+        backgroundColor: colorAt(pressed ? 'surface.sunken' : 'surface.card'),
+      })}
     >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
+        <ProfileIcon profile={profile ?? 'DEFAULT'} />
+        <AppText variant="headline" weight={700} style={{ flex: 1, minWidth: 0 }}>
+          {candidateName(r).screen}
+        </AppText>
+        <View
+          aria-hidden
+          style={{
+            width: 18,
+            height: 4,
+            borderRadius: radius.pill,
+            backgroundColor: colorAt(candidateTone),
+          }}
+        />
+        {props.selected ? <Icon name="check-circle" size={18} tone={candidateTone} /> : null}
+      </View>
+      {profiles.includes('REST') && mappedRestPlaces > 0 ? (
+        <AppText variant="label" tone="ink.600">
+          {t('route.profile.mapped_rest_places', { n: mappedRestPlaces })}
+        </AppText>
+      ) : null}
       <View
-        style={{ flexDirection: 'row', alignItems: 'baseline', gap: space['2'], flexWrap: 'wrap' }}
+        style={{ flexDirection: 'row', alignItems: 'baseline', gap: space['1'], flexWrap: 'wrap' }}
       >
         <AppText
-          variant="figure"
-          tone={props.selected ? 'brand.route-ink' : 'ink.900'}
+          variant={props.compact ? 'headline' : 'figure'}
           testID={`route-time-${r.rank}`}
           style={{ flexShrink: 1 }}
         >
@@ -162,13 +316,6 @@ export function RouteCard(props: {
       <View
         style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'], flexWrap: 'wrap' }}
       >
-        {r.rank === 1 ? (
-          <StatusBadge variant="recommended" />
-        ) : (
-          <AppText variant="label" weight={700} tone="ink.600">
-            {rankLabel(r.rank)}
-          </AppText>
-        )}
         <RouteTags route={r} />
       </View>
       {violations ? (
@@ -363,14 +510,37 @@ export function NoRouteView(props: {
   origin?: LatLng | null;
   onFindBus: () => void;
   onChangeConditions: () => void;
+  onChangeProfile: () => void;
+  onTryBasic: () => void;
 }) {
+  const profileUnavailable = props.reason === 'PROFILE_UNAVAILABLE';
   return (
     <View testID="no-route" style={{ gap: space['3'] }}>
       <AppText variant="title" accessibilityRole="header" testID="no-route-title">
         {t('route.no_route.title')}
       </AppText>
       <AppText testID="no-route-reason">{t(NO_ROUTE_REASON_KEY[props.reason])}</AppText>
-      <Button testID="find-bus" label={t('route.no_route.find_bus')} onPress={props.onFindBus} />
+      {profileUnavailable ? (
+        <>
+          <Button
+            testID="route-try-basic"
+            label={t('route.no_route.try_basic')}
+            onPress={props.onTryBasic}
+          />
+          <Button
+            testID="route-profile-change"
+            variant="secondary"
+            label={t('route.profile.change')}
+            onPress={props.onChangeProfile}
+          />
+        </>
+      ) : null}
+      <Button
+        testID="find-bus"
+        label={t('route.no_route.find_bus')}
+        variant={profileUnavailable ? 'secondary' : 'primary'}
+        onPress={props.onFindBus}
+      />
       {conditionsMayHelp(props.reason) ? (
         <Button
           testID="change-conditions"

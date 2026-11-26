@@ -13,7 +13,6 @@ let rate: number = SPEECH_RATE.NORMAL;
 export function setSpeechRate(key: keyof typeof SPEECH_RATE): void {
   rate = SPEECH_RATE[key];
 }
-export const speechRate = (): number => rate;
 
 export const speechPort: SpeechPort = {
   speak(text, { onEnd, onError }) {

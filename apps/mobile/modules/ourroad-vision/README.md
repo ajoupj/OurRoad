@@ -31,6 +31,12 @@ Versioned QA packs are staged under `android/.qa-models/` and selected by `activ
 `ROLE.json` and `ROLE.model` filenames. The ONNX SHA is checked after authenticated decryption.
 Only manifest metadata is written to the app cache; plaintext ONNX and keys are never written.
 
+The released model IDs, file sizes, hashes and tensor interfaces are pinned in
+[`engines/models/android-qa.json`](../../../../engines/models/android-qa.json). Staging checks the
+source files against these entries. Run `node infra/scripts/android/qa-model-packs.mjs` from the
+repository root to check the active vision and Whisper packs before building. The Android QA release
+command runs this check automatically.
+
 The selected QA variant (`OURROAD_ANDROID_QA=1` for debug or `release` for release) packages
 encrypted assets and compiles the matching generated key header into `libourroadvision.so`.
 Inference works without a key service. The JNI key lookup is scoped to the installed pack

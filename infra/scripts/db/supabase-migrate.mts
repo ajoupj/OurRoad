@@ -130,9 +130,8 @@ if (isMain(import.meta.url)) {
   const name = args.find((a) => !a.startsWith('--'));
   const token = process.env.SUPABASE_ACCESS_TOKEN;
   if (!name || !token) {
-    console.error(
-      '사용: SUPABASE_ACCESS_TOKEN=… pnpm run db:supabase-migrate -- <프로젝트 이름> [--apply]',
-    );
+    console.error('루트 .env에 SUPABASE_ACCESS_TOKEN을 설정하세요.');
+    console.error('pnpm run db:supabase-migrate -- <프로젝트 이름> [--apply]');
     process.exit(2);
   }
   const res = await fetch('https://api.supabase.com/v1/projects', {

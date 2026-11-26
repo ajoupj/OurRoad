@@ -104,7 +104,7 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
       }, announceGapMs(item.text.speech));
       return;
     }
-    if (voice && tts !== 'unavailable' && item.type !== 'STATUS') {
+    if ((item.voice ?? voice) && tts !== 'unavailable' && item.type !== 'STATUS') {
       ports.speech.speak(item.text.speech, {
         onEnd: () => {
           if (current !== item) return;
@@ -137,13 +137,13 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
     return result;
   }
 
-  function cancel(key: string): void {
-    queue.remove(key);
-    if (last?.key === key) {
+  function cancel(keys: readonly string[]): void {
+    keys.forEach(queue.remove);
+    if (last && keys.includes(last.key)) {
       last = null;
       if (!current) setBanner({ text: null });
     }
-    if (current?.key === key) {
+    if (current && keys.includes(current.key)) {
       interrupt();
       setBanner({ text: null });
       pump();
@@ -175,7 +175,12 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
       });
     },
 
-    say(key: string, text: EventText, haptic?: { id: HapticId; repeat?: number }): PushResult {
+    say(
+      key: string,
+      text: EventText,
+      haptic?: { id: HapticId; repeat?: number },
+      options?: { voice: boolean },
+    ): PushResult {
       return enqueue({
         id: nextId++,
         key: `INFO|${key}`,
@@ -183,15 +188,16 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
         priority: 1,
         text,
         ...(haptic ? { haptic } : {}),
+        ...(options ? { voice: options.voice } : {}),
       });
     },
 
-    cancelInfo(key: string): void {
-      cancel(`INFO|${key}`);
+    cancelInfo(...keys: string[]): void {
+      cancel(keys.map((key) => `INFO|${key}`));
     },
 
     cancelEvent(event: GuidanceEvent): void {
-      cancel(dedupeKey(event));
+      cancel([dedupeKey(event)]);
     },
 
     announceStatus(key: string, text: string): PushResult | 'skipped' {
@@ -280,5 +286,3 @@ export function createGuidanceOutput(ports: OutputPorts, env: OutputEnv) {
     pending: (): number => queue.size(),
   };
 }
-
-export type GuidanceOutput = ReturnType<typeof createGuidanceOutput>;

@@ -17,12 +17,13 @@
     }
   },
   "scripts": {
-    "start": "expo start --dev-client",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
+    "start": "node scripts/expo.mjs start --dev-client",
+    "android": "node scripts/expo.mjs run:android",
+    "ios": "node scripts/expo.mjs run:ios",
+    "test": "jest --runInBand --no-watchman",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "bundle:check": "expo export --platform android --output-dir dist/bundle-check",
-    "web:build": "node ../../infra/scripts/vercel-build-web.mts --export-only"
+    "bundle:check": "node scripts/expo.mjs export --platform android --output-dir dist/bundle-check",
+    "web:build": "node ../../infra/scripts/vercel/build-web.mts --export-only"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",

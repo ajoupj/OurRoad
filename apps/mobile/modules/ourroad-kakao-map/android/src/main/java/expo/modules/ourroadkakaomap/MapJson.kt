@@ -24,5 +24,12 @@ internal fun JSONObject?.color(key: String, fallback: Int): Int = try {
   fallback
 }
 
+internal fun JSONObject?.routeColor(item: JSONObject): Int? {
+  val candidate = item.optInt("candidateRank") - 1
+  val color = this?.optJSONArray("routeCandidateColors")?.optString(candidate)?.takeIf(String::isNotEmpty)
+    ?: this?.optJSONObject("routeProfileColors")?.optString(item.optString("profile"))?.takeIf(String::isNotEmpty)
+  return color?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+}
+
 internal fun eventJson(type: String, vararg fields: Pair<String, Any>): String =
   JSONObject().put("type", type).apply { fields.forEach { (key, value) -> put(key, value) } }.toString()

@@ -6,8 +6,9 @@ const MAX_NAME = 60;
 
 function origin(): string {
   if (Platform.OS === 'web') {
-    const loc = (globalThis as { location?: { origin?: string } }).location;
-    if (loc?.origin && /^https?:\/\//.test(loc.origin)) return loc.origin;
+    const loc = globalThis.location;
+    const loopback = /(?:^|\.)localhost$|^127\.|^\[::1\]$/;
+    if (loc && /^https?:$/.test(loc.protocol) && !loopback.test(loc.hostname)) return loc.origin;
   }
   return SHARE_ORIGIN;
 }

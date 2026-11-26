@@ -223,6 +223,7 @@ export function Sheet(props: {
   collapsedHeight?: number;
   initialCollapsedHeight?: number | undefined;
   collapsedBodyHeight?: number;
+  expandedBodyMinHeight?: number;
   maxCollapsedHeight?: number;
   bodyKey?: string;
   expandLabel?: string;
@@ -271,22 +272,22 @@ export function Sheet(props: {
   const controlsHeight = headerH + (props.footer ? footerH : 0);
   const peekHeight = props.peek ? peekH : 0;
   const fixedHeight = controlsHeight + peekHeight;
-  // Keep the header, footer and a scrollable touch target usable on short Android screens.
+  // Keep the header, footer and a scrollable touch target usable on short screens.
   const maxHeight =
-    nativeOverlay && headerH > 0
+    fixedOverlay && headerH > 0
       ? Math.max(
           props.maxHeight,
           controlsHeight + Math.min(peekHeight, size['touch-min-android-dp']),
         )
       : props.maxHeight;
-  const scrollPeek = nativeOverlay && peekHeight > 0 && fixedHeight > maxHeight;
+  const scrollPeek = fixedOverlay && peekHeight > 0 && fixedHeight > maxHeight;
   const previewLimit = Math.min(maxHeight, props.maxCollapsedHeight ?? maxHeight);
   const previewHeight = Math.max(
     0,
     Math.min(props.collapsedBodyHeight ?? 0, previewLimit - fixedHeight),
   );
   const measuredHeight = headerH
-    ? nativeOverlay
+    ? fixedOverlay
       ? Math.min(maxHeight, fixedHeight + previewHeight)
       : fixedHeight + previewHeight
     : 0;
@@ -297,12 +298,15 @@ export function Sheet(props: {
     (layoutPending && props.initialCollapsedHeight !== undefined
       ? Math.max(0, Math.min(props.initialCollapsedHeight, previewLimit))
       : measuredHeight);
+  const expandedContentHeight = Math.max(contentH, props.expandedBodyMinHeight ?? 0);
   const expandedHeight = Math.max(
     collapsedHeight,
-    Math.min(maxHeight, fixedHeight + contentH || maxHeight),
+    Math.min(maxHeight, fixedHeight + expandedContentHeight || maxHeight),
   );
   const webLowerable = webOverlay && lowerable;
-  const canExpand = !webLowerable || expandedHeight > collapsedHeight;
+  const collapsedContentSpace = collapsedHeight - (scrollPeek ? controlsHeight : fixedHeight);
+  const canExpand =
+    !lowerable || expandedHeight > collapsedHeight || contentH > Math.max(0, collapsedContentSpace);
   const expanded = props.expanded && canExpand;
   const lowered = lowerable && props.lowered === true && !expanded;
   const toggleExpanded = canExpand ? expanded : !lowered;
@@ -433,7 +437,7 @@ export function Sheet(props: {
       onLayout={(e) => setPeekH(e.nativeEvent.layout.height)}
       style={[
         { paddingHorizontal: space['5'], paddingBottom: space['3'], gap: space['3'] },
-        Platform.OS === 'web' ? WEB_DRAG : null,
+        Platform.OS === 'web' && !scrollPeek ? WEB_DRAG : null,
       ]}
     >
       {props.peek}
@@ -570,14 +574,14 @@ export function Sheet(props: {
             style={[
               CLIPPED_CONTENT,
               Platform.OS === 'web'
-                ? bodyAvailable || webLowerable
+                ? scrollAvailable || webLowerable
                   ? WEB_NO_SELECT
                   : WEB_HIDDEN
                 : null,
             ]}
             {...(!scrollPeek ? drag.body.panHandlers : null)}
             {...(!scrollAvailable ? HIDDEN : null)}
-            {...(webLowerable && !bodyAvailable ? { inert: true } : null)}
+            {...(webLowerable && !scrollAvailable ? { inert: true } : null)}
             pointerEvents={scrollAvailable ? 'auto' : 'none'}
           >
             <ScrollView
@@ -639,16 +643,5 @@ export function Sheet(props: {
     </Animated.View>
   ) : (
     sheet
-  );
-}
-
-export function SheetSection(props: { title: string; children: ReactNode; testID?: string }) {
-  return (
-    <View testID={props.testID} style={{ gap: space['2'] }}>
-      <AppText variant="label" weight={700} tone="ink.600" accessibilityRole="header">
-        {props.title}
-      </AppText>
-      {props.children}
-    </View>
   );
 }

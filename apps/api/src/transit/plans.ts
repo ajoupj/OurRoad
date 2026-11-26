@@ -8,12 +8,17 @@ import type {
   WalkRoute,
 } from '@modu/contracts';
 import type { Pool } from '@modu/db';
+import {
+  directCandidates,
+  dropDetours,
+  haversineM,
+  transferCandidates,
+  type StopCandidate,
+} from '@modu/nav-core/transit';
 import { degreeMargin } from '../platform/geo-box.ts';
 import { inRegionSql } from '../routing/area.sql.ts';
 import { walkRouteResponse } from '../routing/routes.ts';
 import type { WalkPlanner } from '../routing/plan-walk.ts';
-import { directCandidates, type StopCandidate } from './plan-direct.ts';
-import { dropDetours, haversineM, transferCandidates } from './plan-transfer.ts';
 
 export const PLAN_STOP_RADIUS_M = 500;
 export const LEG_CONCURRENCY = 3;

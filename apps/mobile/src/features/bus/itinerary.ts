@@ -11,6 +11,7 @@ export interface TransferPart {
   sameStop: boolean;
   walkMin: number;
   walkM: number;
+  walkVerified: boolean;
   rideMin: number;
   stops: number;
   alightStop: string;
@@ -62,14 +63,20 @@ export function itinerary(p: TransitPlan, arrivalMin: number | null): Itinerary 
   const from = walkPart(p.egress_walk, p.egress_status, lastAlight.distance_m);
   const waitMin = arrivalMin === null ? null : Math.max(0, arrivalMin - to.min);
   const tr = p.transfer;
+  const sameStop = tr?.board_station.station_id === p.alight_station.station_id && !tr.walk;
   const transfer: TransferPart | null = tr
     ? {
         routeNo: tr.route_no,
         fromStop: p.alight_station.name,
         toStop: tr.board_station.name,
-        sameStop: !tr.walk,
-        walkMin: tr.walk ? minutes(tr.walk.duration_s) : 0,
+        sameStop,
+        walkMin: tr.walk
+          ? minutes(tr.walk.duration_s)
+          : sameStop
+            ? 0
+            : Math.max(1, Math.ceil(tr.walk_m / SLOW_M_PER_MIN)),
         walkM: tr.walk?.distance_m ?? tr.walk_m,
+        walkVerified: sameStop || tr.walk !== null,
         rideMin: tr.est_ride_min,
         stops: tr.stops_count,
         alightStop: tr.alight_station.name,

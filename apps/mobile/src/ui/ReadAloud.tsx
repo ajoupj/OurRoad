@@ -5,13 +5,16 @@ import { Pressable } from 'react-native';
 import { guidanceOutput, type EventText } from '../guidance-output/index.ts';
 import { Icon } from './Icon.tsx';
 
-export function ReadAloud(props: { text: EventText; testID?: string }) {
+export function ReadAloud(props: { text: EventText; testID?: string; beforeRead?: () => void }) {
   return (
     <Pressable
       testID={props.testID ?? 'read-aloud'}
       accessibilityRole="button"
       accessibilityLabel={`${t('read.aloud')}, ${t('read.aloud.speech')}`}
-      onPress={() => guidanceOutput.previewVoice(props.text)}
+      onPress={() => {
+        props.beforeRead?.();
+        guidanceOutput.previewVoice(props.text);
+      }}
       style={({ pressed }) => ({
         minHeight: 48,
         alignSelf: 'flex-start',

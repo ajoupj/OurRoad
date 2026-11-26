@@ -1,4 +1,5 @@
 import { t, type CopyKey } from '@modu/copy';
+import { jinjuOverpasses } from '@modu/nav-core';
 import { colorAt, radius, size, space } from '@modu/ui';
 import { AppText } from '@modu/ui/native';
 import { Link } from 'expo-router';
@@ -15,8 +16,13 @@ type SourceCredit = {
   icon: IconName;
   title: CopyKey;
   detail: string;
+  attribution?: string;
   links: readonly { label: CopyKey; href: `https://${string}` }[];
 };
+
+const jinjuRampCount = jinjuOverpasses.filter(
+  (overpass) => overpass.access_info.ramp === 'PRESENT',
+).length;
 
 export function DataSourceCredits({ testID }: { testID: string }) {
   const credits = [
@@ -40,6 +46,31 @@ export function DataSourceCredits({ testID }: { testID: string }) {
         {
           label: 'settings.sources.credit.boundary',
           href: walking.sources.serviceBoundary.licenseUrl as `https://${string}`,
+        },
+      ],
+    },
+    {
+      id: 'jinju-walk',
+      icon: 'slope-uphill',
+      title: 'settings.sources.credit.jinju_walk',
+      detail: t('settings.sources.credit.jinju_walk_detail', {
+        overpasses: jinjuOverpasses.length,
+        ramps: jinjuRampCount,
+      }),
+      attribution:
+        'Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved',
+      links: [
+        {
+          label: 'settings.sources.credit.jinju_overpass',
+          href: 'https://www.data.go.kr/data/15025444/standard.do',
+        },
+        {
+          label: 'settings.sources.credit.jinju_sangdae_removal',
+          href: 'https://www.g2b.go.kr/pn/pnp/pnpe/UntyAtchFile/downloadFile.do?bidPbancNo=R26BK01801718&bidPbancOrd=000&fileSeq=1&fileType=&prcmBsneSeCd=07',
+        },
+        {
+          label: 'settings.sources.credit.copernicus_dem',
+          href: 'https://doi.org/10.5270/ESA-c5d3d65',
         },
       ],
     },
@@ -162,7 +193,7 @@ export function DataSourceCredits({ testID }: { testID: string }) {
       <AppText variant="headline" accessibilityRole="header">
         {t('settings.sources.credit.title')}
       </AppText>
-      {credits.map(({ id, icon, title, detail, links }) => (
+      {credits.map(({ id, icon, title, detail, attribution, links }) => (
         <View
           key={id}
           testID={`${testID}-${id}`}
@@ -182,6 +213,11 @@ export function DataSourceCredits({ testID }: { testID: string }) {
             </AppText>
           </View>
           <AppText tone="ink.600">{detail}</AppText>
+          {attribution ? (
+            <AppText variant="label" tone="ink.600">
+              {attribution}
+            </AppText>
+          ) : null}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}>
             {links.map(({ label, href }) => (
               <Link key={href} href={href} asChild>

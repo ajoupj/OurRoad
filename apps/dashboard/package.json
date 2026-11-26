@@ -4,10 +4,10 @@
   "private": true,
   "description": "모두의 길 지자체 대시보드(PC 전용, Next.js App Router)",
   "scripts": {
-    "dev": "next dev --port 3000",
-    "build": "next build",
-    "start": "next start --port 3000",
-    "typecheck": "next typegen && tsc --noEmit -p tsconfig.json"
+    "dev": "node --env-file-if-exists=../../.env ./node_modules/next/dist/bin/next dev --port 3000",
+    "build": "node --env-file-if-exists=../../.env ./node_modules/next/dist/bin/next build",
+    "start": "node --env-file-if-exists=../../.env ./node_modules/next/dist/bin/next start --port 3000",
+    "typecheck": "node --env-file-if-exists=../../.env ./node_modules/next/dist/bin/next typegen && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@modu/contracts": "workspace:*",

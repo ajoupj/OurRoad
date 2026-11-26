@@ -31,9 +31,9 @@ import {
   type EvalPolicy,
   type EvidenceRow,
 } from '@modu/core';
+import { buildManeuvers, routeCrossingSpans, type ManeuverSegment } from '@modu/nav-core';
 import type { RoutingArea } from './area.sql.ts';
 import { ORIGIN_VERTEX } from './candidates.sql.ts';
-import { buildManeuvers, type ManeuverSegment } from './maneuvers.ts';
 import { RELAXED_VIOLATION_WEIGHT, type PlanContext, type PlannedRoute } from './plan-walk.ts';
 import { ulid } from '../platform/ids.ts';
 import { isoSeconds } from '../platform/ids.ts';
@@ -832,6 +832,7 @@ export async function assembleWalkResponse(
       ...edgeSegs,
       ...(x.tail ? [connector(x.tail)] : []),
     ];
+    const crossings = routeCrossingSpans(segs);
     const verifiedOf = (edgeId: number) => ctx.decisions?.isVerified(edgeId) ?? true;
     const violationsOf = (edgeId: number): readonly ConstraintKey[] =>
       plan.conditionsRelaxed ? (ctx.decisions?.conditionViolations(edgeId) ?? []) : [];
@@ -967,6 +968,7 @@ export async function assembleWalkResponse(
       segment_attributes: area ? segmentAttributes(x.route, area, today, ctx.policy.eval) : [],
       rest_facilities: x.rest,
       environment: x.environment,
+      ...(crossings.length ? { crossing_spans: crossings } : {}),
       maneuvers: buildManeuvers(segs, lead),
     };
   });

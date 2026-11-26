@@ -14,14 +14,7 @@ import {
   type ComponentRef,
   type ReactNode,
 } from 'react';
-import {
-  AccessibilityInfo,
-  Platform,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { InfoBox, Section } from '../src/features/onboarding/Scaffold.tsx';
 import { Icon, type IconName } from '../src/ui/Icon.tsx';
@@ -33,7 +26,6 @@ import {
   usePlaceVoiceInput,
 } from '../src/features/search/PlaceVoiceInput.tsx';
 import {
-  currentLocation,
   distanceParts,
   SEARCH_DEBOUNCE_MS,
   searchPlaces,
@@ -53,6 +45,9 @@ import { announce } from '../src/platform/a11y.ts';
 import { mapCenterFromParams } from '../src/features/map/geo.ts';
 import { selectMapPlace } from '../src/features/map/viewport.ts';
 import {
+  locateOnce,
+  locationProblemMessageKey,
+  locationRequestStatus,
   useHere,
   useLocationSettingsRetry,
   type LocationRequestStatus,
@@ -105,23 +100,24 @@ export default function SearchScreen() {
   };
   const voice = usePlaceVoiceInput(changeQuery);
   const voiceEnabled = field === 'origin' || field === 'destination';
-  const voiceLabel = t(field === 'origin' ? 'search.voice.origin' : 'search.voice.destination');
   const [focused, setFocused] = useState(false);
   const [state, setState] = useState<State | null>(null);
   const [location, setLocation] = useState<LocationRequestStatus>('idle');
-  const locationRequest = useRef<symbol | null>(null);
+  const locationRequest = useRef<AbortController | null>(null);
   const [originFixed] = useState(() => {
     const o = tripStore.getState().origin;
     return !transitMap && o?.kind === 'place' && hasTripCoordinates(o);
   });
-  const here = useHere(0, !originFixed && !transitCenter);
+  const here = useHere(0, screenFocused && !originFixed && !transitCenter);
   useEffect(() => {
     if (here.kind === 'ok') rememberRouteOrigin(here);
   }, [here]);
   useEffect(
     () =>
-      field === 'destination' && !originFixed && !transitMap ? startOriginWarmup() : undefined,
-    [field, originFixed, transitMap],
+      screenFocused && field === 'destination' && !originFixed && !transitMap
+        ? startOriginWarmup()
+        : undefined,
+    [screenFocused, field, originFixed, transitMap],
   );
   const hereLat = here.kind === 'ok' ? Math.round(here.lat * 1000) / 1000 : null;
   const hereLng = here.kind === 'ok' ? Math.round(here.lng * 1000) / 1000 : null;
@@ -150,7 +146,7 @@ export default function SearchScreen() {
   );
 
   useEffect(() => {
-    if (field !== 'origin') return;
+    if (!screenFocused || field !== 'origin') return;
     let alive = true;
     void Location.getForegroundPermissionsAsync().then(
       (p) => {
@@ -161,13 +157,18 @@ export default function SearchScreen() {
     );
     return () => {
       alive = false;
+      if (locationRequest.current) setLocation('idle');
+      locationRequest.current?.abort();
       locationRequest.current = null;
     };
-  }, [field]);
+  }, [field, screenFocused]);
 
   const choose = async (point: TripPoint & { address: string; lat: number; lng: number }) => {
     voice.clear();
-    if (field === 'origin') locationRequest.current = null;
+    if (field === 'origin') {
+      locationRequest.current?.abort();
+      locationRequest.current = null;
+    }
     if (field === 'report') {
       reportDraft.update({
         location: {
@@ -269,38 +270,31 @@ export default function SearchScreen() {
     };
   }, [q, active, hereLat, hereLng, railMatches, screenFocused, transitCenter, transitMap]);
 
-  const locationDenied = t(
-    Platform.OS === 'web' ? 'map.location.web_denied' : 'search.current_location_denied',
-  );
+  const locationIssueKey = locationProblemMessageKey(location);
   const pickCurrent = async () => {
     if (locationRequest.current !== null) return;
     voice.clear();
-    const request = Symbol();
+    const request = new AbortController();
     locationRequest.current = request;
     setLocation('locating');
     announce(t('map.location.locating'));
-    const r = await currentLocation();
+    const fix = await locateOnce(false, { signal: request.signal });
     if (locationRequest.current !== request) return;
     locationRequest.current = null;
-    if (r.status === 'denied') {
-      setLocation('denied');
-      announce(locationDenied);
-      return;
-    }
-    if (r.status !== 'granted') {
-      const servicesDisabled = r.reason === 'services-disabled';
-      setLocation(servicesDisabled ? 'services-disabled' : 'failed');
-      announce(
-        t(servicesDisabled ? 'map.location.services_disabled' : 'search.current_location_failed'),
-      );
+    if (fix.kind !== 'ok') {
+      const status = locationRequestStatus(fix);
+      const issue = locationProblemMessageKey(status);
+      setLocation(status);
+      if (issue) announce(t(issue));
       return;
     }
     tripStore.setField('origin', {
       kind: 'current',
       name: t('search.current_location'),
-      ...r.position,
+      lat: fix.lat,
+      lng: fix.lng,
     });
-    rememberRouteOrigin(r.fix);
+    rememberRouteOrigin(fix);
     router.back();
   };
   const openLocationSettings = useLocationSettingsRetry(location, () => {
@@ -342,11 +336,7 @@ export default function SearchScreen() {
           placeholder={t(voiceEnabled ? 'search.placeholder' : 'search.input_label')}
           placeholderTextColor={colorAt('ink.600')}
           accessibilityLabel={`${t(`search.title.${field}`)}, ${t('search.input_label')}`}
-          accessibilityHint={
-            voiceEnabled
-              ? t('search.voice.input_hint', { label: voiceLabel })
-              : t('search.dictation')
-          }
+          accessibilityHint={voiceEnabled ? t('search.voice.input_hint') : t('search.dictation')}
           returnKeyType="search"
           onSubmitEditing={transitMap ? submit : undefined}
           autoCorrect={false}
@@ -376,7 +366,7 @@ export default function SearchScreen() {
       }
       voiceButton={
         voiceEnabled ? (
-          <PlaceVoiceButton voice={voice} testID="search-voice" label={voiceLabel} />
+          <PlaceVoiceButton voice={voice} testID="search-voice" iconOnly={compact || width < 400} />
         ) : undefined
       }
     >
@@ -398,32 +388,22 @@ export default function SearchScreen() {
                   {t('map.location.locating')}
                 </AppText>
               ) : null}
-              {location === 'denied' ? (
-                <InfoBox testID="location-denied" text={locationDenied} />
-              ) : null}
-              {location === 'failed' || location === 'services-disabled' ? (
-                <AppText tone="ink.600">
-                  {t(
-                    location === 'services-disabled'
-                      ? 'map.location.services_disabled'
-                      : 'search.current_location_failed',
-                  )}
-                </AppText>
+              {locationIssueKey ? (
+                <InfoBox
+                  testID={location === 'denied' ? 'location-denied' : 'search-location-issue'}
+                  text={t(locationIssueKey)}
+                />
               ) : null}
               {openLocationSettings ? (
                 <Button
                   testID="search-open-location-settings"
                   variant="secondary"
                   label={t('map.location.open_settings')}
-                  onPress={() =>
-                    void openLocationSettings().catch(() =>
-                      announce(
-                        location === 'services-disabled'
-                          ? t('map.location.services_disabled')
-                          : locationDenied,
-                      ),
-                    )
-                  }
+                  onPress={() => {
+                    void openLocationSettings().catch(() => {
+                      if (locationIssueKey) announce(t(locationIssueKey));
+                    });
+                  }}
                 />
               ) : null}
             </View>
@@ -595,8 +575,8 @@ function SearchLayout(props: {
               <Icon name="close-circle" tone="ink.600" />
             </Pressable>
           ) : null}
-          {props.voiceButton}
         </View>
+        {props.voiceButton}
       </View>
       <ScrollView
         keyboardShouldPersistTaps="handled"

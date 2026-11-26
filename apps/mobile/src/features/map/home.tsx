@@ -8,7 +8,7 @@ import { HorizontalStrip } from '../../ui/HorizontalStrip.tsx';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { tripStore, type Favorite } from '../search/stores.ts';
 
-const favName = (f: Favorite) =>
+export const favoriteLabel = (f: Favorite) =>
   f.label === 'CUSTOM' ? f.name : `${t(`fav.label.${f.label}`)}, ${f.name}`;
 
 export function goToFavorite(f: Favorite, mode: 'walk' | 'bus' = 'walk'): void {
@@ -41,7 +41,7 @@ export function FavoritesBar({
           testID={`map-fav-${f.id}`}
           icon={FAV_ICON[f.label] ?? 'star-outline'}
           label={f.label === 'CUSTOM' ? f.name : t(`fav.label.${f.label}`)}
-          speech={t('map.fav.go', { name: favName(f) })}
+          speech={t('map.fav.go', { name: favoriteLabel(f) })}
           onPress={() => goToFavorite(f)}
         />
       ))}

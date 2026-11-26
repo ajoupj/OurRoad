@@ -1,6 +1,7 @@
 import { PolicyValues, policyRuleViolations } from '../../../packages/contracts/src/index.ts';
 import { supabaseQuery, type QueryFn } from '../db/supabase-migrate.mts';
 import { isMain } from '../shared/workspace.mjs';
+import { sqlText } from './sql-batches.mts';
 
 export const LOCATION_KEYS = [
   'uncertain_accuracy_m',
@@ -22,8 +23,6 @@ export interface DemoPolicyResult {
   to: string | null;
   changed: Record<string, { from: number; to: number }>;
 }
-
-const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 export function parseLocationArgs(args: string[]): Partial<Record<LocationKey, number>> {
   const out: Partial<Record<LocationKey, number>> = {};
@@ -83,16 +82,16 @@ export async function setDemoLocationPolicy(
   await q(`do $policy$
 declare d text := to_char(now() at time zone 'Asia/Seoul', 'YYYY-MM-DD'); n int; v text;
 begin
-  perform 1 from ops.policy_version where is_active and version = ${lit(active.version)} for update;
+  perform 1 from ops.policy_version where is_active and version = ${sqlText(active.version)} for update;
   if not found then raise exception 'policy changed — reload'; end if;
   select coalesce(max(split_part(version, '.', 2)::int), 0) + 1 into n
     from ops.policy_version where split_part(version, '.', 1) = d;
   v := d || '.' || n;
   update ops.policy_version set is_active = false where is_active;
   insert into ops.policy_version (version, based_on, values, reason, created_by, is_active)
-    values (v, ${lit(active.version)}, ${lit(json)}::jsonb, ${lit(reason)}, null, true);
+    values (v, ${sqlText(active.version)}, ${sqlText(json)}::jsonb, ${sqlText(reason)}, null, true);
   insert into ops.audit_log (action, target_type, target_id, summary)
-    values ('POLICY_CREATED', 'policy_version', v, ${lit(summary)}::jsonb);
+    values ('POLICY_CREATED', 'policy_version', v, ${sqlText(summary)}::jsonb);
 end
 $policy$`);
   const after = (await q('select version from ops.policy_version where is_active')) as {
@@ -115,7 +114,7 @@ if (isMain(import.meta.url)) {
   const token = process.env.SUPABASE_ACCESS_TOKEN;
   if (!name || !token || !reason) {
     console.error(
-      '사용: SUPABASE_ACCESS_TOKEN=… pnpm run demo:policy -- <프로젝트 이름> --location uncertain_accuracy_m=100 [--location jump_m=100] --reason "…" [--apply]',
+      '루트 .env에 SUPABASE_ACCESS_TOKEN을 설정하세요.\npnpm run demo:policy -- <프로젝트 이름> --location uncertain_accuracy_m=100 [--location jump_m=100] --reason "…" [--apply]',
     );
     process.exit(2);
   }

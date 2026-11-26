@@ -1,6 +1,6 @@
 import { colorAt, size, space } from '@modu/ui';
-import { AppText } from '@modu/ui/native';
-import { Pressable } from 'react-native';
+import { AppText, useColorAt } from '@modu/ui/native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { pill } from './float.ts';
 import { Icon, type IconName } from './Icon.tsx';
 
@@ -14,6 +14,8 @@ export function FloatButton(props: {
   accessibilityLabel?: string;
   testID?: string;
 }) {
+  const iconColor = useColorAt();
+  const tone = props.iconTone ?? 'ink.900';
   return (
     <Pressable
       testID={props.testID}
@@ -33,7 +35,23 @@ export function FloatButton(props: {
         ...(pressed ? { backgroundColor: colorAt('surface.sunken') } : null),
       })}
     >
-      <Icon name={props.icon} size={22} tone={props.iconTone ?? 'ink.900'} />
+      {props.busy ? (
+        <View
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+          aria-hidden
+          style={{ width: 22, height: 22, justifyContent: 'center' }}
+        >
+          <ActivityIndicator
+            testID={props.testID ? `${props.testID}-busy` : undefined}
+            size="small"
+            color={iconColor(tone)}
+          />
+        </View>
+      ) : (
+        <Icon name={props.icon} size={22} tone={tone} />
+      )}
       {props.iconOnly ? null : (
         <AppText variant="label" scaleRole="compact" weight={600}>
           {props.label}

@@ -1,4 +1,5 @@
-import { TransitPlansResponse } from '@modu/contracts';
+import { TransitPlansResponse, type WalkRouteResponse } from '@modu/contracts';
+import { buildManeuvers, DEFAULT_NAV_POLICY } from '@modu/nav-core';
 import { ApiError } from '../src/api/client.ts';
 import {
   fetchDirectNearbyStops,
@@ -39,6 +40,60 @@ const detail = {
   shape: null,
   stops: [board, alight],
 };
+const noWalk: WalkRouteResponse = {
+  request_id: 'req_00000000000000000000000000',
+  policy_version: '2026-11-21.0',
+  generated_at: '2026-11-25T00:00:00.000Z',
+  requested_level: 'INTERMEDIATE',
+  level: 'INTERMEDIATE',
+  fallback: [],
+  conditions_relaxed: false,
+  handoff: null,
+  routes: [],
+  blocked_segments: [],
+  no_route_reason: 'ALL_CANDIDATES_VIOLATE',
+  unverified_summary: null,
+  data_freshness: { network_built_at: null, evidence_latest: null },
+  warnings: [],
+  demo_network: false,
+};
+
+const interchange = {
+  ...board,
+  station_id: '201000131',
+  name: '시청',
+  lat: 37.277,
+  lng: 127.006,
+  seq: 4,
+};
+
+function twoRoutes(nextBoard = interchange, nextAlight = alight) {
+  const first = { ...detail, stops: [board, interchange] };
+  const second = {
+    ...detail,
+    route_id: '200000102',
+    route_no: '15',
+    stops: [nextBoard, nextAlight],
+  };
+  jest.mocked(searchDirectBusRoutes).mockImplementation(async ({ lat }) => {
+    const r = lat < 37.27 ? first : second;
+    return {
+      items: [
+        {
+          id: r.route_id,
+          number: r.route_no,
+          type: null,
+          start: null,
+          end: null,
+          nearestStop: null,
+        },
+      ],
+    };
+  });
+  jest
+    .mocked(fetchDirectRouteStops)
+    .mockImplementation(async (id) => (id === first.route_id ? first : second));
+}
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -93,23 +148,7 @@ test('builds a valid direct plan only from exact station IDs in travel order', a
 });
 
 test('runs configured walking constraints for a leg even within ten metres of a stop', async () => {
-  jest.mocked(calculateWalkRoutes).mockResolvedValue({
-    request_id: 'req_00000000000000000000000000',
-    policy_version: '2026-11-21.0',
-    generated_at: '2026-11-25T00:00:00.000Z',
-    requested_level: 'INTERMEDIATE',
-    level: 'INTERMEDIATE',
-    fallback: [],
-    conditions_relaxed: false,
-    handoff: null,
-    routes: [],
-    blocked_segments: [],
-    no_route_reason: 'ALL_CANDIDATES_VIOLATE',
-    unverified_summary: null,
-    data_freshness: { network_built_at: null, evidence_latest: null },
-    warnings: [],
-    demo_network: false,
-  });
+  jest.mocked(calculateWalkRoutes).mockResolvedValue(noWalk);
   const start = { ...origin, lat: origin.lat + 0.00003 };
   await expect(
     calculateDirectBusPlans({
@@ -131,6 +170,103 @@ test('runs configured walking constraints for a leg even within ten metres of a 
     }),
     undefined,
   );
+});
+
+test('connects two forward routes at a shared stop without another provider search', async () => {
+  twoRoutes();
+  const result = await calculateDirectBusPlans({ origin, destination, constraints: [] });
+  expect(TransitPlansResponse.safeParse(result).success).toBe(true);
+  expect(result.plans).toEqual([
+    expect.objectContaining({
+      route_no: '11',
+      board_station: expect.objectContaining({ station_id: board.station_id }),
+      alight_station: expect.objectContaining({ station_id: interchange.station_id }),
+      transfer: expect.objectContaining({
+        route_no: '15',
+        board_station: expect.objectContaining({ station_id: interchange.station_id }),
+        alight_station: expect.objectContaining({ station_id: alight.station_id }),
+        walk: null,
+        walk_m: 0,
+      }),
+    }),
+  ]);
+  expect(searchDirectBusRoutes).toHaveBeenCalledTimes(2);
+  expect(fetchDirectRouteStops).toHaveBeenCalledTimes(2);
+  expect(calculateWalkRoutes).not.toHaveBeenCalled();
+});
+
+test('requires a routable footpath between distinct nearby platforms, using trip constraints', async () => {
+  const oppositePlatform = {
+    ...interchange,
+    station_id: '201000132',
+    lng: interchange.lng + 0.00004,
+  };
+  twoRoutes(oppositePlatform);
+  jest.mocked(calculateWalkRoutes).mockResolvedValue(noWalk);
+  const result = await calculateDirectBusPlans({
+    origin,
+    destination,
+    constraints: ['AVOID_STAIRS'],
+  });
+  expect(result).toMatchObject({ plans: [], no_plan_reason: 'ACCESS_ALL_VIOLATE' });
+  expect(calculateWalkRoutes).toHaveBeenCalledWith(
+    expect.objectContaining({
+      origin: { lat: interchange.lat, lng: interchange.lng },
+      destination: { lat: oppositePlatform.lat, lng: oppositePlatform.lng },
+      constraints: ['AVOID_STAIRS'],
+    }),
+    undefined,
+  );
+});
+
+test('does not transfer onto a bus which has already passed the destination', async () => {
+  twoRoutes(interchange, { ...alight, seq: 1 });
+  await expect(
+    calculateDirectBusPlans({ origin, destination, constraints: [] }),
+  ).resolves.toMatchObject({
+    plans: [],
+    no_plan_reason: 'NO_DIRECT_ROUTE',
+  });
+  expect(calculateWalkRoutes).not.toHaveBeenCalled();
+});
+
+test('preserves the calculated walk between separate platforms even when they are within ten metres', async () => {
+  const other = { ...interchange, station_id: '201000132', lng: interchange.lng + 0.00004 };
+  twoRoutes(other);
+  const coords: [number, number][] = [
+    [interchange.lng, interchange.lat],
+    [other.lng, other.lat],
+  ];
+  const walkingLeg: WalkRouteResponse['routes'][number] = {
+    route_id: `rt_${'0'.repeat(26)}`,
+    rank: 1,
+    status: 'NOT_EVALUATED',
+    distance_m: 18,
+    duration_s: 25,
+    geometry: { type: 'LineString', coordinates: coords },
+    constraint_checks: [],
+    unknown_segments: [],
+    verified_ratio: 1,
+    unverified_spans: [],
+    condition_violations: [],
+    connectors: [],
+    report_flags: [],
+    segment_attributes: [],
+    rest_facilities: [],
+    environment: null,
+    maneuvers: buildManeuvers(
+      [{ coords, lengthM: 18, isCrossing: false, isElevator: false }],
+      DEFAULT_NAV_POLICY.lead_distances.voice,
+    ),
+  };
+  jest.mocked(calculateWalkRoutes).mockResolvedValue({
+    ...noWalk,
+    no_route_reason: null,
+    routes: [walkingLeg],
+  });
+  const result = await calculateDirectBusPlans({ origin, destination, constraints: [] });
+  expect(TransitPlansResponse.safeParse(result).success).toBe(true);
+  expect(result.plans[0]?.transfer?.walk).toEqual(walkingLeg);
 });
 
 test('does not route between provider regions or use a canceled request', async () => {

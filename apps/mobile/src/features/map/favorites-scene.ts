@@ -27,9 +27,24 @@ export function withFavorites(scene: MapScene, items: readonly Favorite[]): MapS
   return { ...scene, markers: [...stars, ...scene.markers] };
 }
 
-export function homeScene(items: readonly Favorite[], me?: LatLng): MapScene {
-  const base: MapScene = me
-    ? { ...EMPTY_SCENE, markers: [{ id: 'me', kind: 'ME', position: me, label: t('map.me') }] }
-    : EMPTY_SCENE;
+export function homeScene(
+  items: readonly Favorite[],
+  me?: LatLng,
+  location: 'current' | 'approximate' | 'historical' = 'current',
+): MapScene {
+  const marker: MapMarker | undefined =
+    me &&
+    (location === 'historical'
+      ? {
+          id: 'last-location',
+          kind: 'POINT',
+          muted: true,
+          position: me,
+          label: t('map.location.last_area'),
+        }
+      : location === 'approximate'
+        ? { id: 'me', kind: 'POINT', position: me, label: t('map.me.approximate') }
+        : { id: 'me', kind: 'ME', position: me, label: t('map.me') });
+  const base: MapScene = marker ? { ...EMPTY_SCENE, markers: [marker] } : EMPTY_SCENE;
   return withFavorites(base, items);
 }

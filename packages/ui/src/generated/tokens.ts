@@ -12,7 +12,14 @@ export const TOKENS = {
       "coral": "#E8603C",
       "coral-bg": "#FDEFE9",
       "coral-deep": "#C2410C",
-      "navy": "#23324A"
+      "navy": "#23324A",
+      "violet": "#6B4FC4",
+      "violet-bg": "#F1EDFB",
+      "green": "#2F7A45",
+      "green-bg": "#E7F4EB",
+      "green-soft": "#A9D8B8",
+      "amber": "#C76A08",
+      "amber-bg": "#FDF1E3"
     },
     "ink": {
       "500": "#6B7684",
@@ -41,6 +48,13 @@ export const TOKENS = {
     "route": {
       "verified": "#1B64DA",
       "alt": "#7D8794",
+      "profile-default": "#48698F",
+      "profile-safety": "#6549A9",
+      "profile-comfort": "#267747",
+      "profile-rest": "#A6571D",
+      "condition-green": "#59C65C",
+      "condition-shade": "#DCE0E5",
+      "condition-crossing": "#324258",
       "casing": "#FFFFFF",
       "me-halo": "#499FEF",
       "unverified-band": "#D3E2FA"
@@ -262,12 +276,12 @@ export const TOKENS = {
   },
   "mapLine": {
     "verified": {
-      "casing": 12,
-      "stroke": 7
+      "casing": 14,
+      "stroke": 9
     },
     "alternative": {
-      "casing": 9,
-      "stroke": 5,
+      "casing": 10,
+      "stroke": 6,
       "color": "#8A94A3"
     },
     "blocked": {
@@ -283,6 +297,12 @@ export const TOKENS = {
     "unverified": {
       "band": 7,
       "stroke": 4
+    },
+    "condition": {
+      "greenStroke": 7,
+      "shadeStroke": 5,
+      "crossingStroke": 4,
+      "crossingCasing": 6
     },
     "hot": {
       "casing": 8,
@@ -455,10 +475,20 @@ export const TOKENS = {
     "brand.teal": "#065A4E",
     "brand.coral": "#B13A16",
     "brand.coral-deep": "#93300B",
+    "brand.violet": "#4A2E9E",
+    "brand.green": "#1B5A30",
+    "brand.amber": "#8F4A00",
     "status.danger": "#8C1A11",
     "status.info-ink": "#0F1A2B",
     "route.verified": "#0A44A8",
     "route.alt": "#4E5968",
+    "route.profile-default": "#29486F",
+    "route.profile-safety": "#51299A",
+    "route.profile-comfort": "#155B30",
+    "route.profile-rest": "#88410C",
+    "route.condition-green": "#54C75A",
+    "route.condition-shade": "#F3F5F7",
+    "route.condition-crossing": "#171F29",
     "focus.ring": "#05080C"
   }
 } as const;

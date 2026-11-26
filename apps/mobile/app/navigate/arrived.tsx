@@ -14,7 +14,11 @@ import { startReport } from '../../src/features/report/start.ts';
 import { Icon } from '../../src/ui/Icon.tsx';
 
 export default function Arrived() {
-  const { kind, practice } = useLocalSearchParams<{ kind?: string; practice?: string }>();
+  const { kind, practice, returnToBus } = useLocalSearchParams<{
+    kind?: string;
+    practice?: string;
+    returnToBus?: string;
+  }>();
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const isPractice = practice === '1';
   const [walked] = useState(() => {
@@ -125,7 +129,16 @@ export default function Arrived() {
             />
           </View>
         ) : null}
-        {isPractice ? (
+        {returnToBus === '1' ? (
+          <Button
+            testID="arrived-bus-boarding"
+            label={t('bus.ride.return_to_board')}
+            onPress={() => {
+              navSession.reset();
+              router.dismissTo('/bus/approach');
+            }}
+          />
+        ) : isPractice ? (
           <Button
             testID="arrived-real"
             label={t('nav.practice.real')}

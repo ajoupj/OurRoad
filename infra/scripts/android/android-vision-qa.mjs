@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { decryptModel, encryptModel } from '../shared/model-envelope.mjs';
-import { ROOT as repo } from '../shared/workspace.mjs';
+import {
+  androidQaModels,
+  assertVisionManifest,
+  sha256,
+  visionStageRoot,
+} from './qa-model-packs.mjs';
 
-const stageRoot = path.join(repo, 'apps/mobile/modules/ourroad-vision/android/.qa-models');
 const [command, aiRootArg] = process.argv.slice(2);
 if (command !== 'stage' || !aiRootArg) {
   throw new Error(
@@ -14,14 +18,6 @@ if (command !== 'stage' || !aiRootArg) {
 }
 const aiRoot = await fs.realpath(aiRootArg);
 const modelDirectory = path.join(aiRoot, 'mobility-ai/models/onnx');
-const models = {
-  detector: { kind: 'nanodet', directory: 'nanodet-plus-m15-bus-route-640-app-int8-weights-fp32' },
-  recognizer: { kind: 'ctc', directory: 'ppocrv6-tiny-rec-int8-weights-fp32' },
-  landcover: {
-    kind: 'segmentation',
-    directory: 'unet-convnext-femto-mobile384-depth4-tree3-aihub304-int8-weights-fp32',
-  },
-};
 const busOptions = {
   confidenceThreshold: 0.4738057255744934,
   recognitionThreshold: 0.8,
@@ -30,7 +26,6 @@ const busOptions = {
   cropPaddingRatio: 0.08,
   routeClassIds: [0],
 };
-const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (file) => JSON.parse(await fs.readFile(file, 'utf8'));
 const manifestKeys = [
   'version',
@@ -95,7 +90,7 @@ function keyHeader(packId, entries) {
 
 async function stage() {
   const packId = randomBytes(32).toString('hex');
-  const packRoot = path.join(stageRoot, packId);
+  const packRoot = path.join(visionStageRoot, packId);
   const assetRoot = path.join(packRoot, 'assets/ourroad-vision');
   const pack = {
     version: 1,
@@ -106,24 +101,28 @@ async function stage() {
   };
   const staged = new Map();
   const entries = [];
-  for (const [role, model] of Object.entries(models)) {
+  for (const [role, model] of Object.entries(androidQaModels.vision)) {
     const manifestPath = within(
       aiRoot,
-      await fs.realpath(path.join(modelDirectory, model.directory, 'model.json')),
+      await fs.realpath(path.join(modelDirectory, model.sourceDirectory, 'model.json')),
     );
     const source = await json(manifestPath);
-    assert.equal(source.model, 'model.onnx');
-    assert.equal(source.kind, model.kind);
+    assertVisionManifest(role, source);
     const bytes = await fs.readFile(
       within(aiRoot, await fs.realpath(path.join(path.dirname(manifestPath), source.model))),
     );
     const key = randomBytes(32);
     let restored;
     try {
-      assert.equal(hash(bytes), source.model_sha256, `${role}: model hash mismatch`);
+      assert.equal(
+        bytes.length,
+        model.modelBytes,
+        `${role}: model size differs from android-qa.json.`,
+      );
+      assert.equal(sha256(bytes), model.manifest.model_sha256, `${role}: model hash mismatch.`);
       const ciphertext = encryptModel(bytes, key);
       restored = decryptModel(ciphertext, key);
-      assert.equal(hash(restored), source.model_sha256);
+      assert.equal(sha256(restored), model.manifest.model_sha256);
       const altered = Buffer.from(ciphertext);
       altered[altered.length - 1] ^= 1;
       assert.throws(() => decryptModel(altered, key));
@@ -133,12 +132,12 @@ async function stage() {
       );
       const descriptor = {
         id: source.id,
-        precision: source.precision ?? 'FP32',
+        precision: source.precision,
         manifest: `${role}.json`,
         file: `${role}.model`,
         modelBytes: bytes.length,
         modelSha256: source.model_sha256,
-        encryptedSha256: hash(ciphertext),
+        encryptedSha256: sha256(ciphertext),
       };
       staged.set(descriptor.file, ciphertext);
       staged.set(descriptor.manifest, Buffer.from(JSON.stringify(manifest) + '\n'));
@@ -160,7 +159,7 @@ async function stage() {
     keyHeader(packId, entries),
     { flag: 'wx' },
   );
-  await publish(path.join(stageRoot, 'active-pack.txt'), `${packId}\n`);
+  await publish(path.join(visionStageRoot, 'active-pack.txt'), `${packId}\n`);
   console.log(JSON.stringify({ assetRoot, packId, models: pack.roles }, null, 2));
 }
 

@@ -5,6 +5,11 @@ import { Pressable } from 'react-native';
 import { floatSurface } from './float.ts';
 import { Icon } from './Icon.tsx';
 
+export function backOrReplace(fallback: Href) {
+  if (router.canGoBack()) router.back();
+  else router.replace(fallback);
+}
+
 export function BackButton(props: {
   fallback: Href;
   testID?: string;
@@ -16,10 +21,7 @@ export function BackButton(props: {
       testID={props.testID}
       accessibilityRole="button"
       accessibilityLabel={t('route.back')}
-      onPress={
-        props.onPress ??
-        (() => (router.canGoBack() ? router.back() : router.replace(props.fallback)))
-      }
+      onPress={props.onPress ?? (() => backOrReplace(props.fallback))}
       style={({ pressed }) => ({
         ...(props.floating ? floatSurface() : null),
         width: size['touch-min-android-dp'],

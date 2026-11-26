@@ -1,5 +1,6 @@
 import { PLACE_QUERY_MAX, type Place } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
+import { isJinjuPoint } from '@modu/nav-core';
 import { colorAt, radius, scaledFontSize, size, space, typeRole } from '@modu/ui';
 import {
   DEFAULT_MAP_CENTER,
@@ -25,7 +26,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { announce } from '../../platform/a11y.ts';
 import { Chip } from '../../ui/Chip.tsx';
 import { floatSurface, pill } from '../../ui/float.ts';
-import { FloatButton } from '../../ui/FloatButton.tsx';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { IconTile } from '../../ui/ListRow.tsx';
 import { searchPillStyle } from '../../ui/SearchPill.tsx';
@@ -49,13 +49,17 @@ import { isFacilityOutsideArea, MAX_FACILITY_LOCATION_ERROR_M } from './api.ts';
 import { distanceM, mapCenterFromParams } from './geo.ts';
 import { selectMapPlace } from './viewport.ts';
 import {
-  locateOnce,
+  locationProblemMessageKey,
+  locationRequestStatus,
+  useHere,
   useLocationSettingsRetry,
   type HereFix,
-  type LocationRequestStatus,
 } from './here.ts';
+import { homeScene } from './favorites-scene.ts';
+import { useLastMapArea } from './last-map-area.ts';
+import { locationAccuracy, useLocationAnnouncement } from './location-accuracy.ts';
 import { INTEREST_ICON } from './interest-icons.ts';
-import { MAP_LOCATE_CLEARANCE } from './MapLocateButton.tsx';
+import { MAP_LOCATE_CLEARANCE, MapLocateButton } from './MapLocateButton.tsx';
 import { MapView, type MapFit } from './MapView.tsx';
 import {
   MAP_FACILITY_INTERESTS,
@@ -82,16 +86,11 @@ type Load<T> =
 const FIT_DISTANCE_M = 5_000;
 const NEARBY_STOP_LIST_LIMIT = 12;
 const FACILITY_FILTERS = ['ALL', ...MAP_FACILITY_INTERESTS] as const;
+const JINJU_FACILITY_FILTERS = [...FACILITY_FILTERS, 'OVERPASS'] as const;
 const EMPTY_RESULTS: MapSearchResult[] = [];
-const LOCATION_COPY = {
-  locating: 'map.location.locating',
-  denied: Platform.OS === 'web' ? 'map.location.web_denied' : 'map.location.denied',
-  'services-disabled': 'map.location.services_disabled',
-  failed: 'search.current_location_failed',
-} as const;
-
 const facilityFilterName = (filter: MapFacilityFilter) => {
   if (filter === 'ALL') return t('map.list.filter.all');
+  if (filter === 'OVERPASS') return t('fac.type.overpass');
   return filter === 'COOLING_SHELTER' ? t('search.map.shelters') : interestName(filter);
 };
 
@@ -115,7 +114,13 @@ export function MapSearchScreen() {
   const large = useIsLargeLayout();
   const { width } = useWindowDimensions();
   const compact = width < 360 || scale === 'XLARGE' || large;
-  const params = useLocalSearchParams<{ tab?: string; centerLat?: string; centerLng?: string }>();
+  const params = useLocalSearchParams<{
+    tab?: string;
+    source?: string;
+    centerLat?: string;
+    centerLng?: string;
+  }>();
+  const returnTo = params.source === 'transit-map' ? '/(tabs)/bus' : '/map';
   const { items: favorites } = useFavorites();
   const [query, setQuery] = useState('');
   const submittedPlaceQuery = useRef<string | null>(null);
@@ -123,8 +128,8 @@ export function MapSearchScreen() {
   const [headerHeight, setHeaderHeight] = useState(0);
   const [footerHeight, setFooterHeight] = useState(0);
   const [mapHeight, setMapHeight] = useState(0);
-  const [selectedTab, setTab] = useState<Tab>(() =>
-    params.tab === 'subway' || params.tab === 'discover' ? params.tab : 'places',
+  const [selectedTab, setTab] = useState<Tab>(
+    () => TABS.find(({ id }) => id === params.tab)?.id ?? 'places',
   );
   const [enteredCenter, setEnteredCenter] = useState(() =>
     mapCenterFromParams(params.centerLat, params.centerLng),
@@ -132,12 +137,28 @@ export function MapSearchScreen() {
   const [browsePoint, setBrowsePoint] = useState<(LatLng & { name?: string }) | undefined>(
     enteredCenter,
   );
-  const [facilityFilter, setFacilityFilter] = useState<MapFacilityFilter>('ALL');
+  const [requestedFacilityFilter, setFacilityFilter] = useState<MapFacilityFilter>('ALL');
   const [list, setList] = useState<boolean>();
   const [tapStopIds, setTapStopIds] = useState<string[]>();
   const [selection, setSelection] = useState<string>();
-  const [here, setHere] = useState<HereFix>();
-  const [locationStatus, setLocationStatus] = useState<LocationRequestStatus>('idle');
+  const [locateAttempt, setLocateAttempt] = useState(0);
+  const pendingRecenter = useRef<'requested' | 'refining' | false>(false);
+  const location = useHere(locateAttempt, screenFocused, true, locateAttempt > 0);
+  const displayedFix =
+    location.kind === 'ok'
+      ? location
+      : location.kind === 'locating'
+        ? location.previous
+        : undefined;
+  const lastArea = useLastMapArea(displayedFix?.mapDisplayOnly ? displayedFix.at : undefined);
+  const here = displayedFix?.mapDisplayOnly ? undefined : displayedFix;
+  const precision = locationAccuracy(displayedFix);
+  const markerState = displayedFix?.mapDisplayOnly
+    ? 'historical'
+    : precision
+      ? 'approximate'
+      : 'current';
+  const [searchOrigin, setSearchOrigin] = useState<HereFix>();
   const [camera, setCamera] = useState<{
     key: number;
     pinned: boolean;
@@ -158,6 +179,19 @@ export function MapSearchScreen() {
   );
   const keyword = query.trim();
   const active = shouldSearch(keyword);
+  // Keep the search origin stable while results are being read or GPS jitters at rest.
+  if (
+    here !== searchOrigin &&
+    (!here ||
+      !searchOrigin ||
+      (here.accuracyM !== null &&
+        here.accuracyM <= MAX_FACILITY_LOCATION_ERROR_M &&
+        (searchOrigin.accuracyM === null ||
+          searchOrigin.accuracyM > MAX_FACILITY_LOCATION_ERROR_M)) ||
+      (!active && distanceM(here, searchOrigin) >= 100))
+  ) {
+    setSearchOrigin(here);
+  }
   const regionCenter = browsePoint ?? enteredCenter ?? here;
   const subwayAvailable = !isJinjuTransitArea(regionCenter);
   const tab = !subwayAvailable && selectedTab === 'subway' ? 'places' : selectedTab;
@@ -170,34 +204,28 @@ export function MapSearchScreen() {
   const stops = tab === 'stops';
   const searchMapPlaces = tab === 'places' || tab === 'discover';
   const currentCenter = useMemo(
-    () => (here ? { lat: here.lat, lng: here.lng } : undefined),
-    [here],
+    () => (searchOrigin ? { lat: searchOrigin.lat, lng: searchOrigin.lng } : undefined),
+    [searchOrigin],
   );
   const searchCenter = enteredCenter ?? currentCenter;
   const lookupCenter = browsePoint ?? searchCenter ?? DEFAULT_MAP_CENTER;
 
-  useEffect(() => {
-    let current = true;
-    void locateOnce(false, { requestPermission: false }).then((result) => {
-      if (current && result.kind === 'ok') setHere((previous) => previous ?? result);
-    });
-    return () => {
-      current = false;
-    };
-  }, []);
-
   const placeKey = JSON.stringify([keyword, searchCenter?.lat, searchCenter?.lng, attempt]);
   const placeLoad = active && places?.key === placeKey ? places.result : undefined;
   const matchedPlace = placeLoad && 'items' in placeLoad ? placeLoad.items[0] : undefined;
-  const usingMapCenter = !!browsePoint || !here;
+  const jinjuFacilities = isJinjuPoint(browsePoint ?? matchedPlace ?? lookupCenter);
+  const facilityFilter =
+    !jinjuFacilities && requestedFacilityFilter === 'OVERPASS' ? 'ALL' : requestedFacilityFilter;
+  const usingMapCenter = !!browsePoint || !!enteredCenter || !here;
+  const showPlaceDistance = !usingMapCenter;
   const nearbyKeyword = subway || stops ? keyword : '';
   const locationTooUncertain =
     tab === 'discover' &&
+    facilityFilter !== 'OVERPASS' &&
     !keyword &&
-    !browsePoint &&
-    here?.accuracyM !== undefined &&
-    here.accuracyM !== null &&
-    here.accuracyM > MAX_FACILITY_LOCATION_ERROR_M;
+    !usingMapCenter &&
+    here !== undefined &&
+    (here.accuracyM === null || here.accuracyM > MAX_FACILITY_LOCATION_ERROR_M);
   const nearbyCenter =
     locationTooUncertain || (nearbyKeyword && !active)
       ? undefined
@@ -268,8 +296,10 @@ export function MapSearchScreen() {
   const mapLoad = load ?? (active ? lastLoad : undefined);
   const mapResults = useMemo(() => {
     if (tab === 'bus' || !mapLoad || !('items' in mapLoad)) return EMPTY_RESULTS;
-    return mapLoad.items.map((item) => ('place_id' in item ? placeResult(item, !!here) : item));
-  }, [here, mapLoad, tab]);
+    return mapLoad.items.map((item) =>
+      'place_id' in item ? placeResult(item, showPlaceDistance) : item,
+    );
+  }, [mapLoad, showPlaceDistance, tab]);
   const results = load ? mapResults : EMPTY_RESULTS;
   const stalePins = mapLoad !== load;
   const listedResults = useMemo(
@@ -302,9 +332,11 @@ export function MapSearchScreen() {
       : undefined;
 
   const scene = useMemo<MapScene>(() => {
-    const currentLocation = here
-      ? [{ id: 'me', kind: 'ME' as const, position: here, label: t('map.me') }]
-      : [];
+    const currentLocation = homeScene(
+      [],
+      lastArea.expired ? undefined : displayedFix,
+      markerState,
+    ).markers;
     if (tab === 'stops') return { ...EMPTY_SCENE, markers: currentLocation };
     return {
       ...EMPTY_SCENE,
@@ -323,16 +355,19 @@ export function MapSearchScreen() {
         ...currentLocation,
       ],
     };
-  }, [here, mapResults, selection, stalePins, tab]);
+  }, [displayedFix, lastArea.expired, markerState, mapResults, selection, stalePins, tab]);
   const framing = useMemo(() => {
     const lead = listedResults[0];
     if (!lead) return undefined;
-    const points = listedResults.filter((item) => distanceM(lead, item) <= FIT_DISTANCE_M);
+    const points =
+      tab === 'discover' && facilityFilter === 'OVERPASS'
+        ? listedResults
+        : listedResults.filter((item) => distanceM(lead, item) <= FIT_DISTANCE_M);
     const coordinates = points.map(({ lat, lng }) => `${lat},${lng}`).sort();
     const key =
       tab === 'places' ? `places:${lead.lat},${lead.lng}` : `${tab}:${coordinates.join(';')}`;
     return { lead, points, key };
-  }, [listedResults, tab]);
+  }, [facilityFilter, listedResults, tab]);
   // A refresh with the same map extents should also preserve the user's pan and zoom.
   if (framing && !camera.pinned && camera.framed !== framing.key) {
     const top = Math.max(46, headerHeight + space['5']);
@@ -354,6 +389,7 @@ export function MapSearchScreen() {
 
   const updateQuery = (value: string) => {
     if (value === query) return;
+    pendingRecenter.current = false;
     submittedPlaceQuery.current = null;
     setQuery(value);
     if (tab === 'places') setList(undefined);
@@ -381,6 +417,7 @@ export function MapSearchScreen() {
   };
   const chooseTab = (next: Tab) => {
     if (next === tab) return;
+    pendingRecenter.current = false;
     submittedPlaceQuery.current = null;
     voice.clear();
     Keyboard.dismiss();
@@ -396,15 +433,16 @@ export function MapSearchScreen() {
   const cancelSearch = () => {
     submittedPlaceQuery.current = null;
     if (router.canGoBack()) router.back();
-    else router.replace('/map');
+    else router.replace(returnTo);
   };
   const chooseResult = (item: MapSearchResult) => {
+    pendingRecenter.current = false;
     submittedPlaceQuery.current = null;
     voice.clear();
     Keyboard.dismiss();
     if (tab === 'places') {
       selectMapPlace(item);
-      router.dismissTo('/map');
+      router.dismissTo(returnTo);
       announce(item.name);
       return;
     }
@@ -424,7 +462,7 @@ export function MapSearchScreen() {
   const completeSubmittedPlaceSearch = useEffectEvent((searched: string, matches: Place[]) => {
     if (!screenFocused || tab !== 'places' || submittedPlaceQuery.current !== searched) return;
     submittedPlaceQuery.current = null;
-    if (matches.length === 1) chooseResult(placeResult(matches[0]!, !!here));
+    if (matches.length === 1) chooseResult(placeResult(matches[0]!, showPlaceDistance));
     else if (matches.length > 1) setList(true);
   });
   const submitSearch = () => {
@@ -462,6 +500,7 @@ export function MapSearchScreen() {
     setCamera((prev) => ({ ...prev, center: point, pinned: true, fit: undefined }));
   };
   const handleMapDragEnd = (point: LatLng) => {
+    pendingRecenter.current = false;
     if (tab === 'discover') browseAroundMap(point);
   };
   const handleMapPress = (press: MapPress) => {
@@ -477,38 +516,49 @@ export function MapSearchScreen() {
       announce(t('search.results', { n: matches.length }));
     }
   };
-  const locate = async () => {
+  const locate = () => {
     setTapStopIds(undefined);
-    setLocationStatus('locating');
-    if (Platform.OS !== 'web') announce(t('map.location.locating'));
-    const result = await locateOnce(true);
-    if (result.kind === 'ok') {
-      setBrowsePoint(undefined);
-      setEnteredCenter({ lat: result.lat, lng: result.lng });
-      setHere(result);
-      setLocationStatus('idle');
-      setCamera((prev) => ({
-        ...prev,
-        key: prev.key + 1,
-        pinned: true,
-        center: { lat: result.lat, lng: result.lng },
-        fit: undefined,
-        framed: undefined,
-      }));
-      announce(t('home.locate.done'));
-    } else {
-      const status =
-        result.kind === 'denied'
-          ? 'denied'
-          : result.reason === 'services-disabled'
-            ? 'services-disabled'
-            : 'failed';
-      setLocationStatus(status);
-      if (Platform.OS !== 'web') announce(t(LOCATION_COPY[status]));
-    }
+    pendingRecenter.current = 'requested';
+    setLocateAttempt((n) => n + 1);
   };
-  const openLocationSettings = useLocationSettingsRetry(locationStatus, () => void locate());
-  const locationMessage = locationStatus === 'idle' ? undefined : t(LOCATION_COPY[locationStatus]);
+  useEffect(() => {
+    if (!screenFocused) pendingRecenter.current = false;
+    if (!pendingRecenter.current || location.kind !== 'ok' || location.mapDisplayOnly) return;
+    const imprecise = !!locationAccuracy(location);
+    if (pendingRecenter.current === 'refining' && imprecise) return;
+    pendingRecenter.current = imprecise ? 'refining' : false;
+    const point = { lat: location.lat, lng: location.lng };
+    setBrowsePoint(undefined);
+    setEnteredCenter(undefined);
+    setSearchOrigin(location);
+    setCamera((prev) => ({
+      ...prev,
+      key: prev.key + 1,
+      pinned: true,
+      center: point,
+      fit: undefined,
+      framed: undefined,
+    }));
+  }, [location, screenFocused]);
+  const locationStatus = locateAttempt > 0 ? locationRequestStatus(location) : 'idle';
+  const openLocationSettings = useLocationSettingsRetry(
+    locationStatus,
+    locate,
+    Boolean(here?.approximatePermission),
+  );
+  const locationMessageKey =
+    locationStatus === 'locating'
+      ? 'map.location.locating'
+      : locationProblemMessageKey(locationStatus);
+  const locationMessage =
+    lastArea.text ?? (locationMessageKey ? t(locationMessageKey) : precision?.screen);
+  useLocationAnnouncement(
+    screenFocused && locateAttempt > 0,
+    locateAttempt,
+    location.kind,
+    lastArea.text ?? (locationMessageKey ? t(locationMessageKey) : precision?.speech),
+    precision?.group,
+  );
   const directions = (item: MapSearchResult) => {
     Keyboard.dismiss();
     selectMapPlace(item);
@@ -620,7 +670,7 @@ export function MapSearchScreen() {
               {!compact ? <Icon name="magnify" size={26} tone="ink.900" /> : null}
               <PlaceSearchInput
                 testID="search-map-input"
-                autoFocus={params.tab !== 'subway'}
+                autoFocus={params.tab !== 'subway' && params.tab !== 'discover'}
                 value={query}
                 onChangeText={enterQuery}
                 onFocus={() => setFocused(true)}
@@ -629,7 +679,7 @@ export function MapSearchScreen() {
                 placeholder={t(subway ? 'search.map.subway_placeholder' : 'search.map.placeholder')}
                 placeholderTextColor={colorAt('ink.600')}
                 accessibilityLabel={t('search.map.title')}
-                accessibilityHint={t('search.voice.input_hint', { label: t('search.voice.start') })}
+                accessibilityHint={t('search.voice.input_hint')}
                 autoCorrect={false}
                 returnKeyType="search"
                 maxLength={PLACE_QUERY_MAX}
@@ -653,12 +703,12 @@ export function MapSearchScreen() {
                   onPress={() => enterQuery('')}
                 />
               ) : null}
-              <PlaceVoiceButton
-                voice={voice}
-                testID="search-map-voice"
-                label={t('search.voice.start')}
-              />
             </View>
+            <PlaceVoiceButton
+              voice={voice}
+              testID="search-map-voice"
+              iconOnly={compact || width < 400}
+            />
           </View>
           <PlaceVoiceStatus voice={voice} testID="search-map-voice-status" />
           <View
@@ -710,12 +760,18 @@ export function MapSearchScreen() {
               {...tablistKeys}
               style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['1'] }}
             >
-              {FACILITY_FILTERS.map((filter) => (
+              {(jinjuFacilities ? JINJU_FACILITY_FILTERS : FACILITY_FILTERS).map((filter) => (
                 <Chip
                   key={filter}
                   testID={`search-map-facility-${filter}`}
                   role="tab"
-                  icon={filter === 'ALL' ? 'format-list-bulleted' : INTEREST_ICON[filter]}
+                  icon={
+                    filter === 'ALL'
+                      ? 'format-list-bulleted'
+                      : filter === 'OVERPASS'
+                        ? 'map-marker-path'
+                        : INTEREST_ICON[filter]
+                  }
                   label={facilityFilterName(filter)}
                   accessibilityLabel={
                     filter === 'COOLING_SHELTER'
@@ -785,7 +841,7 @@ export function MapSearchScreen() {
               pointerEvents="box-none"
               style={{
                 position: 'absolute',
-                bottom: bottomInset + space['5'],
+                bottom: bottomInset + MAP_LOCATE_CLEARANCE + space['2'],
                 left: space['4'],
                 right: space['4'],
                 gap: space['2'],
@@ -821,16 +877,13 @@ export function MapSearchScreen() {
                   ) : null}
                 </View>
               ) : null}
-              <FloatButton
-                testID="search-map-location"
-                icon="crosshairs-gps"
-                iconOnly
-                label={t('home.locate')}
-                accessibilityLabel={tSpeech('home.locate')}
-                onPress={() => void locate()}
-                busy={locationStatus === 'locating'}
-              />
             </View>
+            <MapLocateButton
+              testID="search-map-location"
+              sheetHeight={bottomInset}
+              onPress={() => void locate()}
+              busy={locationStatus === 'locating'}
+            />
           </View>
           {showingList ? (
             <View
@@ -933,13 +986,18 @@ export function MapSearchScreen() {
                       </AppText>
                       {preview.lines?.length ? <SubwayLineLabels lines={preview.lines} /> : null}
                       {preview.detail ? <AppText tone="ink.600">{preview.detail}</AppText> : null}
+                      {tab === 'discover' && facilityFilter === 'OVERPASS' ? (
+                        <AppText tone="ink.600">{t('fac.overpass.entrance_unknown')}</AppText>
+                      ) : null}
                     </View>
-                    <SearchIconButton
-                      icon={previewSaved ? 'star' : 'star-outline'}
-                      label={t(previewSaved ? 'search.favorite_added' : 'search.add_favorite')}
-                      disabled={previewSaved}
-                      onPress={() => void savePlace(preview)}
-                    />
+                    {preview.directionsUnavailable ? null : (
+                      <SearchIconButton
+                        icon={previewSaved ? 'star' : 'star-outline'}
+                        label={t(previewSaved ? 'search.favorite_added' : 'search.add_favorite')}
+                        disabled={previewSaved}
+                        onPress={() => void savePlace(preview)}
+                      />
+                    )}
                     <SearchIconButton
                       icon="close"
                       label={t('search.map.close_place')}
@@ -947,11 +1005,13 @@ export function MapSearchScreen() {
                     />
                   </View>
                 </ScrollView>
-                <Button
-                  testID="search-map-directions"
-                  label={t('search.map.directions')}
-                  onPress={() => directions(preview)}
-                />
+                {preview.directionsUnavailable ? null : (
+                  <Button
+                    testID="search-map-directions"
+                    label={t('search.map.directions')}
+                    onPress={() => directions(preview)}
+                  />
+                )}
                 {previewGuide && (
                   <Button
                     testID="search-map-station-guide"

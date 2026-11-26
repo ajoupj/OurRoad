@@ -6,10 +6,17 @@ import {
 } from '@modu/contracts';
 import type { OfflineWalkingGraph } from './pack.ts';
 
-const UNKNOWN = 255;
-
 type EdgePart = { edge: number; from: number; to: number };
 type Metric = 'worldcover' | 'model' | 'shade';
+type EdgeEnvironment = ReturnType<OfflineWalkingGraph['edgeEnvironment']>;
+
+export function knownCover(percent: number | undefined): number | undefined {
+  return percent !== undefined && percent >= 0 && percent <= 100 ? percent : undefined;
+}
+
+export function edgeGreenCover(environment: EdgeEnvironment): number | undefined {
+  return knownCover(environment?.model) ?? knownCover(environment?.worldcover);
+}
 
 export function environmentForEdges(
   graph: OfflineWalkingGraph,
@@ -26,8 +33,8 @@ export function environmentForEdges(
     const length = graph.edgeLengthM(edge) * Math.abs(to - from);
     total += length;
     for (const metric of metrics) {
-      const value = estimates[metric];
-      if (value === UNKNOWN) continue;
+      const value = knownCover(estimates[metric]);
+      if (value === undefined) continue;
       known[metric] += length;
       weighted[metric] += length * value;
     }
@@ -60,16 +67,19 @@ export function environmentForEdges(
   };
 }
 
-export function prioritizeEnvironmentRoutes(
+export function prioritizePreferredRoutes(
   routes: WalkRoute[],
   preferences: readonly PreferenceKey[],
   tired: boolean,
+  additionalScores: ReadonlyMap<string, number>,
 ): WalkRoute[] {
   const green = preferences.includes('PREFER_GREEN');
   const shade = preferences.includes('PREFER_SHADE');
   const fewCrossings = preferences.includes('PREFER_FEW_CROSSINGS');
+  const hasAdditional = [...additionalScores.values()].some((score) => score !== 0);
   const baseline = routes[0];
-  if (!baseline || routes.length < 2 || (!green && !shade && !fewCrossings)) return routes;
+  if (!baseline || routes.length < 2 || (!green && !shade && !fewCrossings && !hasAdditional))
+    return routes;
 
   const environmentScore = (env: WalkRoute['environment']) => {
     if (
@@ -85,14 +95,15 @@ export function prioritizeEnvironmentRoutes(
   };
 
   const baselineEnvironmentScore = green || shade ? environmentScore(baseline.environment) : null;
-  if (baselineEnvironmentScore === null && !fewCrossings) return routes;
+  if (baselineEnvironmentScore === null && !fewCrossings && !hasAdditional) return routes;
 
   const score = (route: WalkRoute) => {
     const environment = baselineEnvironmentScore === null ? 0 : environmentScore(route.environment);
     if (environment === null) return null;
-    if (!fewCrossings) return environment;
+    const additional = additionalScores.get(route.route_id) ?? 0;
+    if (!fewCrossings) return environment + additional;
     const crossings = route.maneuvers.filter((maneuver) => maneuver.type === 'CROSSING').length;
-    return environment + 100 / (1 + crossings);
+    return environment + additional + 100 / (1 + crossings);
   };
   const baselineScore = score(baseline)!;
   const fastest = Math.min(...routes.map((route) => route.duration_s));

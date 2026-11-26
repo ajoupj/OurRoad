@@ -10,7 +10,12 @@ import { guidanceOutput } from '../../guidance-output/index.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { getLiveBusCameraView } from '../vision/live-bus-camera.ts';
 import { busRoutes, parseNativeBusPhotoResult } from '../vision/native-results.ts';
-import { BUS_READ, createBusNumberMatcher, readConfirmedBusPhotoRoutes } from './bus-number.ts';
+import {
+  BUS_READ,
+  busNumbersIn,
+  createBusNumberMatcher,
+  readConfirmedBusPhotoRoutes,
+} from './bus-number.ts';
 import { BusReaderHost, getBusPhotoReader, type BusPhotoReader } from './bus-photo-reader';
 
 const READ_EVERY_MS = 1500;
@@ -61,8 +66,10 @@ export function BusNumberCamera(props: {
       if (announcedRoute.current === routeNo || !matcher.feed(numbers, arrival.current)) return;
       announcedRoute.current = routeNo;
       setMatchedRoute(routeNo);
-      const words = t('busnum.match', { route: routeNo });
-      guidanceOutput.previewVoice({ screen: words, speech: words });
+      guidanceOutput.previewVoice({
+        screen: t('busnum.match', { route: routeNo }),
+        speech: busNumbersIn(routeNo)[0] ?? routeNo,
+      });
     },
     [matcher, routeNo],
   );
@@ -222,7 +229,6 @@ export function BusNumberCamera(props: {
               <View
                 testID="busnum-match"
                 accessible
-                accessibilityLiveRegion="polite"
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',

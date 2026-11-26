@@ -4,12 +4,12 @@ import type {
   TransitPlan,
   TransitPlansResponse,
 } from '@modu/contracts';
-import { t, tSpeech, type CopyKey } from '@modu/copy';
-import { colorAt, radius, space } from '@modu/ui';
+import { t, type CopyKey } from '@modu/copy';
+import { space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Linking, View } from 'react-native';
 import { ApiError } from '../../src/api/client.ts';
 import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import {
@@ -20,15 +20,14 @@ import {
   transitTripKey,
   type TransitFilter,
 } from '../../src/features/bus/plans-cache.ts';
+import { BusPlanCard } from '../../src/features/bus/BusPlanCard.tsx';
 import { PlanPreview } from '../../src/features/bus/PlanPreview.tsx';
 import { MobilityCallButton } from '../../src/features/routes/components.tsx';
-import { clock, itinerary } from '../../src/features/bus/itinerary.ts';
 import { estimateOfflineSubway } from '../../src/features/bus/offline-subway.ts';
 import {
   meetsLowFloorPlanConstraints,
   useLowFloorPlanConfirmation,
 } from '../../src/features/bus/low-floor-plans.ts';
-import { RouteBadge, SegmentBar } from '../../src/features/bus/TripParts.tsx';
 import { TransitJourneyCard } from '../../src/features/bus/TransitJourneyCard.tsx';
 import { busSession, useBusSession } from '../../src/features/bus/session.ts';
 import { isOffline } from '../../src/features/offline/fallback.ts';
@@ -40,19 +39,18 @@ import { isJinjuTransitArea } from '../../src/features/region/transit-area.ts';
 import { hasTripCoordinates, useTrip } from '../../src/features/search/stores.ts';
 import {
   routeRequestOptions,
+  setBusLowFloorPreference,
   useRoutingSettings,
   withExtraConstraints,
   wheelchairMode,
 } from '../../src/features/settings/index.ts';
-import { useScreenReaderEnabled } from '../../src/platform/a11y.ts';
+import { announce, useScreenReaderEnabled } from '../../src/platform/a11y.ts';
 import { Chip } from '../../src/ui/Chip.tsx';
 import { DemoNetworkNote } from '../../src/ui/DemoNetworkNote.tsx';
-import { Icon, type IconName } from '../../src/ui/Icon.tsx';
 import { LinkRow, SectionCard, ToggleRow } from '../../src/ui/ListRow.tsx';
 
 type BusLoad =
-  | { kind: 'loading' | 'error' | 'no_origin' }
-  | { kind: 'ready'; response: TransitPlansResponse; at: number };
+  { kind: 'loading' | 'error' | 'no_origin' } | { kind: 'ready'; response: TransitPlansResponse };
 type JourneyFailure = 'offline' | 'unavailable' | 'error';
 type JourneyLoad =
   | { kind: 'loading' }
@@ -69,174 +67,6 @@ const FILTERS = [
   ['SUBWAY', 'transit.compare.subway', 'subway'],
   ['BUS_AND_SUBWAY', 'transit.compare.mixed', 'mixed'],
 ] as const satisfies readonly (readonly [TransitFilter, CopyKey, string])[];
-
-function IconRow(props: {
-  icon: IconName;
-  iconTone?: string;
-  k: CopyKey;
-  params?: Record<string, string | number>;
-  testID?: string;
-}) {
-  return (
-    <View
-      accessible
-      accessibilityLabel={tSpeech(props.k, props.params)}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}
-    >
-      <Icon name={props.icon} size={20} tone={props.iconTone ?? 'ink.600'} />
-      <AppText testID={props.testID} style={{ flex: 1 }}>
-        {t(props.k, props.params)}
-      </AppText>
-    </View>
-  );
-}
-
-function PlanCard({
-  p,
-  now,
-  lowFloorOnly,
-  onSelect,
-}: {
-  p: TransitPlan;
-  now: number;
-  lowFloorOnly: boolean;
-  onSelect: (plan: TransitPlan) => void;
-}) {
-  const it = itinerary(p, null);
-  const to = now ? clock(new Date(now + it.totalMin * 60_000)) : null;
-  const tr = p.transfer;
-  const walkMin = it.walkToMin + it.walkFromMin + (it.transfer?.walkMin ?? 0);
-  const summary = { walk: walkMin, transfers: tr ? 1 : 0 };
-  const lastStop = tr?.alight_station.name ?? p.alight_station.name;
-  const routesSpeech = tr
-    ? `${t('bus.options.transfer_tag')}, ${t('bus.options.routes', { a: p.route_no, b: tr.route_no })}, ${t('bus.options.item', { route: p.route_no, direction: p.direction_name })}`
-    : `${t('bus.options.direct')}, ${t('bus.options.item', { route: p.route_no, direction: p.direction_name })}`;
-  const accessKey = p.access_status
-    ? 'bus.options.access_none'
-    : p.access_walk?.status === 'PARTLY_UNVERIFIED'
-      ? 'bus.options.access_partly'
-      : 'bus.options.access_ok';
-  const accessTag = p.access_status
-    ? t('bus.tag.access_none')
-    : p.access_walk?.status === 'PARTLY_UNVERIFIED'
-      ? t('bus.tag.access_partly')
-      : null;
-  const speech = [
-    t('itin.total', { min: it.totalMin }),
-    to ? t('transit.compare.estimated_arrival', { to: to.speech }) : null,
-    tSpeech('transit.compare.summary', summary),
-    routesSpeech,
-    tSpeech('bus.options.board', { stop: p.board_station.name, m: p.board_station.distance_m }),
-    tSpeech('transit.compare.alight', { stop: lastStop }),
-    t('bus.options.ride', {
-      n: p.stops_count + (tr?.stops_count ?? 0),
-      min: p.est_ride_min + (tr?.est_ride_min ?? 0),
-    }),
-    tSpeech(accessKey),
-    lowFloorOnly ? t('bus.low_floor') : null,
-    `${t('bus.options.select')} ${p.route_no}`,
-  ]
-    .filter(Boolean)
-    .join(', ');
-  return (
-    <Pressable
-      testID={`bus-plan-${p.plan_id}`}
-      accessibilityRole="button"
-      accessibilityLabel={speech}
-      onPress={() => onSelect(p)}
-      style={({ pressed }) => ({
-        gap: space['2'],
-        padding: space['4'],
-        borderRadius: radius.card,
-        borderWidth: 1,
-        borderColor: colorAt('line.card'),
-        backgroundColor: colorAt(pressed ? 'surface.selected' : 'surface.card'),
-      })}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
-        <View
-          style={{
-            flex: 1,
-            flexDirection: 'row',
-            alignItems: 'baseline',
-            gap: space['2'],
-            flexWrap: 'wrap',
-          }}
-        >
-          <AppText variant="figure">{t('itin.total', { min: it.totalMin })}</AppText>
-          {to ? (
-            <AppText tone="ink.600">
-              {t('transit.compare.estimated_arrival', { to: to.screen })}
-            </AppText>
-          ) : null}
-        </View>
-        {accessTag ? (
-          <View
-            testID={`bus-plan-access-${p.plan_id}`}
-            style={{
-              paddingHorizontal: space['2'],
-              paddingVertical: 2,
-              borderRadius: radius.pill,
-              backgroundColor: colorAt(
-                p.access_status ? 'status.danger-bg' : 'route.unverified-band',
-              ),
-            }}
-          >
-            <AppText
-              variant="label"
-              weight={700}
-              tone={p.access_status ? 'status.danger' : 'brand.route-ink'}
-            >
-              {accessTag}
-            </AppText>
-          </View>
-        ) : null}
-        <Icon name="chevron-right" size={22} tone="ink.500" />
-      </View>
-      <AppText tone="ink.600">{t('transit.compare.summary', summary)}</AppText>
-      {lowFloorOnly ? (
-        <AppText variant="label" weight={700} tone="brand.route-ink">
-          {t('bus.low_floor')}
-        </AppText>
-      ) : null}
-      <SegmentBar it={it} />
-      <View
-        testID={`bus-plan-routes-${p.plan_id}`}
-        accessibilityLabel={routesSpeech}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'], flexWrap: 'wrap' }}
-      >
-        <RouteBadge routeNo={p.route_no} />
-        {tr ? (
-          <>
-            <Icon name="chevron-right" size={18} tone="ink.600" />
-            <RouteBadge routeNo={tr.route_no} />
-          </>
-        ) : null}
-        <AppText tone="ink.600" style={{ flexShrink: 1 }}>
-          {t('bus.options.board', { stop: p.board_station.name, m: p.board_station.distance_m })}
-        </AppText>
-      </View>
-      {tr ? (
-        <IconRow
-          testID={`bus-plan-transfer-${p.plan_id}`}
-          icon="transit-transfer"
-          k={tr.walk ? 'bus.options.transfer' : 'bus.options.transfer_same'}
-          params={{
-            from: p.alight_station.name,
-            to: tr.board_station.name,
-            m: tr.walk?.distance_m ?? tr.walk_m,
-            route: tr.route_no,
-          }}
-        />
-      ) : null}
-      <IconRow
-        icon="map-marker-check-outline"
-        k="transit.compare.alight"
-        params={{ stop: lastStop }}
-      />
-    </Pressable>
-  );
-}
 
 export default function BusOptions() {
   const { filter: initialFilter } = useLocalSearchParams<{ filter?: string }>();
@@ -255,8 +85,7 @@ export default function BusOptions() {
   const wheelchair = wheelchairMode(settings);
   const focused = useIsFocused();
   const currentSelection = useRef<object | null>(null);
-  const [lowFloorFilter, setLowFloorFilter] = useState(false);
-  const lowFloorOnly = wheelchair || lowFloorFilter;
+  const lowFloorOnly = wheelchair || Boolean(settings?.low_floor_only);
   const screenReader = useScreenReaderEnabled();
   const { full } = useBusSession();
   const [lookup, setLookup] = useState<Lookup | null>(null);
@@ -302,8 +131,10 @@ export default function BusOptions() {
   };
 
   useEffect(() => {
-    if (!tripKey || !options || !hasDestination) return;
+    if (!focused || !tripKey || !options || !hasDestination) return;
+    if (current?.bus.kind === 'ready' && current.journeys.kind !== 'loading') return;
     let alive = true;
+    const controller = new AbortController();
     const update = (patch: Partial<Omit<Lookup, 'key'>>) => {
       if (!alive) return;
       setLookup((previous) => ({
@@ -316,7 +147,7 @@ export default function BusOptions() {
 
     void (async () => {
       const dest = { lat: destLat, lng: destLng };
-      const resolved = await resolveOrigin(origin);
+      const resolved = await resolveOrigin(origin, { signal: controller.signal });
       if (!alive) return;
       if (resolved.status !== 'ok')
         return update({ origin: null, bus: { kind: 'no_origin' }, journeys: LOADING });
@@ -364,17 +195,18 @@ export default function BusOptions() {
         const response = await requests.plans;
         if (!alive) return;
         if (busSession.getState().response !== response) busSession.setResponse(response);
-        update({ bus: { kind: 'ready', response, at: Date.now() } });
+        update({ bus: { kind: 'ready', response } });
       } catch {
         update({ bus: { kind: 'error' } });
       }
     })();
     return () => {
       alive = false;
+      controller.abort();
     };
     // Explicitly picking the current location again also retries an identical set of coordinates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey, currentOrigin]);
+  }, [requestKey, currentOrigin, focused]);
 
   const bus = current?.bus ?? LOADING;
   const journeys = current?.journeys ?? LOADING;
@@ -568,12 +400,13 @@ export default function BusOptions() {
             <SectionCard>
               <ToggleRow
                 testID="transit-plan-low-floor-filter"
-                icon="wheelchair-accessibility"
+                icon="bus"
                 title={t('bus.home.low_floor_only')}
                 value={lowFloorOnly}
                 onChange={(next) => {
-                  if (next !== lowFloorFilter) currentSelection.current = null;
-                  setLowFloorFilter(next);
+                  if (next === lowFloorOnly) return;
+                  currentSelection.current = null;
+                  void setBusLowFloorPreference(next).catch(() => announce(t('onb.save_failed')));
                 }}
               />
             </SectionCard>
@@ -590,7 +423,7 @@ export default function BusOptions() {
           </>
         ) : (
           <>
-            {usesDirectNativeApi ? (
+            {usesDirectNativeApi && filter === 'BUS_AND_SUBWAY' ? (
               <>
                 <AppText testID="transit-native-coverage" variant="label" tone="ink.600">
                   {t('transit.compare.native_coverage')}
@@ -649,13 +482,22 @@ export default function BusOptions() {
             ) : null}
             {showBus && bus.kind === 'ready'
               ? busPlans.map(({ plan }) => (
-                  <PlanCard
-                    key={plan.plan_id}
-                    p={plan}
-                    now={bus.at}
-                    lowFloorOnly={lowFloorOnly}
-                    onSelect={selectPlan}
-                  />
+                  <Fragment key={plan.plan_id}>
+                    <BusPlanCard plan={plan} lowFloorOnly={lowFloorOnly} onSelect={selectPlan} />
+                    {readyBusPlan === plan ? (
+                      <View style={{ gap: space['2'] }}>
+                        <AppText variant="headline" accessibilityRole="header">
+                          {t('transit.compare.bus_preview')}
+                        </AppText>
+                        <PlanPreview
+                          testID="bus-plan-preview"
+                          plan={plan}
+                          start={current?.origin ?? null}
+                          dest={{ lat: destLat, lng: destLng }}
+                        />
+                      </View>
+                    ) : null}
+                  </Fragment>
                 ))
               : null}
             {matchingJourneys.length > 0 || estimate ? (
@@ -669,14 +511,23 @@ export default function BusOptions() {
                   </AppText>
                 ) : null}
                 {matchingJourneys.map((journey) => (
-                  <TransitJourneyCard key={journey.id} journey={journey} />
+                  <TransitJourneyCard
+                    key={journey.id}
+                    journey={journey}
+                    originName={originName}
+                    destinationName={destinationName}
+                  />
                 ))}
                 {estimate ? (
                   <>
                     <AppText variant="label" tone="ink.600" testID="transit-subway-estimated">
                       {t('transit.compare.subway_estimated')}
                     </AppText>
-                    <TransitJourneyCard journey={estimate} />
+                    <TransitJourneyCard
+                      journey={estimate}
+                      originName={originName}
+                      destinationName={destinationName}
+                    />
                   </>
                 ) : null}
               </>
@@ -697,6 +548,14 @@ export default function BusOptions() {
             {showProviderStatus && showJourneys && !estimate && journeys.kind === 'unavailable' ? (
               <AppText testID="transit-journeys-unavailable" accessibilityLiveRegion="polite">
                 {t('transit.compare.unavailable')}
+              </AppText>
+            ) : null}
+            {usesDirectNativeApi &&
+            filter === 'SUBWAY' &&
+            journeys.kind !== 'loading' &&
+            !estimate ? (
+              <AppText testID="transit-native-subway-empty" accessibilityLiveRegion="polite">
+                {t('transit.compare.native_no_subway')}
               </AppText>
             ) : null}
             {noMatchingJourney ? (
@@ -724,19 +583,6 @@ export default function BusOptions() {
             ) : null}
             {handoffUrl && failedHandoff === requestKey ? (
               <AppText accessibilityRole="alert">{t('transit.compare.handoff_failed')}</AppText>
-            ) : null}
-            {showBus && readyBusPlan ? (
-              <View style={{ gap: space['2'] }}>
-                <AppText variant="headline" accessibilityRole="header">
-                  {t('transit.compare.bus_preview')}
-                </AppText>
-                <PlanPreview
-                  testID="bus-plan-preview"
-                  plan={readyBusPlan}
-                  start={current?.origin ?? null}
-                  dest={{ lat: destLat, lng: destLng }}
-                />
-              </View>
             ) : null}
           </>
         )}

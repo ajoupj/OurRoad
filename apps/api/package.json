@@ -6,7 +6,7 @@
   "description": "Fastify(TypeScript) 시민·관리자 API",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
-    "start": "tsx src/main.ts",
+    "start": "tsx --env-file-if-exists=../../.env src/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:boss": "tsx --env-file-if-exists=../../.env src/boss-cli.ts",
     "jobs": "tsx --env-file-if-exists=../../.env src/jobs-main.ts",

@@ -9,6 +9,7 @@ export const route = {
   'route.applied.one': '{first} 적용',
   'route.applied.many': '{first} 외 {n}개 적용',
   'route.applied.change': '이동 조건 바꾸기',
+  'route.applied.label': '이동 조건',
 
   'route.tab.info': '경로 정보',
   'route.tab.facilities': '편의시설',
@@ -20,9 +21,28 @@ export const route = {
 
   'route.count': '확인된 경로 {n}개',
   'route.badge.alternative': '대안 {n}',
+  'route.candidate.recommended': '추천 경로',
+  'route.candidate.numbered': '대안 경로 {n}',
+  'route.candidate.recommended_short': '추천',
   'route.duration': '약 {min}분',
   'route.selected': '{name} 선택됨',
   'route.position': '{n}개 중 {i}번째',
+  'route.profile.DEFAULT': '기본 경로',
+  'route.profile.MOBILITY': '이동 편한 길',
+  'route.profile.SAFETY': '안전한 길',
+  'route.profile.COMFORT': '쾌적한 길',
+  'route.profile.REST': '휴식이 있는 길',
+  'route.profile.CUSTOM': '내 맞춤 조건',
+  'route.profile.change': '경로 유형 변경',
+  'route.profile.same_route': '{names}도 같은 길이에요.',
+  'route.profile.mapped_rest_places': '지도에 등록된 쉼터 {n}곳',
+  'route.profile.other': '다른 길',
+  'route.condition.SHADE': '그늘 많은 구간',
+  'route.condition.GREEN': '녹지 많은 구간',
+  'route.condition.CROSSING': '횡단보도',
+  'route.structure.FOOTBRIDGE': '보행교',
+  'route.structure.ROAD_OVERPASS': '육교',
+  'route.structure.PEDESTRIAN_TUNNEL': '보행 지하통로',
 
   'route.info.title': '확인된 정보',
   'route.info.stairs_none': '계단 없음 확인',
@@ -86,6 +106,8 @@ export const route = {
   'route.loading_long': '경로를 계속 찾고 있어요',
   'route.failed': '경로를 찾지 못했어요. 다시 시도해 주세요',
   'route.failed_repeated': '잠시 후 다시 해 주세요',
+  'route.offline.jinju_source':
+    '진주는 지도에 기록된 계단을 표시해요. 위성에서 추정한 지형 경사는 경로 추천에 참고해요.',
   'route.offline.source':
     '저장된 보행로 정보로 경로를 찾았어요. 최근 바뀐 통행 정보는 반영되지 않을 수 있어요.',
   'route.timeout': '경로 계산이 늦어지고 있어요. 다시 시도해 주세요',
@@ -105,6 +127,8 @@ export const route = {
   'route.no_route.out_of_area':
     '이 구간은 도보 길찾기를 지원하지 않아요. 출발지와 도착지를 확인해 주세요.',
   'route.no_route.no_network': '이 근처 길 정보가 아직 없어요',
+  'route.no_route.profile_unavailable': '이 유형의 회피 조건을 만족하는 길을 찾지 못했어요.',
+  'route.no_route.try_basic': '기본 경로로 찾기',
   'route.no_route.find_bus': '버스로 찾기',
   'route.no_route.change_conditions': '조건 바꾸기',
 
@@ -163,7 +187,6 @@ export const route = {
       "기준을 낮출수록 길이 잘 나와요. 아직 확인하지 않은 곳이 있는 길은 '확인 전'으로 알려 드려요. 공사 중이거나 내 조건에 맞지 않는다고 알려진 곳은 어느 기준이든 피해요",
   },
   'route.level.summary': '길 찾기 기준 {level}',
-  'route.level.used': '이번 검색 기준: {level}',
   'route.level.lower': '기준 한 단계 낮춰 찾기',
   'route.level.lower.INTERMEDIATE': {
     screen:
@@ -203,6 +226,8 @@ export const route = {
     screen: '{from}으로는 길이 없어 {to}으로 찾았어요',
     speech: '{from} 기준으로는 길이 없어서 이번만 {to} 기준으로 찾았어요. 설정은 그대로예요',
   },
+  'route.fallback.profile_base': '선택한 유형으로 추천할 정보가 부족해 기본 경로를 보여드려요.',
+  'route.fallback.profile_alternatives': '일부 대안은 기본 경로 기준으로 찾았어요.',
   'route.fallback.relaxed': {
     screen: '내 조건에 맞는 길이 없어요',
     speech:

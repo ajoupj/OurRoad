@@ -1,12 +1,13 @@
-import type { TransitStationArrivalsResponse } from '@modu/contracts';
-import { isTagoStationId } from '@modu/nav-core/transit';
+import type { NearbyStopsResponse, TransitStationArrivalsResponse } from '@modu/contracts';
+import { isJinjuPoint } from '@modu/nav-core';
+import { isGbisStationId, isTagoStationId, nearbyJinjuStops } from '@modu/nav-core/transit';
 import type { LatLng } from '@modu/ui/map';
 import { useNetworkState } from 'expo-network';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
-import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { isNetworkDisconnected } from '../../platform/network.ts';
+import { useAppForeground } from '../../platform/useAppForeground.ts';
+import { BUS_STOP_RADIUS_M, isBoardingStop } from '../offline/bus-stops.ts';
 import { fetchStationArrivals } from './api.ts';
 import { arrivalPollWindow, type ArrivalPollDeadline } from './arrival-poll-window.ts';
 import { LOW_FLOOR_ARRIVAL_MAX_AGE_MS } from './low-floor-plans.ts';
@@ -36,25 +37,27 @@ type ArrivalsLoad = {
 const MIN_POLL_SECONDS = 30;
 const MAX_ERROR_RETRY_SECONDS = 120;
 const NEARBY_STOP_CACHE_MS = MIN_POLL_SECONDS * 1_000;
+const VEHICLE_ROUTE_HINT_MS = (MAX_ERROR_RETRY_SECONDS + MIN_POLL_SECONDS) * 1000;
 const EMPTY_STOPS: NearbyArrivalStop[] = [];
 const EMPTY_ARRIVALS: TransitStationArrivalsResponse['items'] = [];
+
+function toArrivalStops(items: NearbyStopsResponse['items']): NearbyArrivalStop[] {
+  return items.map((stop) => ({
+    id: stop.station_id,
+    name: stop.name,
+    lat: stop.lat,
+    lng: stop.lng,
+    distanceM: stop.distance_m,
+    ...(stop.mobile_no ? { stopCode: stop.mobile_no } : {}),
+  }));
+}
 
 async function loadStops(
   center: LatLng,
   signal: AbortSignal,
 ): Promise<Omit<StopsLoad, 'centerKey'>> {
   const { items, offline } = await fetchNearbyBusBoard(center, undefined, signal);
-  return {
-    stops: items.map((stop) => ({
-      id: stop.station_id,
-      name: stop.name,
-      lat: stop.lat,
-      lng: stop.lng,
-      distanceM: stop.distance_m,
-      ...(stop.mobile_no ? { stopCode: stop.mobile_no } : {}),
-    })),
-    offline,
-  };
+  return { stops: toArrivalStops(items), offline };
 }
 
 export function useNearbyArrivals({
@@ -70,14 +73,19 @@ export function useNearbyArrivals({
 }) {
   const network = useNetworkState();
   const offline = isNetworkDisconnected(network);
-  const [foreground, setForeground] = useState(
-    () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
-  );
+  const foreground = useAppForeground();
   const enabled = active && foreground;
   const pollingEnabled = enabled && arrivalsVisible;
   const lat = center?.lat;
   const lng = center?.lng;
   const centerKey = lat !== undefined && lng !== undefined ? `${lat}:${lng}` : null;
+  const bundledStops = useMemo(() => {
+    if (offline || lat === undefined || lng === undefined || !isJinjuPoint({ lat, lng }))
+      return EMPTY_STOPS;
+    return toArrivalStops(
+      nearbyJinjuStops(lat, lng, BUS_STOP_RADIUS_M).filter(({ name }) => isBoardingStop(name)),
+    );
+  }, [offline, lat, lng]);
   const [request, setRequest] = useState({ enabled, offline, centerKey, revision: 0 });
   if (
     request.enabled !== enabled ||
@@ -91,16 +99,13 @@ export function useNearbyArrivals({
   const [failedStopsKey, setFailedStopsKey] = useState<string>();
   const [stopRetry, setStopRetry] = useState(0);
   const [loadedArrivals, setLoadedArrivals] = useState<ArrivalsLoad>();
+  const [vehicleBoard, setVehicleBoard] = useState<{
+    stationId: string;
+    items: TransitStationArrivalsResponse['items'];
+  }>();
   const lastStopsLoad = useRef<{ key: string; at: number } | null>(null);
   const nextArrivalPoll = useRef<ArrivalPollDeadline | null>(null);
   const stopsKey = enabled && centerKey ? `${centerKey}:${request.revision}:${stopRetry}` : null;
-
-  useEffect(() => {
-    const listener = AppState.addEventListener('change', (state) =>
-      setForeground(state === 'active'),
-    );
-    return () => listener.remove();
-  }, []);
 
   useEffect(() => {
     if (!stopsKey || !centerKey || lat === undefined || lng === undefined) return undefined;
@@ -125,24 +130,29 @@ export function useNearbyArrivals({
 
   // Stop coordinates stay usable during a same-location refresh, unlike arrival times.
   const stopResult = loadedStops?.centerKey === centerKey ? loadedStops : undefined;
+  const usesBundledStops = !stopResult && bundledStops.length > 0;
+  const stops = stopResult?.stops ?? bundledStops;
+  const selectedStop = stops.find((stop) => stop.id === stationId);
+  const waitingForSelectedStop = usesBundledStops && !!stationId && !selectedStop;
+  const readyFromBundle = usesBundledStops && !waitingForSelectedStop;
   const stopsStatus: StopsStatus = !stopsKey
     ? 'idle'
-    : failedStopsKey === stopsKey
+    : failedStopsKey === stopsKey && !readyFromBundle
       ? 'error'
-      : stopResult
+      : stopResult || readyFromBundle
         ? 'ready'
         : 'loading';
-  const stops = stopResult?.stops ?? EMPTY_STOPS;
-  const station = stops.find((stop) => stop.id === stationId) ?? stops[0] ?? null;
+  // Once local data starts the ETA request, a reordered online list should not interrupt it.
+  const bundledDefault = bundledStops[0]?.id;
+  const defaultStop = stops.find((stop) => stop.id === bundledDefault) ?? stops[0];
+  const station = selectedStop ?? (waitingForSelectedStop ? null : (defaultStop ?? null));
   const currentStationId = station?.id;
-  const localStops = stopResult?.offline === true;
+  const localStops = usesBundledStops || stopResult?.offline === true;
   // Focus controls polling. The station ID identifies the display data across tab switches.
   const arrivalScope =
     !offline &&
     currentStationId &&
-    (!localStops ||
-      /^\d+$/.test(currentStationId) ||
-      (usesDirectNativeApi && isTagoStationId(currentStationId)))
+    (!localStops || isGbisStationId(currentStationId) || isTagoStationId(currentStationId))
       ? currentStationId
       : null;
   const [arrivalRequest, setArrivalRequest] = useState({ scope: arrivalScope, revision: 0 });
@@ -161,6 +171,14 @@ export function useNearbyArrivals({
     );
     return () => clearTimeout(timer);
   }, [loadedArrivals]);
+
+  useEffect(() => {
+    if (!vehicleBoard) return;
+    const timer = setTimeout(() => {
+      setVehicleBoard((current) => (current === vehicleBoard ? undefined : current));
+    }, VEHICLE_ROUTE_HINT_MS);
+    return () => clearTimeout(timer);
+  }, [vehicleBoard]);
 
   useEffect(() => {
     if (!arrivalsKey || !currentStationId) return undefined;
@@ -206,6 +224,10 @@ export function useNearbyArrivals({
           fetchedAt: response.fetched_at,
           ...(status === 'live' && expiresAt !== undefined ? { expiresAt } : null),
         });
+        // Route membership can still guide a GPS lookup after the ETA itself expires.
+        if (status === 'live' && response.items.length > 0) {
+          setVehicleBoard({ stationId: currentStationId, items: response.items });
+        }
         errorDelay = MIN_POLL_SECONDS;
         const minimum = response.status === 'unavailable' ? 60 : MIN_POLL_SECONDS;
         const delay = Math.max(minimum, response.poll_after_s) * 1000;
@@ -265,6 +287,8 @@ export function useNearbyArrivals({
     stopsStatus,
     station,
     arrivals: arrivalResult?.items ?? EMPTY_ARRIVALS,
+    vehicleRouteArrivals:
+      vehicleBoard?.stationId === arrivalScope ? vehicleBoard.items : EMPTY_ARRIVALS,
     arrivalFetchedAt: arrivalResult?.fetchedAt ?? null,
     arrivalsStatus,
     localStops,

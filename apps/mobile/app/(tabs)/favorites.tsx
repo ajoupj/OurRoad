@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Alert, Platform, Pressable, View } from 'react-native';
 import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
-import { goToFavorite } from '../../src/features/map/home.tsx';
+import { favoriteLabel, goToFavorite } from '../../src/features/map/home.tsx';
 import {
   favoritesStore,
   useFavorites,
@@ -15,9 +15,6 @@ import {
 import { announce } from '../../src/platform/a11y.ts';
 import { EmptyState } from '../../src/ui/EmptyState.tsx';
 import { Icon, type IconName } from '../../src/ui/Icon.tsx';
-
-const labelOf = (f: Favorite) =>
-  f.label === 'CUSTOM' ? f.name : `${t(`fav.label.${f.label}`)}, ${f.name}`;
 
 const SLOT_ICON: Record<'HOME' | 'WORK', IconName> = { HOME: 'home', WORK: 'briefcase' };
 
@@ -30,7 +27,7 @@ export default function FavoritesTab() {
   const custom = items.filter((f) => f.label === 'CUSTOM');
 
   const confirmRemove = (f: Favorite) => {
-    Alert.alert(t('fav.remove_confirm', { name: labelOf(f) }), undefined, [
+    Alert.alert(t('fav.remove_confirm', { name: favoriteLabel(f) }), undefined, [
       { text: t('settings.cancel'), style: 'cancel' },
       {
         text: t('fav.remove'),

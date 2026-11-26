@@ -2,15 +2,15 @@ import { t } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText } from '@modu/ui/native';
 import { View } from 'react-native';
+import { ConditionSymbol, type ConditionKey } from '../../ui/ConditionSymbol.tsx';
 import { Icon } from '../../ui/Icon.tsx';
 import type { EnvChip, Phrase } from './present.ts';
 
-const CHIP_ICON = {
-  heat: 'thermometer',
-  green: 'tree-outline',
-  shade: 'umbrella-outline',
-  hot: 'white-balance-sunny',
-} as const;
+const CHIP_CONDITION = {
+  heat: 'HEAT_REFERENCE',
+  green: 'PREFER_GREEN',
+  shade: 'PREFER_SHADE',
+} satisfies Record<Exclude<EnvChip['metric'], 'hot'>, ConditionKey>;
 
 export function EnvChips(props: { chips: EnvChip[]; label: Phrase; testID?: string }) {
   return (
@@ -34,11 +34,11 @@ export function EnvChips(props: { chips: EnvChip[]; label: Phrase; testID?: stri
             backgroundColor: colorAt('surface.sunken'),
           }}
         >
-          <Icon
-            name={CHIP_ICON[c.metric]}
-            size={16}
-            tone={c.metric === 'hot' ? 'brand.coral' : 'ink.600'}
-          />
+          {c.metric === 'hot' ? (
+            <Icon name="white-balance-sunny" size={16} tone="brand.coral-deep" />
+          ) : (
+            <ConditionSymbol condition={CHIP_CONDITION[c.metric]} size={18} />
+          )}
           <AppText variant="label" weight={700}>
             {c.value.screen}
           </AppText>

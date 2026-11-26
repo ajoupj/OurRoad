@@ -37,9 +37,11 @@ function routeHit(raw: DataRow): BusRouteHit | undefined {
 
 export function createGbisRouteSource(options: {
   serviceKey: string;
+  baseUrl?: string;
   fetch?: typeof fetch;
   nearbyStops?: ReturnType<typeof createGbisNearbyStopSource>;
 }) {
+  const base = (options.baseUrl ?? GBIS_API_BASE_URL).replace(/\/$/, '');
   const key = normalizeServiceKey(options.serviceKey);
   const request = options.fetch ?? fetch;
   const nearbyStops = options.nearbyStops ?? createGbisNearbyStopSource(options);
@@ -49,7 +51,7 @@ export function createGbisRouteSource(options: {
     listKey: string,
     query: Record<string, string>,
   ): Promise<DataRow[]> {
-    const url = dataPortalUrl(`${GBIS_API_BASE_URL}/${endpoint}`, key, {
+    const url = dataPortalUrl(`${base}/${endpoint}`, key, {
       format: 'json',
       ...query,
     });

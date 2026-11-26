@@ -6,11 +6,14 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 private const val MAP_KEY_METADATA = "life.ourroad.KAKAO_MAP_NATIVE_APP_KEY"
 private const val HEADING_EVENT = "onDeviceHeading"
+private const val POSITION_EVENT = "onForegroundPosition"
 
 internal fun supportsKakaoMaps(): Boolean = Build.SUPPORTED_ABIS.any {
   it == "arm64-v8a" || it == "armeabi-v7a"
@@ -25,7 +28,10 @@ internal fun kakaoMapsKey(context: Context): String? = try {
 }
 
 class OurRoadKakaoMapModule : Module() {
-  private val headingHandler = Handler(Looper.getMainLooper())
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val locationRequests = AndroidLocationRequests(mainHandler)
+  private val locationAccuracy = AndroidLocationAccuracy(mainHandler)
+  private val locationStream = AndroidLocationStream(mainHandler) { sendEvent(POSITION_EVENT, it) }
   private var observingHeading = false
   private var headingSensor: AndroidHeadingSensor? = null
 
@@ -34,7 +40,7 @@ class OurRoadKakaoMapModule : Module() {
     if (headingSensor == null) {
       val manager = appContext.reactContext?.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         ?: return
-      headingSensor = AndroidHeadingSensor(manager, headingHandler) {
+      headingSensor = AndroidHeadingSensor(manager, mainHandler) {
         sendEvent(HEADING_EVENT, mapOf("heading" to it))
       }
     }
@@ -43,32 +49,68 @@ class OurRoadKakaoMapModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("OurRoadKakaoMap")
-    Events(HEADING_EVENT)
+    Events(HEADING_EVENT, POSITION_EVENT)
 
     OnStartObserving(HEADING_EVENT) {
-      headingHandler.post {
+      mainHandler.post {
         observingHeading = true
         startHeading()
       }
     }
     OnStopObserving(HEADING_EVENT) {
-      headingHandler.post {
+      mainHandler.post {
         observingHeading = false
         headingSensor?.stop()
       }
     }
-    OnActivityEntersForeground { headingHandler.post { startHeading() } }
-    OnActivityEntersBackground { headingHandler.post { headingSensor?.stop() } }
+    OnActivityEntersForeground {
+      mainHandler.post {
+        locationStream.setForeground(appContext.reactContext, true)
+        startHeading()
+      }
+    }
+    OnActivityEntersBackground {
+      mainHandler.post {
+        headingSensor?.stop()
+        locationStream.setForeground(appContext.reactContext, false)
+        locationRequests.cancelAll()
+      }
+    }
     OnDestroy {
-      headingHandler.post {
+      mainHandler.post {
         observingHeading = false
         headingSensor?.stop()
         headingSensor = null
+        locationStream.close()
+        locationAccuracy.close()
+        locationRequests.cancelAll()
       }
     }
 
+    AsyncFunction("getGpsPosition") { id: Int, timeoutMs: Int, promise: Promise ->
+      locationRequests.start(appContext.reactContext, id, timeoutMs, AndroidLocationRequests.Source.GPS, promise)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("getNetworkPosition") { id: Int, timeoutMs: Int, promise: Promise ->
+      locationRequests.start(appContext.reactContext, id, timeoutMs, AndroidLocationRequests.Source.NETWORK, promise)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cancelGpsPosition") { id: Int -> locationRequests.cancel(id) }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("startForegroundPositionWatch") { id: Int, intervalMs: Int, distanceM: Double ->
+      locationStream.start(appContext.reactContext, id, intervalMs, distanceM)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stopForegroundPositionWatch") { id: Int ->
+      locationStream.stop(appContext.reactContext, id)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("getForegroundPositionStatus") { locationStream.status() }.runOnQueue(Queues.MAIN)
+    AsyncFunction("resolveLocationAccuracy") { promise: Promise ->
+      locationAccuracy.request(appContext.currentActivity) { promise.resolve(it) }
+    }.runOnQueue(Queues.MAIN)
+    OnActivityResult { _, result ->
+      mainHandler.post { locationAccuracy.onActivityResult(result.requestCode, result.resultCode) }
+    }
+
     Function("setHeadingReference") { lat: Double?, lng: Double? ->
-      headingHandler.post { headingSensor?.setReference(lat, lng) }
+      mainHandler.post { headingSensor?.setReference(lat, lng) }
       Unit
     }
 

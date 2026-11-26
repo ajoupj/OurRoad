@@ -11,7 +11,14 @@
       "coral": "#E8603C",
       "coral-bg": "#FDEFE9",
       "coral-deep": "#C2410C",
-      "navy": "#23324A"
+      "navy": "#23324A",
+      "violet": "#6B4FC4",
+      "violet-bg": "#F1EDFB",
+      "green": "#2F7A45",
+      "green-bg": "#E7F4EB",
+      "green-soft": "#A9D8B8",
+      "amber": "#C76A08",
+      "amber-bg": "#FDF1E3"
     },
     "ink": {
       "500": "#6B7684",
@@ -40,6 +47,13 @@
     "route": {
       "verified": "#1B64DA",
       "alt": "#7D8794",
+      "profile-default": "#48698F",
+      "profile-safety": "#6549A9",
+      "profile-comfort": "#267747",
+      "profile-rest": "#A6571D",
+      "condition-green": "#59C65C",
+      "condition-shade": "#DCE0E5",
+      "condition-crossing": "#324258",
       "casing": "#FFFFFF",
       "me-halo": "#499FEF",
       "unverified-band": "#D3E2FA"

@@ -17,4 +17,7 @@ android {
 dependencies {
   implementation 'com.facebook.react:react-android'
   implementation 'com.kakao.maps.open:android:2.15.2'
+  implementation 'com.google.android.gms:play-services-location:21.0.1'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.18.1'
 }

@@ -1,10 +1,10 @@
 import { WalkRoute } from '@modu/contracts';
 import { buildManeuvers, DEFAULT_NAV_POLICY } from '@modu/nav-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { navSession } from '../src/features/navigate/session.ts';
+import { navSession, TICK_MS } from '../src/features/navigate/session.ts';
 import type { NavFix } from '../src/platform/location.ts';
 
-const mocks = vi.hoisted(() => ({ track: vi.fn(), emit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ track: vi.fn(), emit: vi.fn(), say: vi.fn() }));
 
 vi.mock('expo-network', () => ({
   NetworkStateType: { UNKNOWN: 'UNKNOWN' },
@@ -14,7 +14,7 @@ vi.mock('expo-network', () => ({
 vi.mock('../src/guidance-output/index.ts', () => ({
   guidanceOutput: {
     emit: mocks.emit,
-    say: vi.fn(),
+    say: mocks.say,
     stopAll: vi.fn(),
     setLocationUncertain: vi.fn(),
   },
@@ -86,6 +86,7 @@ beforeEach(() => {
   receiveFix = undefined;
   vi.spyOn(Date, 'now').mockImplementation(() => clock);
   mocks.emit.mockClear();
+  mocks.say.mockClear();
   mocks.track.mockImplementation(async (sink: (fix: NavFix) => void) => {
     receiveFix = sink;
     if (buffered) sink(buffered);
@@ -147,6 +148,78 @@ it('rejects a future timestamp and accepts the next current update', async () =>
   send(approach);
   expect(navSession.getState()).toMatchObject({ phase: 'active', hasFix: true });
   expect(navSession.getState().cameraPosition).toEqual(approach);
+});
+
+it('reports a silent provider once, then follows the first reliable fix and the next walking steps', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await navSession.start(route, destination);
+  expect(mocks.say.mock.calls.map(([key]) => key)).not.toContain('nav.depart');
+  clock += ageLimitMs;
+  vi.advanceTimersByTime(ageLimitMs);
+  expect(navSession.getState()).toMatchObject({ hasFix: false, firstFixDelayed: true });
+  clock += TICK_MS;
+  vi.advanceTimersByTime(TICK_MS);
+  expect(mocks.say.mock.calls.filter(([key]) => key === 'nav.waiting_fix_delayed')).toHaveLength(1);
+  send(approach);
+  const firstAlong = navSession.getState().snapshot!.along;
+  clock += 4_000;
+  const step = { lat: approach.lat, lng: approach.lng + 0.00005 };
+  send(step);
+  expect(navSession.getState()).toMatchObject({
+    hasFix: true,
+    firstFixDelayed: false,
+    cameraPosition: step,
+  });
+  expect(navSession.getState().snapshot!.along).toBeGreaterThan(firstAlong);
+  expect(mocks.say.mock.calls.filter(([key]) => key === 'nav.depart')).toHaveLength(1);
+});
+
+it('keeps an approximate first position available while waiting for a reliable camera position', async () => {
+  const accuracy = DEFAULT_NAV_POLICY.location.uncertain_accuracy_m + 1;
+  buffered = { ...approach, accuracy_m: accuracy, t: clock };
+  await navSession.start(route, destination);
+
+  expect(navSession.getState()).toMatchObject({
+    phase: 'active',
+    position: { ...approach, accuracyM: accuracy },
+    cameraPosition: null,
+    banner: { kind: 'uncertain' },
+  });
+
+  clock += TICK_MS;
+  send(approach);
+  expect(navSession.getState().cameraPosition).toEqual(approach);
+});
+
+it.each([0, 300])(
+  'accepts a precise correction measured %i ms before the first approximate fix without counting duplicate steps',
+  async (lag) => {
+    await navSession.start(route, destination);
+    receiveFix!({ ...approach, accuracy_m: 2_000, t: clock });
+    expect(navSession.getState().cameraPosition).toBeNull();
+    send(approach, clock - lag);
+    expect(navSession.getState().cameraPosition).toEqual(approach);
+    const along = navSession.getState().snapshot?.along;
+    const refined = { lat: approach.lat, lng: approach.lng + 0.00001 };
+    receiveFix!({ ...refined, accuracy_m: 3, t: clock - lag });
+    expect(navSession.getState().cameraPosition).toEqual(refined);
+    expect(navSession.getState().snapshot?.along).toBe(along);
+    expect(mocks.say.mock.calls.filter(([key]) => key === 'nav.depart')).toHaveLength(1);
+  },
+);
+
+it('does not publish guidance updates for a duplicate fix or an unchanged tick', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await navSession.start(route, destination);
+  send(approach);
+  const current = navSession.getState();
+
+  send(approach);
+  expect(navSession.getState()).toBe(current);
+
+  clock += TICK_MS;
+  vi.advanceTimersByTime(TICK_MS);
+  expect(navSession.getState()).toBe(current);
 });
 
 it.each([

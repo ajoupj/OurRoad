@@ -1,7 +1,7 @@
 import { t, tSpeech, type CopyKey } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { fetchRouteStops } from '../../src/features/bus/api.ts';
@@ -11,6 +11,7 @@ import { approachScene, busWalks, routePath } from '../../src/features/bus/scene
 import { busSession, useBusSession } from '../../src/features/bus/session.ts';
 import { RouteBadge, SegmentBar, TripTimeline } from '../../src/features/bus/TripParts.tsx';
 import { startBusWatch, type BusWatchView } from '../../src/features/bus/watch.ts';
+import { openTransitWalk, transitWalkGuidance } from '../../src/features/bus/walk-guidance.ts';
 import {
   BusNumberCamera,
   busNumberCameraAvailable,
@@ -51,17 +52,20 @@ function ApproachLeg() {
     stops,
     riding: boarded,
     lowFloorOnly: selectedLowFloor,
+    response,
   } = useBusSession();
+  const focused = useIsFocused();
   const [view, setView] = useState<BusWatchView | null>(null);
   const [now, setNow] = useState(0);
-  const here = useHere(0);
+  const here = useHere(0, focused);
   const { origin, destination, companion } = useTrip();
   const settings = useRoutingSettings();
   const lowFloorOnly =
     selectedLowFloor || wheelchairMode(settings && withExtraConstraints(settings, companion));
 
   useEffect(() => {
-    if (!selected || boarded || (lowFloorOnly && selected.board_station.seq > 500)) return;
+    if (!focused || !selected || boarded || (lowFloorOnly && selected.board_station.seq > 500))
+      return;
     const stop = startBusWatch(
       {
         stationId: selected.board_station.station_id,
@@ -80,7 +84,7 @@ function ApproachLeg() {
       stop();
       clearInterval(clock);
     };
-  }, [selected, boarded, lowFloorOnly]);
+  }, [selected, boarded, lowFloorOnly, focused]);
 
   useEffect(() => {
     if (!selected) return;
@@ -171,6 +175,16 @@ function ApproachLeg() {
         ) ?? null)
       : null;
   const it = itinerary(selected, known && !degraded ? first.predict_min : null);
+  const boardingWalk =
+    !boarded && selected.access_status === null && response?.demo_network === false
+      ? transitWalkGuidance(
+          'access',
+          selected.access_walk,
+          selected.board_station,
+          settings,
+          companion,
+        )
+      : null;
   const eta = now ? etaText(new Date(now), it) : null;
   const originName =
     leg === 1 && full ? full.alight_station.name : (origin?.name ?? t('itin.here'));
@@ -286,7 +300,11 @@ function ApproachLeg() {
         <MapView
           scene={built?.scene}
           fit={fit}
-          summary={t('bus.map.a11y.approach')}
+          summary={t(
+            built?.scene.markers.some((marker) => marker.kind === 'BUS')
+              ? 'bus.map.a11y.approach'
+              : 'bus.map.a11y.approach_without_bus',
+          )}
           style={MAP_FILL}
           overlayInsetTop={inset.top}
           overlayInsetBottom={inset.bottom}
@@ -390,6 +408,14 @@ function ApproachLeg() {
         }
         current={near ? 'board' : 'walk_to'}
       />
+      {boardingWalk ? (
+        <Button
+          testID="bus-walk-to-board"
+          variant="secondary"
+          label={t('bus.ride.walk_to_board', { stop: selected.board_station.name })}
+          onPress={() => openTransitWalk(boardingWalk)}
+        />
+      ) : null}
       <Note icon="door-closed" k="bus.no_door_position" />
       <Button
         testID="bus-show-driver"

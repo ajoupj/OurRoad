@@ -150,6 +150,7 @@ export const NoRouteReason = z.enum([
   'ALL_CANDIDATES_VIOLATE',
   'OUT_OF_SERVICE_AREA',
   'NO_NETWORK',
+  'PROFILE_UNAVAILABLE',
 ]);
 
 export type TextScale = z.infer<typeof TextScale>;

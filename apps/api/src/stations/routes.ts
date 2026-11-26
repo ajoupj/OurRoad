@@ -6,9 +6,9 @@ import {
   SubwayArrivalsResponse,
   type StationGuide,
 } from '@modu/contracts';
+import { createSubwayArrivalsSource } from '@modu/nav-core/transit';
 import type { ServerContext } from '../context.ts';
 import { LIMITS } from '../platform/rate-limit.ts';
-import { createSubwayArrivalsSource } from './subway-arrivals.ts';
 
 const SQL = `
 with c as (select st_transform(st_setsrid(st_makepoint($1, $2), 4326), 5179) as g)

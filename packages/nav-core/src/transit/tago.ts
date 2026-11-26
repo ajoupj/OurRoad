@@ -5,7 +5,9 @@ import {
   type NearbyStopsResponse,
   type RouteStopsResponse,
   type RouteVehiclePositionsResponse,
+  type TransitArrivalsResponse,
   type TransitStationArrival,
+  type TransitStationArrivalsResponse,
 } from '@modu/contracts';
 import { localFrame } from '../geo.ts';
 import jinjuStopSnapshot from './jinju-tago-stops.json' with { type: 'json' };
@@ -39,6 +41,9 @@ const VEHICLE_CACHE_LIMIT = 128;
 const VEHICLE_POLL_S = 30;
 const VEHICLE_LIMIT = 50;
 const VEHICLE_GROUP_BUDGET_MS = 8_000;
+const VEHICLE_GEOMETRY_TTL_MS = 30 * 60_000;
+const VEHICLE_GEOMETRY_MISS_TTL_MS = 60_000;
+const VEHICLE_GEOMETRY_LIMIT = 64;
 
 export const ROUTE_VEHICLES_UNAVAILABLE: RouteVehiclePositionsResponse = {
   status: 'unavailable',
@@ -52,6 +57,23 @@ type JinjuRoute = BusRouteHit & { variant: JinjuVariant };
 type NearbyStop = NearbyStopsResponse['items'][number];
 type MunicipalStop = { serviceId: string; lat: number; lng: number };
 type VehicleCacheEntry = { expiresAt: number; value: Promise<RouteVehiclePositionsResponse> };
+type VehicleObservation = RouteVehiclePositionsResponse['vehicles'][number];
+type RouteGeometryResult<T> = { rows: T[]; syncedAt: string };
+type RouteGeometryCacheEntry<T> = { expiresAt: number; value: Promise<RouteGeometryResult<T>> };
+type JinjuRouteShapePoint = { id: string; stationId: string; lat: number; lng: number };
+
+export type JinjuVehicleRouteShape = {
+  variantId: string;
+  dir: string;
+  coordinates: [number, number][];
+  stops?: JinjuRouteShapePoint[];
+};
+
+export type JinjuVehicleRouteHint = {
+  variantId: string;
+  dir?: string;
+  passedStopId?: string;
+};
 
 export const isTagoRouteId = (routeId: string): boolean => /^JJB[A-Za-z0-9_-]{1,27}$/.test(routeId);
 
@@ -60,6 +82,38 @@ export function isTagoStationId(stationId: string): boolean {
     stationId.startsWith(JINJU_STATION_PREFIX) &&
     PROVIDER_ID.test(stationId.slice(JINJU_STATION_PREFIX.length))
   );
+}
+
+export function tagoRouteArrivals(
+  board: TransitStationArrivalsResponse,
+  routeId: string,
+): TransitArrivalsResponse {
+  const unavailable = board.status === 'unavailable' || JINJU_LOCAL_ROUTE.test(routeId);
+  const first = unavailable ? undefined : board.items.find((item) => item.route_id === routeId);
+  const observation = (order: number, seconds: number, lowFloor: boolean | null) => ({
+    order,
+    predict_min: Math.ceil(seconds / 60),
+    remaining_stops: null,
+    plate_no: null,
+    low_floor: lowFloor,
+    stable: false,
+  });
+  const arrivals: TransitArrivalsResponse['arrivals'] = [];
+  if (first) {
+    arrivals.push(observation(1, first.eta_seconds, first.low_floor ?? null));
+    if (first.low_floor !== true && typeof first.low_floor_eta_seconds === 'number') {
+      arrivals.push(observation(2, first.low_floor_eta_seconds, true));
+    }
+  }
+  return {
+    status: unavailable ? 'SOURCE_ERROR' : first ? 'OK' : 'NO_SERVICE',
+    source_mode: 'live',
+    fetched_at: unavailable ? null : board.fetched_at,
+    source_time: null,
+    source_age_s: unavailable ? null : 0,
+    poll_after_s: board.poll_after_s,
+    arrivals,
+  };
 }
 
 // Use a broad search window for routing. TAGO city codes determine which stops belong to Jinju.
@@ -161,13 +215,20 @@ function localRoute(routeId: string): JinjuVariant | null {
   return routeNo && suptNo ? { routeNo, suptNo } : null;
 }
 
+const localRouteId = ({ routeNo, suptNo }: JinjuVariant) => `JJB-local-${routeNo}-${suptNo}`;
+
+function municipalStopId(value: unknown): string | undefined {
+  const id = label(value);
+  return /^\d{1,12}$/.test(id) ? id.replace(/^0+(?=\d)/, '') : undefined;
+}
+
 function cityRoute(value: unknown): JinjuRoute | null {
   const row = record(value);
   const routeNo = label(row?.routeNo);
   const suptNo = label(row?.suptNo);
   if (!JINJU_ROUTE_NO.test(routeNo) || !JINJU_SUPPORT_NO.test(suptNo)) return null;
   return {
-    id: `JJB-local-${routeNo}-${suptNo}`,
+    id: localRouteId({ routeNo, suptNo }),
     number: routeNo,
     type: label(row?.routeType) || null,
     start: label(row?.stptNm) || null,
@@ -221,6 +282,15 @@ for (const stop of jinjuStopSnapshot) {
   if (stop.nodeno) stopByArs.set(stop.nodeno, stopByArs.has(stop.nodeno) ? null : stop);
 }
 
+function municipalStationId(serviceId: string, point: { lat: number; lng: number }) {
+  const candidate = stopByArs.get(serviceId.padStart(5, '0'));
+  if (candidate) {
+    const { x, y } = localFrame(point).toXY({ lat: candidate.gpslati, lng: candidate.gpslong });
+    if (Math.hypot(x, y) <= 100) return `${JINJU_STATION_PREFIX}${candidate.nodeid}`;
+  }
+  return `JINJU-LOCAL-${serviceId}`;
+}
+
 export function createTagoTransitSource(opts: {
   serviceKey: string;
   vehicleId: (routeNo: string, plate: string) => string;
@@ -234,6 +304,15 @@ export function createTagoTransitSource(opts: {
   const arrivalTimeoutMs = opts.timeoutMs ?? 8_000;
   const now = opts.now ?? (() => new Date());
   const vehicleCache = new Map<string, VehicleCacheEntry>();
+  const vehicleRouteHints = new WeakMap<
+    VehicleObservation,
+    { variant: JinjuVariant; hint: JinjuVehicleRouteHint }
+  >();
+  const pathCache = new Map<string, RouteGeometryCacheEntry<JinjuVehicleRouteShape>>();
+  const shapeStopCache = new Map<
+    string,
+    RouteGeometryCacheEntry<NonNullable<ReturnType<typeof municipalRouteRows>>[number]>
+  >();
   let routeList: { expiresAt: number; value: Promise<JinjuRoute[]> } | undefined;
   let stopList:
     { expiresAt: number; value: Promise<Map<string, MunicipalStop | null>> } | undefined;
@@ -436,46 +515,130 @@ export function createTagoTransitSource(opts: {
   }
 
   async function variantFor(route: BusRouteHit): Promise<JinjuVariant | null> {
-    if (!route.start || !route.end) return null;
-    const start = normalizeStopName(route.start);
-    const end = normalizeStopName(route.end);
-    const matches = (await jinjuRoutes()).filter(
+    const start = normalizeStopName(route.start ?? '');
+    const end = normalizeStopName(route.end ?? '');
+    const variants = (await jinjuRoutes()).filter((entry) => entry.number === route.number);
+    const matches = variants.filter(
       (entry) =>
-        entry.number === route.number &&
+        start &&
+        end &&
         normalizeStopName(entry.start ?? '') === start &&
         normalizeStopName(entry.end ?? '') === end,
     );
-    return matches.length === 1 ? matches[0]!.variant : null;
+    if (matches.length === 1) return matches[0]!.variant;
+    if (variants.length !== 1) return null;
+    const only = variants[0]!;
+    const cityStart = normalizeStopName(only.start ?? '');
+    const cityEnd = normalizeStopName(only.end ?? '');
+    // A missing terminal label cannot disambiguate variants. A conflicting label can rule one out.
+    if ((start && cityStart && start !== cityStart) || (end && cityEnd && end !== cityEnd))
+      return null;
+    return only.variant;
   }
 
-  async function municipalShape(
+  function cachedMunicipalList<T>(
+    cache: Map<string, RouteGeometryCacheEntry<T>>,
     variant: JinjuVariant,
-    syncedAt: string,
-  ): Promise<RouteStopsResponse['shape']> {
-    try {
+    load: () => Promise<T[]>,
+  ): Promise<RouteGeometryResult<T>> {
+    const key = localRouteId(variant);
+    const existing = cache.get(key);
+    if (existing && existing.expiresAt > now().getTime()) return existing.value;
+    const entry: RouteGeometryCacheEntry<T> = {
+      expiresAt: Infinity,
+      value: load().then(
+        (list) => {
+          const syncedAt = now();
+          entry.expiresAt =
+            syncedAt.getTime() +
+            (list.length ? VEHICLE_GEOMETRY_TTL_MS : VEHICLE_GEOMETRY_MISS_TTL_MS);
+          return { rows: list, syncedAt: syncedAt.toISOString() };
+        },
+        (error: unknown) => {
+          // A single bad request must not leave an unresolved or permanently stale shape.
+          entry.expiresAt = now().getTime() + VEHICLE_GEOMETRY_MISS_TTL_MS;
+          throw error;
+        },
+      ),
+    };
+    cache.delete(key);
+    cache.set(key, entry);
+    if (cache.size > VEHICLE_GEOMETRY_LIMIT) cache.delete(cache.keys().next().value!);
+    return entry.value;
+  }
+
+  function municipalShapes(
+    variant: JinjuVariant,
+  ): Promise<RouteGeometryResult<JinjuVehicleRouteShape>> {
+    return cachedMunicipalList(pathCache, variant, async () => {
       const result = await jinjuData('getRoutePath', variant);
-      const points = municipalRouteRows(result.routePath, variant, 'path');
-      if (!points?.length) return null;
-      // The current response carries one line. City directions have independent sequences and may
-      // end far from the next direction's start, so keep the first complete direction here.
-      const leadDir = points[0]!.dir;
-      const coordinates = points
-        .filter((point) => point.dir === leadDir)
-        .map(({ lng, lat }): [number, number] => [lng, lat]);
-      return coordinates.length >= 2 ? { coordinates, synced_at: syncedAt } : null;
+      const points = municipalRouteRows(result.routePath, variant, 'path') ?? [];
+      const byDirection = new Map<string, [number, number][]>();
+      for (const { dir, lng, lat } of points) {
+        const coordinates = byDirection.get(dir) ?? [];
+        coordinates.push([lng, lat]);
+        byDirection.set(dir, coordinates);
+      }
+      return [...byDirection].flatMap(([dir, coordinates]) =>
+        coordinates.length >= 2 ? [{ variantId: localRouteId(variant), dir, coordinates }] : [],
+      );
+    });
+  }
+
+  function municipalStopRows(variant: JinjuVariant) {
+    return cachedMunicipalList(shapeStopCache, variant, async () => {
+      const data = await jinjuData('getRouteBsta', variant);
+      const ordered = municipalRouteRows(data.routeBsta, variant, 'bsta');
+      if (!ordered?.length) throw new ArrivalFetchError('parse');
+      return ordered;
+    });
+  }
+
+  async function municipalShape(variant: JinjuVariant): Promise<RouteStopsResponse['shape']> {
+    try {
+      // The public route-stop contract has one line. Preserve that shape for legacy callers.
+      const { rows, syncedAt } = await municipalShapes(variant);
+      const lead = rows[0];
+      return lead ? { coordinates: lead.coordinates, synced_at: syncedAt } : null;
     } catch (error) {
       if (error instanceof ArrivalFetchError) return null;
       throw error;
     }
   }
 
-  async function routeShape(
-    route: BusRouteHit,
-    syncedAt: string,
-  ): Promise<RouteStopsResponse['shape']> {
+  async function variantVehicleShapes(variant: JinjuVariant): Promise<JinjuVehicleRouteShape[]> {
+    const [{ rows: shapes }, stops] = await Promise.all([
+      municipalShapes(variant),
+      municipalStopRows(variant)
+        .then(({ rows }) => rows)
+        .catch((error: unknown) => {
+          if (error instanceof ArrivalFetchError) return [];
+          throw error;
+        }),
+    ]);
+    const byDirection = new Map<string, JinjuRouteShapePoint[]>();
+    for (const { dir, lat, lng, row } of stops) {
+      const id = municipalStopId(row.bstaSrvcId);
+      if (!id) continue;
+      const list = byDirection.get(dir) ?? [];
+      list.push({
+        id,
+        stationId: municipalStationId(label(row.bstaSrvcId), { lat, lng }),
+        lat,
+        lng,
+      });
+      byDirection.set(dir, list);
+    }
+    return shapes.map((shape) => {
+      const ordered = byDirection.get(shape.dir);
+      return ordered ? { ...shape, stops: ordered } : shape;
+    });
+  }
+
+  async function routeShape(route: BusRouteHit): Promise<RouteStopsResponse['shape']> {
     try {
       const variant = await variantFor(route);
-      return variant ? municipalShape(variant, syncedAt) : null;
+      return variant ? municipalShape(variant) : null;
     } catch (error) {
       if (error instanceof ArrivalFetchError) return null;
       throw error;
@@ -487,30 +650,20 @@ export function createTagoTransitSource(opts: {
     variant: JinjuVariant,
   ): Promise<RouteStopsResponse | null> {
     if (!(await jinjuRoutes()).some((route) => route.id === routeId)) return null;
-    const syncedAt = now().toISOString();
-    const [routeData, shape] = await Promise.all([
-      jinjuData('getRouteBsta', variant),
-      municipalShape(variant, syncedAt),
+    const [{ rows: ordered, syncedAt }, shape] = await Promise.all([
+      municipalStopRows(variant),
+      municipalShape(variant),
     ]);
-    const ordered = municipalRouteRows(routeData.routeBsta, variant, 'bsta');
-    if (!ordered?.length) throw new ArrivalFetchError('parse');
     const stops = ordered.map(({ dir, lat, lng, row }, index) => {
       const serviceId = label(row.bstaSrvcId);
       const name = label(row.bstaNm);
       if (!/^\d{1,12}$/.test(serviceId) || !name) throw new ArrivalFetchError('parse');
-      const point = { lat, lng };
-      const candidate = stopByArs.get(serviceId.padStart(5, '0'));
-      const cityStop =
-        candidate && localFrame(point).toXY({ lat: candidate.gpslati, lng: candidate.gpslong });
-      const stationId =
-        candidate && cityStop && Math.hypot(cityStop.x, cityStop.y) <= 100
-          ? `${JINJU_STATION_PREFIX}${candidate.nodeid}`
-          : `JINJU-LOCAL-${serviceId}`;
       return {
         seq: index + 1,
-        station_id: stationId,
+        station_id: municipalStationId(serviceId, { lat, lng }),
         name,
-        ...point,
+        lat,
+        lng,
         turn_point: index > 0 && ordered[index - 1]!.dir !== dir,
       };
     });
@@ -562,14 +715,25 @@ export function createTagoTransitSource(opts: {
       const previous = vehicles.get(id);
       if (previous && previous.observed_at >= observed_at) continue;
       const lowFloor = label(row?.lfbusYn).toUpperCase();
-      vehicles.set(id, {
+      const observation: VehicleObservation = {
         id,
         lat,
         lng,
         observed_at,
         low_floor: lowFloor === 'Y' ? true : lowFloor === 'N' ? false : null,
         direction: label(row?.drctNm) || null,
+      };
+      const passedStopId = municipalStopId(row?.pasgBstaSrvcId);
+      const dir = label(row?.drct);
+      vehicleRouteHints.set(observation, {
+        variant,
+        hint: {
+          variantId: localRouteId(variant),
+          ...(/^[012]$/.test(dir) ? { dir } : {}),
+          ...(passedStopId ? { passedStopId } : {}),
+        },
       });
+      vehicles.set(id, observation);
     }
     if (container.bus.length && !hasUsableObservation) throw new ArrivalFetchError('parse');
     const positions = [...vehicles.values()]
@@ -881,7 +1045,7 @@ export function createTagoTransitSource(opts: {
         route_no: route.number,
         reference_synced_at: syncedAt,
         stops,
-        shape: await routeShape(route, syncedAt),
+        shape: await routeShape(route),
       };
     },
 
@@ -898,6 +1062,54 @@ export function createTagoTransitSource(opts: {
         if (!local) return cachedVehicles(`number:${routeNo}`, () => loadVehicleGroup(routeNo));
       }
       return cachedVehicles(`route:${routeId}`, () => loadRouteVehicles(routeId));
+    },
+
+    routeVehicleHint(observation: VehicleObservation): JinjuVehicleRouteHint | undefined {
+      return vehicleRouteHints.get(observation)?.hint;
+    },
+
+    async fetchVehicleRouteShapes(
+      routeId: string,
+      routeNo?: string,
+      observations?: readonly VehicleObservation[],
+    ): Promise<JinjuVehicleRouteShape[]> {
+      if (!isTagoRouteId(routeId)) return [];
+      const local = localRoute(routeId);
+      if (routeNo && (!JINJU_ROUTE_NO.test(routeNo) || (local && local.routeNo !== routeNo)))
+        return [];
+
+      const variants = new Map<string, JinjuVariant>();
+      if (observations) {
+        // Fetch only variants present in this position feed. The hints are internal and cannot be
+        // reconstructed from the public wire response.
+        for (const observation of observations) {
+          const entry = vehicleRouteHints.get(observation);
+          if (
+            entry &&
+            (!local || entry.hint.variantId === routeId) &&
+            (!routeNo || entry.variant.routeNo === routeNo)
+          ) {
+            variants.set(entry.hint.variantId, entry.variant);
+          }
+        }
+      } else if (local) {
+        if ((await jinjuRoutes()).some((route) => route.id === routeId))
+          variants.set(routeId, local);
+      } else {
+        const route = await tagoRoute(routeId);
+        const variant =
+          route && (!routeNo || route.number === routeNo) ? await variantFor(route) : null;
+        if (variant) variants.set(localRouteId(variant), variant);
+      }
+      const shapes = await Promise.all(
+        [...variants.values()].map((variant) =>
+          variantVehicleShapes(variant).catch((error: unknown) => {
+            if (error instanceof ArrivalFetchError) return [];
+            throw error;
+          }),
+        ),
+      );
+      return shapes.flat();
     },
   };
   return source;

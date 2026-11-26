@@ -13,18 +13,21 @@ export function TileGrid({ children, testID }: { children: ReactNode; testID?: s
   );
 }
 
-export function ToggleTile(props: {
-  role: 'switch' | 'checkbox' | 'radio';
-  icon: IconName;
-  iconTone?: string;
-  label: string;
-  speech: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  columns?: 2 | 3;
-  glyph?: ReactNode;
-  testID?: string;
-}) {
+export function ToggleTile(
+  props: {
+    role: 'switch' | 'checkbox' | 'radio';
+    label: string;
+    speech: string;
+    checked: boolean;
+    onChange: (next: boolean) => void;
+    columns?: 2 | 3;
+    glyph?: ReactNode;
+    testID?: string;
+  } & (
+    | { icon: IconName; iconTone?: string; symbol?: never }
+    | { symbol: ReactNode; icon?: never; iconTone?: never }
+  ),
+) {
   const large = useIsLargeLayout();
   const on = props.checked;
   const cols = large ? 1 : (props.columns ?? 2);
@@ -74,7 +77,11 @@ export function ToggleTile(props: {
               justifyContent: 'center',
             }}
           >
-            <Icon name={props.icon} size={28} tone={props.iconTone ?? 'ink.900'} />
+            {props.icon ? (
+              <Icon name={props.icon} size={28} tone={props.iconTone ?? 'ink.900'} />
+            ) : (
+              props.symbol
+            )}
           </View>
         )}
         {large ? null : <Mark on={on} />}

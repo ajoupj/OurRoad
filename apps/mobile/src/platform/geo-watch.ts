@@ -8,6 +8,7 @@ export type WatchOptions = Pick<
 export function watchPosition(
   options: WatchOptions,
   callback: (loc: Location.LocationObject) => void,
+  onError?: (reason: string) => void,
 ): Promise<Location.LocationSubscription> {
-  return Location.watchPositionAsync(options, callback);
+  return Location.watchPositionAsync(options, callback, onError);
 }

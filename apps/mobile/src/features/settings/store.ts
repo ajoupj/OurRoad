@@ -14,6 +14,7 @@ export function createSettingsStore(
   day: () => string = () => localDay(new Date()),
 ) {
   let state: SettingsState = { status: 'loading', settings: null, autoVoiced: false };
+  let savedSettings: DeviceSettings | null = null;
   let pendingSaves = Promise.resolve();
   let pendingReset: Promise<void> | undefined;
   const listeners = new Set<() => void>();
@@ -45,6 +46,7 @@ export function createSettingsStore(
         await kv.set(STORAGE_KEYS.settings, JSON.stringify(settings));
       }
     }
+    savedSettings = settings;
     set({ status: 'ready', settings, autoVoiced: false });
   }
 
@@ -70,12 +72,18 @@ export function createSettingsStore(
   async function persist(next: DeviceSettings | null = state.settings): Promise<void> {
     if (pendingReset) return pendingReset;
     if (!next) return;
+    const beforeSave = state.settings;
     const valid = DeviceSettings.parse({ ...next, updated_at: now() });
     const save = pendingSaves.then(async () => {
       await kv.set(STORAGE_KEYS.settings, JSON.stringify(valid));
-      set({ ...state, settings: valid });
+      savedSettings = valid;
+      // Slow storage writes can finish after a newer setting is already visible.
+      if (pendingSaves === settled && state.settings === beforeSave) {
+        set({ ...state, settings: valid });
+      }
     });
-    pendingSaves = save.catch(() => undefined);
+    const settled = save.catch(() => undefined);
+    pendingSaves = settled;
     return save;
   }
 
@@ -84,6 +92,7 @@ export function createSettingsStore(
     pendingReset = pendingSaves
       .then(async () => {
         await kv.remove(STORAGE_KEYS.settings);
+        savedSettings = null;
         set({ status: 'ready', settings: null, autoVoiced: false });
       })
       .finally(() => {
@@ -94,6 +103,7 @@ export function createSettingsStore(
 
   return {
     getState: () => state,
+    getSavedSettings: () => savedSettings,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

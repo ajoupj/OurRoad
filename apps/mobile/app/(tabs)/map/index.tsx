@@ -2,24 +2,28 @@ import type { FacilityInterest } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button, useIsLargeLayout, useTextScale } from '@modu/ui/native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import {
-  AccessibilityInfo,
-  Animated,
-  AppState,
-  Linking,
-  Platform,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { AccessibilityInfo, Animated, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usesDirectNativeApi } from '../../../src/api/runtime.ts';
 import { interestName } from '../../../src/features/facilities/present.ts';
 import { homeScene } from '../../../src/features/map/favorites-scene.ts';
+import {
+  locationAccuracy,
+  useLocationAnnouncement,
+} from '../../../src/features/map/location-accuracy.ts';
+import { useLastMapArea } from '../../../src/features/map/last-map-area.ts';
 import { mapCenterParams, type Point } from '../../../src/features/map/geo.ts';
-import { useHere } from '../../../src/features/map/here.ts';
+import {
+  locationProblemMessageKey,
+  locationRequestStatus,
+  locationSettingsLabelKey,
+  useHere,
+  useLocationSettingsRetry,
+} from '../../../src/features/map/here.ts';
 import { clearMapPlace, useSelectedMapPlace } from '../../../src/features/map/viewport.ts';
+import { LocationFailureDetails } from '../../../src/features/map/LocationFailureDetails.tsx';
 import { Chip as FavChip, FavoritesBar } from '../../../src/features/map/home.tsx';
 import {
   MAP_LOCATE_CLEARANCE,
@@ -41,7 +45,6 @@ import { Icon } from '../../../src/ui/Icon.tsx';
 import { mapSearchRowStyle, RoundAction, SearchPill } from '../../../src/ui/SearchPill.tsx';
 import { Sheet } from '../../../src/ui/Sheet.tsx';
 
-const LOW_ACCURACY_M = 50;
 const SHEET_COLLAPSED = 164;
 const SHEET_COLLAPSED_LARGE = 260;
 const MAP_TOP_CLEARANCE = 192;
@@ -57,15 +60,32 @@ export default function MapHome() {
   const [satellite, setSatellite] = useState(false);
   const [mapAvailability, setMapAvailability] = useState<MapAvailability>('loading');
   const [showSatelliteNotice, setShowSatelliteNotice] = useState(false);
-  const here = useHere(locateAttempt);
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+  const [browsingPlace, setBrowsingPlace] = useState<number | null>();
+  const here = useHere(locateAttempt, focused, true);
+  const showingRecentFix =
+    here.kind === 'locating' && here.previousAttempt === locateAttempt && here.previous?.cached;
+  const requestLocation = useCallback(() => {
+    locatingFromPlace.current = selectedPlace;
+    mapBrowsePoint.current = undefined;
+    setBrowsingPlace(undefined);
+    setLocateAttempt((n) => n + 1);
+  }, [selectedPlace]);
   useEffect(() => {
     mapBrowsePoint.current = undefined;
   }, [selectedPlace]);
   useEffect(() => {
-    if (here.kind === 'locating') return;
-    if (here.kind === 'ok') clearMapPlace(locatingFromPlace.current);
-    locatingFromPlace.current = undefined;
-  }, [here]);
+    if (here.kind === 'ok' || showingRecentFix) {
+      clearMapPlace(locatingFromPlace.current);
+      locatingFromPlace.current = undefined;
+    }
+  }, [here.kind, showingRecentFix]);
   const large = useIsLargeLayout();
   const textScale = useTextScale();
   const [expanded, setExpandedState] = useState(large);
@@ -131,15 +151,29 @@ export default function MapHome() {
   }, [setExpanded]);
 
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
-  const meLat = fix?.lat;
-  const meLng = fix?.lng;
+  const lastArea = useLastMapArea(fix?.mapDisplayOnly ? fix.at : undefined);
+  const precision = lastArea.expired ? undefined : locationAccuracy(fix);
+  const markerState = fix?.mapDisplayOnly ? 'historical' : precision ? 'approximate' : 'current';
+  const meLat = lastArea.expired ? undefined : fix?.lat;
+  const meLng = lastArea.expired ? undefined : fix?.lng;
   const location = useMemo(
     () => (meLat !== undefined && meLng !== undefined ? { lat: meLat, lng: meLng } : undefined),
     [meLat, meLng],
   );
   const center = selectedPlace ?? location;
+  const openMapSearch = (tab?: 'discover') => {
+    router.push({
+      pathname: '/search-map',
+      params: {
+        ...mapCenterParams(
+          mapBrowsePoint.current ?? (fix?.mapDisplayOnly ? selectedPlace : center),
+        ),
+        ...(tab ? { tab } : {}),
+      },
+    });
+  };
   const scene = useMemo(() => {
-    const home = homeScene(favorites, location);
+    const home = homeScene(favorites, location, markerState);
     if (!selectedPlace) return home;
     return {
       ...home,
@@ -153,7 +187,7 @@ export default function MapHome() {
         },
       ],
     };
-  }, [favorites, location, selectedPlace]);
+  }, [favorites, location, selectedPlace, markerState]);
   const recenterKey = selectedPlace
     ? -selectedPlace.revision
     : here.kind === 'ok'
@@ -161,23 +195,24 @@ export default function MapHome() {
       : here.kind === 'locating'
         ? here.previousAttempt
         : undefined;
-  const servicesDisabled = here.kind === 'unavailable' && here.reason === 'services-disabled';
-  const canOpenSettings =
-    (here.kind === 'denied' && Platform.OS !== 'web') ||
-    (servicesDisabled && Platform.OS === 'android');
+  const status = locationRequestStatus(here);
+  const locationProblemKey = locationProblemMessageKey(status);
+  const coarseGrant = Boolean(precision && fix?.approximatePermission);
+  const openLocationSettings = useLocationSettingsRetry(status, requestLocation, coarseGrant);
   const satelliteNotice = t(
     mapAvailability === 'loading' ? 'map.loading' : 'map.satellite.unavailable',
   );
   const satelliteNoticeVisible = showSatelliteNotice && mapAvailability !== 'online';
   let locationStatus: string | null = null;
-  if (here.kind === 'locating') locationStatus = t('map.location.locating');
-  else if (here.kind === 'denied')
-    locationStatus = t(Platform.OS === 'web' ? 'map.location.web_denied' : 'map.location.denied');
-  else if (servicesDisabled) locationStatus = t('map.location.services_disabled');
-  else if (here.kind === 'unavailable') locationStatus = t('map.location.unavailable');
+  if (lastArea.text) locationStatus = [lastArea.text, precision?.screen].filter(Boolean).join(' ');
+  else if (here.kind === 'locating')
+    locationStatus = t(showingRecentFix ? 'map.location.recent' : 'map.location.locating');
+  else if (here.kind !== 'ok') locationStatus = locationProblemKey ? t(locationProblemKey) : null;
+  else if (precision)
+    locationStatus = [here.cached && t('map.location.recent'), precision.screen]
+      .filter(Boolean)
+      .join(' ');
   else if (here.cached) locationStatus = t('map.location.recent');
-  else if (here.accuracyM !== null && here.accuracyM > LOW_ACCURACY_M)
-    locationStatus = t('map.location.low_accuracy', { m: here.accuracyM });
 
   const sheetH = lowered && loweredH > 0 ? loweredH : collapsedH;
   // Give the map room before revealing it. Shrink it once the returning sheet covers that area.
@@ -185,38 +220,17 @@ export default function MapHome() {
   const interests = [...((settings?.facility_interests ?? []) as FacilityInterest[])].sort(
     (a, b) => Number(b === 'BUS_STOP') - Number(a === 'BUS_STOP'),
   );
-  const returningFromSettings = useRef(false);
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active' || !returningFromSettings.current) return;
-      returningFromSettings.current = false;
-      setLocateAttempt((n) => n + 1);
-    });
-    return () => subscription.remove();
-  }, []);
-
   const requested = locateAttempt > 0;
-  const locationSpeech =
-    here.kind === 'ok' && !here.cached && here.accuracyM !== null && here.accuracyM > LOW_ACCURACY_M
-      ? tSpeech('map.location.low_accuracy', { m: here.accuracyM })
-      : locationStatus;
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    if (locationSpeech && (requested || here.kind !== 'locating')) announce(locationSpeech);
-    else if (!locationSpeech && here.kind === 'ok' && requested) announce(t('home.locate.done'));
-  }, [here.kind, locationSpeech, requested, locateAttempt]);
-
-  const openLocationSettings = () => {
-    returningFromSettings.current = true;
-    const opening =
-      servicesDisabled && Platform.OS === 'android'
-        ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS')
-        : Linking.openSettings();
-    void opening.catch(() => {
-      returningFromSettings.current = false;
-      if (locationSpeech) announce(locationSpeech);
-    });
-  };
+  const locationSpeech = precision
+    ? locationStatus?.replace(precision.screen, precision.speech)
+    : locationStatus;
+  useLocationAnnouncement(
+    focused,
+    locateAttempt,
+    here.kind,
+    locationSpeech,
+    precision && `${markerState}-${precision.group}`,
+  );
 
   return (
     <View
@@ -244,12 +258,7 @@ export default function MapHome() {
               .filter(Boolean)
               .join(', ')}
             wrapLabel={large || textScale === 'XLARGE'}
-            onPress={() =>
-              router.push({
-                pathname: '/search-map',
-                params: mapCenterParams(mapBrowsePoint.current ?? center),
-              })
-            }
+            onPress={() => openMapSearch()}
           />
           <RoundAction
             testID="home-route"
@@ -257,7 +266,7 @@ export default function MapHome() {
             label={t('home.route')}
             accessibilityLabel={tSpeech('home.route')}
             onPress={() => {
-              if (fix) rememberRouteOrigin(fix);
+              if (fix && !fix.mapDisplayOnly) rememberRouteOrigin(fix);
               if (selectedPlace) {
                 const { lat, lng, name } = selectedPlace;
                 tripStore.setField(
@@ -273,16 +282,21 @@ export default function MapHome() {
           />
         </View>
         <HorizontalStrip testID="home-chips" label={t('home.chips')} paddingHorizontal={space['4']}>
-          {Platform.OS === 'android' ? (
-            <Chip
-              onMap
-              testID="map-transit"
-              icon="bus"
-              iconTone="brand.route"
-              label={t('tab.bus')}
-              onPress={() => router.navigate('/(tabs)/bus')}
-            />
-          ) : null}
+          <Chip
+            onMap
+            testID="map-transit"
+            icon="bus"
+            iconTone="brand.route"
+            label={t('tab.bus')}
+            onPress={() => router.navigate('/(tabs)/bus')}
+          />
+          <Chip
+            onMap
+            testID="map-facilities"
+            icon="compass-outline"
+            label={t('search.map.discover')}
+            onPress={() => openMapSearch('discover')}
+          />
           {interests.map((i) => (
             <Chip
               key={i}
@@ -366,14 +380,19 @@ export default function MapHome() {
                   </AppText>
                 </View>
               ) : null}
-              {canOpenSettings ? (
+              {openLocationSettings ? (
                 <Button
                   testID="map-open-settings"
                   variant="secondary"
-                  label={t('map.location.open_settings')}
-                  onPress={openLocationSettings}
+                  label={t(locationSettingsLabelKey(status, coarseGrant))}
+                  onPress={() =>
+                    void openLocationSettings().catch(() => {
+                      if (locationSpeech) announce(locationSpeech);
+                    })
+                  }
                 />
               ) : null}
+              <LocationFailureDetails here={here} />
               {satelliteNoticeVisible ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
                   <Icon name="satellite-variant" size={18} tone="ink.600" />
@@ -393,18 +412,13 @@ export default function MapHome() {
         ) : null}
       </SafeAreaView>
 
-      {!mapUncovered ? (
-        <MapLocateButton
-          testID="home-locate"
-          sheetHeight={sheetMotion}
-          busy={here.kind === 'locating'}
-          onPress={() => {
-            locatingFromPlace.current = selectedPlace;
-            mapBrowsePoint.current = undefined;
-            setLocateAttempt((n) => n + 1);
-          }}
-        />
-      ) : null}
+      <MapLocateButton
+        testID="home-locate"
+        sheetHeight={sheetMotion}
+        sheetHiddenProgress={presentation.progress}
+        busy={requested && here.kind === 'locating'}
+        onPress={requestLocation}
+      />
 
       <Sheet
         testID="home-sheet"
@@ -439,8 +453,14 @@ export default function MapHome() {
       <MapView
         scene={scene}
         center={center}
+        preserveCamera={center === undefined || browsingPlace === (selectedPlace?.revision ?? null)}
         recenterKey={recenterKey}
-        onDragStart={onDragStart}
+        centerInVisibleArea={center !== undefined}
+        onDragStart={() => {
+          locatingFromPlace.current = undefined;
+          setBrowsingPlace(selectedPlace?.revision ?? null);
+          onDragStart();
+        }}
         onDragEnd={finishMapDrag}
         satellite={satellite}
         onAvailabilityChange={handleMapAvailability}

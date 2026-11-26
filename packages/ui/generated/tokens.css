@@ -19,6 +19,13 @@
   --color-brand-coral-bg: #FDEFE9;
   --color-brand-coral-deep: #C2410C;
   --color-brand-navy: #23324A;
+  --color-brand-violet: #6B4FC4;
+  --color-brand-violet-bg: #F1EDFB;
+  --color-brand-green: #2F7A45;
+  --color-brand-green-bg: #E7F4EB;
+  --color-brand-green-soft: #A9D8B8;
+  --color-brand-amber: #C76A08;
+  --color-brand-amber-bg: #FDF1E3;
   --color-ink-500: #6B7684;
   --color-ink-600: #4E5968;
   --color-ink-900: #191F28;
@@ -39,6 +46,13 @@
   --color-line-grabber: #C9CED6;
   --color-route-verified: #1B64DA;
   --color-route-alt: #7D8794;
+  --color-route-profile-default: #48698F;
+  --color-route-profile-safety: #6549A9;
+  --color-route-profile-comfort: #267747;
+  --color-route-profile-rest: #A6571D;
+  --color-route-condition-green: #59C65C;
+  --color-route-condition-shade: #DCE0E5;
+  --color-route-condition-crossing: #324258;
   --color-route-casing: #FFFFFF;
   --color-route-me-halo: #499FEF;
   --color-route-unverified-band: #D3E2FA;

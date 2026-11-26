@@ -6,11 +6,12 @@ import {
   type AdminSegmentsQuery,
   type AdminSegmentsResponse,
 } from '@modu/contracts';
+import { koreaToday } from '@modu/core';
 import type { ScoreBreakdown } from '../priority/recompute.ts';
 import type { Pool } from '@modu/db';
 import type { FastifyRequest } from 'fastify';
 import { ProblemError } from '../platform/problem.ts';
-import { kstDay, PASSED_30D_SQL } from '../routing/passed.ts';
+import { PASSED_30D_SQL } from '../routing/passed.ts';
 import { notInScope, type GuardDeps } from './guard.ts';
 
 const SEGMENTS_SQL = `
@@ -98,7 +99,7 @@ export function createAdminSegmentHandlers({
       b?.[3] ?? null,
       q.level ?? null,
       now(),
-      kstDay(now()),
+      koreaToday(now()),
     ]);
     const r = rows[0]!;
     if (r.km2 === null)
@@ -159,7 +160,7 @@ export function createAdminSegmentHandlers({
                          from core.ped_edge pe where pe.edge_group_id = eg.id), false) as passable
          from core.edge_group eg join core.region r on r.id = eg.region_id
         where eg.public_id = $1`,
-      [segmentId, kstDay(now())],
+      [segmentId, koreaToday(now())],
     );
     const g = base[0];
     const scope = req.admin!.regionIds;

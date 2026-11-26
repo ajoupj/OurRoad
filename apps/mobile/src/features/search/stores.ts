@@ -112,66 +112,98 @@ function isFavorite(v: unknown): v is Favorite {
 
 export function createFavoritesStore(kv: KeyValueStore = secureStore) {
   const s = createExternalStore<{ ready: boolean; items: Favorite[] }>({ ready: false, items: [] });
+  let pending = Promise.resolve();
 
-  async function persist(items: Favorite[]): Promise<void> {
-    const before = new Set((s.get().items ?? []).map((f) => f.id));
-    for (const f of items) await kv.set(`fav.${f.id}`, JSON.stringify(f));
-    await kv.set(STORAGE_KEYS.favoritesIndex, JSON.stringify(items.map((f) => f.id)));
-    for (const id of before) if (!items.some((f) => f.id === id)) await kv.remove(`fav.${id}`);
+  function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = pending.then(task);
+    pending = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  async function hydrate(): Promise<void> {
+    let ids: unknown;
+    try {
+      ids = JSON.parse((await kv.get(STORAGE_KEYS.favoritesIndex)) ?? '[]');
+    } catch {
+      ids = [];
+    }
+    const items: Favorite[] = [];
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id !== 'string') continue;
+      try {
+        const f: unknown = JSON.parse((await kv.get(`fav.${id}`)) ?? 'null');
+        if (isFavorite(f)) items.push(f);
+      } catch {
+        /* 무시 */
+      }
+    }
     s.set({ ready: true, items });
+  }
+
+  function mutate<T>(task: (items: readonly Favorite[]) => Promise<T>): Promise<T> {
+    return enqueue(async () => {
+      if (!s.get().ready) await hydrate();
+      return task(s.get().items);
+    });
+  }
+
+  async function persist(items: Favorite[], added?: Favorite): Promise<void> {
+    const previous = s.get().items;
+    const ids = items.map((f) => f.id);
+    if (added) await kv.set(`fav.${added.id}`, JSON.stringify(added));
+    try {
+      await kv.set(STORAGE_KEYS.favoritesIndex, JSON.stringify(ids));
+    } catch (error) {
+      if (added) await kv.remove(`fav.${added.id}`).catch(() => undefined);
+      throw error;
+    }
+
+    s.set({ ready: true, items });
+    // The index is already committed. Cleanup must not undo the visible change.
+    for (const { id } of previous) {
+      if (!ids.includes(id)) await kv.remove(`fav.${id}`).catch(() => undefined);
+    }
   }
 
   return {
     getState: s.get,
     subscribe: s.subscribe,
-    async hydrate(): Promise<void> {
-      let ids: unknown;
-      try {
-        ids = JSON.parse((await kv.get(STORAGE_KEYS.favoritesIndex)) ?? '[]');
-      } catch {
-        ids = [];
-      }
-      const items: Favorite[] = [];
-      for (const id of Array.isArray(ids) ? ids : []) {
-        if (typeof id !== 'string') continue;
-        try {
-          const f: unknown = JSON.parse((await kv.get(`fav.${id}`)) ?? 'null');
-          if (isFavorite(f)) items.push(f);
-        } catch {
-          /* 무시 */
+    hydrate(): Promise<void> {
+      return enqueue(hydrate);
+    },
+    add(input: Omit<Favorite, 'id'>): Promise<boolean> {
+      return mutate(async (current) => {
+        const items = current.filter((f) => input.label === 'CUSTOM' || f.label !== input.label);
+        if (
+          input.label === 'CUSTOM' &&
+          items.filter((f) => f.label === 'CUSTOM').length >= FAVORITE_CUSTOM_MAX
+        ) {
+          return false;
         }
-      }
-      s.set({ ready: true, items });
+        const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+        const added = { ...input, id };
+        await persist([...items, added], added);
+        return true;
+      });
     },
-    async add(input: Omit<Favorite, 'id'>): Promise<boolean> {
-      const items = s
-        .get()
-        .items.filter((f) => input.label === 'CUSTOM' || f.label !== input.label);
-      if (
-        input.label === 'CUSTOM' &&
-        items.filter((f) => f.label === 'CUSTOM').length >= FAVORITE_CUSTOM_MAX
-      ) {
-        return false;
-      }
-      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      await persist([...items, { ...input, id }]);
-      return true;
+    remove(id: string): Promise<void> {
+      return mutate((items) => persist(items.filter((f) => f.id !== id)));
     },
-    async remove(id: string): Promise<void> {
-      await persist(s.get().items.filter((f) => f.id !== id));
-    },
-    async move(id: string, delta: -1 | 1): Promise<void> {
-      const items = [...s.get().items];
-      const i = items.findIndex((f) => f.id === id);
-      const j = i + delta;
-      if (i < 0 || j < 0 || j >= items.length) return;
-      [items[i], items[j]] = [items[j]!, items[i]!];
-      await persist(items);
+    move(id: string, delta: -1 | 1): Promise<void> {
+      return mutate(async (current) => {
+        const items = [...current];
+        const i = items.findIndex((f) => f.id === id);
+        const j = i + delta;
+        if (i < 0 || j < 0 || j >= items.length) return;
+        [items[i], items[j]] = [items[j]!, items[i]!];
+        await persist(items);
+      });
     },
   };
 }
-
-export type FavoritesStore = ReturnType<typeof createFavoritesStore>;
 
 export const favoritesStore = createFavoritesStore();
 

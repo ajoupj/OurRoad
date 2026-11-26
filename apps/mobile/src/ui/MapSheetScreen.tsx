@@ -43,7 +43,7 @@ export function MapSheetScreen(props: {
   const maxHeight = Math.max(
     0,
     (measuredScreenH || windowHeight) -
-      (headH || insets.top + size['touch-min-android-dp']) -
+      (topH || headH || insets.top + size['touch-min-android-dp']) -
       space['2'],
   );
   const initialCollapsedHeight = Math.min(
@@ -141,7 +141,7 @@ export function MapSheetScreen(props: {
         title={props.sheetTitle}
         expanded={expanded}
         onExpandedChange={setExpanded}
-        onCollapsedHeight={setSheetH}
+        onTargetHeightChange={setSheetH}
         initialCollapsedHeight={initialCollapsedHeight}
         maxHeight={maxHeight}
         peek={props.peek}

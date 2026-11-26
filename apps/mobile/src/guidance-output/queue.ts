@@ -7,6 +7,7 @@ export interface QueueItem {
   priority: Priority;
   seq?: number;
   text: EventText;
+  voice?: boolean;
   haptic?: { id: HapticId; repeat?: number };
 }
 
@@ -53,5 +54,3 @@ export function createGuidanceQueue() {
     },
   };
 }
-
-export type GuidanceQueue = ReturnType<typeof createGuidanceQueue>;

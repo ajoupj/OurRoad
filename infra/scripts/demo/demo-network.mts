@@ -1,17 +1,19 @@
 import { supabaseQuery, type QueryFn } from '../db/supabase-migrate.mts';
 import { isMain } from '../shared/workspace.mjs';
-import { DEFAULT_MAX_BYTES, insertBatches } from './sql-batches.mts';
+import {
+  DEFAULT_MAX_BYTES,
+  insertBatches,
+  nullableSqlNumber,
+  nullableSqlText,
+  sqlNumber,
+  sqlText,
+} from './sql-batches.mts';
 
 export const NETWORK_VERSION = 'demo-busroad-v1';
 export const SOURCE_OK = 'demo_busroad_ok';
 export const SOURCE_RAW = 'demo_busroad_raw';
 export const SUWON_BBOX: [number, number, number, number] = [127.0, 37.248, 127.052, 37.288];
 
-const lit = (v: string): string => `'${v.replace(/'/g, "''")}'`;
-const num = (v: number): string => {
-  if (!Number.isFinite(v)) throw new Error('숫자가 아님');
-  return String(v);
-};
 const CODE = /^[a-z0-9-]{2,40}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -24,10 +26,10 @@ export interface BuildOptions {
 export function buildSql(o: BuildOptions): string {
   if (!CODE.test(o.region)) throw new Error('지역 코드 형식');
   if (!DATE.test(o.observed)) throw new Error('날짜 형식');
-  const [x1, y1, x2, y2] = (o.bbox ?? SUWON_BBOX).map(num);
-  const region = lit(o.region);
-  const ver = lit(NETWORK_VERSION);
-  const obs = lit(o.observed);
+  const [x1, y1, x2, y2] = (o.bbox ?? SUWON_BBOX).map(sqlNumber);
+  const region = sqlText(o.region);
+  const ver = sqlText(NETWORK_VERSION);
+  const obs = sqlText(o.observed);
   return `begin;
 set local statement_timeout = '600s';
 do $g$ begin
@@ -35,8 +37,8 @@ do $g$ begin
   if exists (select 1 from core.ped_edge where network_version = ${ver}) then raise exception 'network already built'; end if;
 end $g$;
 insert into ops.data_source (key, name, provider, license, refresh_policy, accepted_for_ok) values
-  (${lit(SOURCE_OK)}, '시연용 가상 보행망(버스 노선 도로 모양)', '모두의 길(경기도 버스정보 노선 형상 기반)', '시연 전용 — 실제 보도 조사 아님', 'MANUAL', true),
-  (${lit(SOURCE_RAW)}, '시연용 가상 보행망(미확인 구간)', '모두의 길(경기도 버스정보 노선 형상 기반)', '시연 전용 — 실제 보도 조사 아님', 'MANUAL', false)
+  (${sqlText(SOURCE_OK)}, '시연용 가상 보행망(버스 노선 도로 모양)', '모두의 길(경기도 버스정보 노선 형상 기반)', '시연 전용 — 실제 보도 조사 아님', 'MANUAL', true),
+  (${sqlText(SOURCE_RAW)}, '시연용 가상 보행망(미확인 구간)', '모두의 길(경기도 버스정보 노선 형상 기반)', '시연 전용 — 실제 보도 조사 아님', 'MANUAL', false)
   on conflict (key) do nothing;
 create temp table _dn_env on commit drop as select st_makeenvelope(${x1}, ${y1}, ${x2}, ${y2}, 4326) as env;
 create temp table _dn_lines on commit drop as
@@ -111,14 +113,14 @@ with ed as (
   where pe.network_version = ${ver}
 ), rows as (
   select id, 'PASSABLE' as attribute, null::float8 as v, 'CONFIRMED_OK' as status,
-         case when b < 2 then ${lit(SOURCE_RAW)} else ${lit(SOURCE_OK)} end as src, sid from ed
-  union all select id, 'STAIRS', null, case when b = 9 and glen < 60 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${lit(SOURCE_OK)}, sid from ed where b >= 2
+         case when b < 2 then ${sqlText(SOURCE_RAW)} else ${sqlText(SOURCE_OK)} end as src, sid from ed
+  union all select id, 'STAIRS', null, case when b = 9 and glen < 60 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${sqlText(SOURCE_OK)}, sid from ed where b >= 2
   union all select id, 'SLOPE', case when b between 2 and 4 then 7.5 else 0.5 + (b % 40) / 10.0 end,
-                   case when b between 2 and 4 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${lit(SOURCE_OK)}, sid from ed where b >= 2
+                   case when b between 2 and 4 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${sqlText(SOURCE_OK)}, sid from ed where b >= 2
   union all select id, 'KERB', case when b between 5 and 6 then 3.0 else 0.5 end,
-                   case when b between 5 and 6 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${lit(SOURCE_OK)}, sid from ed where b >= 2
+                   case when b between 5 and 6 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${sqlText(SOURCE_OK)}, sid from ed where b >= 2
   union all select id, 'WIDTH', case when b between 7 and 8 then 1.0 else 1.5 + (b % 15) / 10.0 end,
-                   case when b between 7 and 8 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${lit(SOURCE_OK)}, sid from ed where b >= 2
+                   case when b between 7 and 8 then 'CONFIRMED_VIOLATION' else 'CONFIRMED_OK' end, ${sqlText(SOURCE_OK)}, sid from ed where b >= 2
 )
 insert into core.edge_attribute_evidence (edge_id, attribute, value_num, status, source_type, source_ref,
                                           observed_at, verified_at, confidence, is_demo)
@@ -140,11 +142,11 @@ export interface NetworkCounts {
 
 export async function countNetwork(q: QueryFn): Promise<NetworkCounts> {
   const [r] = (await q(
-    `select (select count(distinct n) from core.ped_edge pe, unnest(array[pe.source, pe.target]) n where pe.network_version = ${lit(NETWORK_VERSION)})::int as nodes,
-            (select count(distinct edge_group_id) from core.ped_edge where network_version = ${lit(NETWORK_VERSION)})::int as groups,
-            (select count(*) from core.ped_edge where network_version = ${lit(NETWORK_VERSION)})::int as edges,
-            (select count(*) from core.edge_attribute_evidence e join core.ped_edge pe on pe.id = e.edge_id where pe.network_version = ${lit(NETWORK_VERSION)})::int as evidence,
-            coalesce((select round((sum(length_m) / 1000)::numeric, 1) from core.ped_edge where network_version = ${lit(NETWORK_VERSION)}), 0)::float8 as km`,
+    `select (select count(distinct n) from core.ped_edge pe, unnest(array[pe.source, pe.target]) n where pe.network_version = ${sqlText(NETWORK_VERSION)})::int as nodes,
+            (select count(distinct edge_group_id) from core.ped_edge where network_version = ${sqlText(NETWORK_VERSION)})::int as groups,
+            (select count(*) from core.ped_edge where network_version = ${sqlText(NETWORK_VERSION)})::int as edges,
+            (select count(*) from core.edge_attribute_evidence e join core.ped_edge pe on pe.id = e.edge_id where pe.network_version = ${sqlText(NETWORK_VERSION)})::int as evidence,
+            coalesce((select round((sum(length_m) / 1000)::numeric, 1) from core.ped_edge where network_version = ${sqlText(NETWORK_VERSION)}), 0)::float8 as km`,
   )) as NetworkCounts[];
   return r!;
 }
@@ -156,7 +158,7 @@ export async function build(
   const log = o.log ?? console.log;
   const [x1, y1, x2, y2] = o.bbox ?? SUWON_BBOX;
   const [pre] = (await q(
-    `select count(*)::int as shapes from core.bus_route_shape where geom && st_makeenvelope(${num(x1)}, ${num(y1)}, ${num(x2)}, ${num(y2)}, 4326)`,
+    `select count(*)::int as shapes from core.bus_route_shape where geom && st_makeenvelope(${sqlNumber(x1)}, ${sqlNumber(y1)}, ${sqlNumber(x2)}, ${sqlNumber(y2)}, 4326)`,
   )) as { shapes: number }[];
   log(`사각형 안 버스 노선 형상 ${pre!.shapes}개`);
   if (!o.apply) {
@@ -209,16 +211,16 @@ interface Snap {
 }
 
 async function snapshot(q: QueryFn, region: string): Promise<Snap> {
-  const ver = lit(NETWORK_VERSION);
+  const ver = sqlText(NETWORK_VERSION);
   const [b] = (await q(
-    `select st_astext(boundary) as boundary from core.region where code = ${lit(region)}`,
+    `select st_astext(boundary) as boundary from core.region where code = ${sqlText(region)}`,
   )) as { boundary: string }[];
   if (!b) throw new Error(`원본에 지역 ${region} 없음`);
   return {
     boundary: b.boundary,
     sources: (await q(
       `select key, name, provider, license, refresh_policy, accepted_for_ok from ops.data_source
-        where key in (${lit(SOURCE_OK)}, ${lit(SOURCE_RAW)}) order by key`,
+        where key in (${sqlText(SOURCE_OK)}, ${sqlText(SOURCE_RAW)}) order by key`,
     )) as Snap['sources'],
     nodes: (await q(
       `select n.id::text as id, st_astext(n.geom) as wkt from core.ped_node n
@@ -254,14 +256,12 @@ const ID = /^\d+$/;
 const ids = (xs: { id: string }[]) => xs.map((x) => (ID.test(x.id) ? x.id : '0')).join(',') || '0';
 
 export function copyBatches(s: Snap, region: string, maxBytes = DEFAULT_MAX_BYTES): string[] {
-  const rid = `(select id from core.region where code = ${lit(region)})`;
-  const ver = lit(NETWORK_VERSION);
-  const nullable = (v: string | null) => (v === null ? 'null' : lit(v));
-  const n = (v: number | null) => (v === null ? 'null' : num(v));
+  const rid = `(select id from core.region where code = ${sqlText(region)})`;
+  const ver = sqlText(NETWORK_VERSION);
   const first = [
     'begin;',
     `do $g$ begin
-  if not exists (select 1 from core.region where code = ${lit(region)}) then raise exception 'region not found'; end if;
+  if not exists (select 1 from core.region where code = ${sqlText(region)}) then raise exception 'region not found'; end if;
   if exists (select 1 from core.ped_edge where network_version = ${ver}) then raise exception 'network already copied'; end if;
   if exists (select 1 from core.ped_node where id in (${ids(s.nodes)})) or exists (select 1 from core.edge_group where id in (${ids(s.groups)}))
      or exists (select 1 from core.ped_edge where id in (${ids(s.edges)})) then raise exception 'ids already used'; end if;
@@ -273,7 +273,7 @@ end $g$;`,
       `insert into ops.data_source (key, name, provider, license, refresh_policy, accepted_for_ok) values ${s.sources
         .map(
           (x) =>
-            `(${lit(x.key)}, ${lit(x.name)}, ${lit(x.provider)}, ${lit(x.license)}, ${nullable(x.refresh_policy)}, ${x.accepted_for_ok ? 'true' : 'false'})`,
+            `(${sqlText(x.key)}, ${sqlText(x.name)}, ${sqlText(x.provider)}, ${sqlText(x.license)}, ${nullableSqlText(x.refresh_policy)}, ${x.accepted_for_ok ? 'true' : 'false'})`,
         )
         .join(', ')} on conflict (key) do nothing;`,
     );
@@ -283,7 +283,7 @@ end $g$;`,
   out.push(
     ...insertBatches(
       'insert into core.ped_node (id, region_id, geom, is_demo) overriding system value values',
-      s.nodes.map((x) => `(${x.id}, ${rid}, st_geomfromtext(${lit(x.wkt)}, 4326), true)`),
+      s.nodes.map((x) => `(${x.id}, ${rid}, st_geomfromtext(${sqlText(x.wkt)}, 4326), true)`),
       '',
       maxBytes,
     ),
@@ -291,7 +291,7 @@ end $g$;`,
       'insert into core.edge_group (id, public_id, region_id, name, geom, length_m, is_demo) overriding system value values',
       s.groups.map(
         (x) =>
-          `(${x.id}, ${lit(x.public_id)}, ${rid}, ${lit(x.name)}, st_geomfromtext(${lit(x.wkt)}, 4326), ${n(x.length_m)}, true)`,
+          `(${x.id}, ${sqlText(x.public_id)}, ${rid}, ${sqlText(x.name)}, st_geomfromtext(${sqlText(x.wkt)}, 4326), ${nullableSqlNumber(x.length_m)}, true)`,
       ),
       '',
       maxBytes,
@@ -300,7 +300,7 @@ end $g$;`,
       'insert into core.ped_edge (id, region_id, source, target, edge_group_id, geom, length_m, cost, reverse_cost, highway, network_version, is_demo) overriding system value values',
       s.edges.map(
         (x) =>
-          `(${x.id}, ${rid}, ${x.source}, ${x.target}, ${x.edge_group_id}, st_geomfromtext(${lit(x.wkt)}, 4326), ${n(x.length_m)}, ${n(x.cost)}, ${n(x.reverse_cost)}, ${lit(x.highway)}, ${ver}, true)`,
+          `(${x.id}, ${rid}, ${x.source}, ${x.target}, ${x.edge_group_id}, st_geomfromtext(${sqlText(x.wkt)}, 4326), ${nullableSqlNumber(x.length_m)}, ${nullableSqlNumber(x.cost)}, ${nullableSqlNumber(x.reverse_cost)}, ${sqlText(x.highway)}, ${ver}, true)`,
       ),
       '',
       maxBytes,
@@ -309,7 +309,7 @@ end $g$;`,
       'insert into core.edge_attribute_evidence (edge_id, attribute, value_num, status, source_type, source_ref, observed_at, verified_at, confidence, is_demo) values',
       s.evidence.map(
         (x) =>
-          `(${ID.test(x.edge_id) ? x.edge_id : '0'}, ${lit(x.attribute)}, ${n(x.value_num)}, ${lit(x.status)}, ${lit(x.source_type)}, ${lit(x.source_ref)}, ${lit(x.observed_at)}::date, ${x.verified_at ? `${lit(x.verified_at)}::date` : 'null'}, ${lit(x.confidence)}, true)`,
+          `(${ID.test(x.edge_id) ? x.edge_id : '0'}, ${sqlText(x.attribute)}, ${nullableSqlNumber(x.value_num)}, ${sqlText(x.status)}, ${sqlText(x.source_type)}, ${sqlText(x.source_ref)}, ${sqlText(x.observed_at)}::date, ${x.verified_at ? `${sqlText(x.verified_at)}::date` : 'null'}, ${sqlText(x.confidence)}, true)`,
       ),
       '',
       maxBytes,
@@ -322,7 +322,7 @@ end $g$;`,
         (t) =>
           `select setval(pg_get_serial_sequence('core.${t}', 'id'), greatest((select max(id) from core.${t}), 1));`,
       ),
-      `update core.region set boundary = st_multi(st_geomfromtext(${lit(s.boundary)}, 4326)), updated_at = now() where code = ${lit(region)};`,
+      `update core.region set boundary = st_multi(st_geomfromtext(${sqlText(s.boundary)}, 4326)), updated_at = now() where code = ${sqlText(region)};`,
       'refresh materialized view core.mv_edge_constraint_flags;',
       'commit;',
     ].join('\n'),
@@ -371,8 +371,9 @@ if (isMain(import.meta.url)) {
   const apply = args.includes('--apply');
   const local = process.env.DATABASE_URL;
   const usage =
-    '사용: DATABASE_URL=<로컬 DB> pnpm run demo:network -- build --region <코드> [--apply]\n' +
-    '      DATABASE_URL=<로컬 원본> SUPABASE_ACCESS_TOKEN=… pnpm run demo:network -- copy <프로젝트 이름> --region <코드> [--apply]';
+    '루트 .env에 로컬 DATABASE_URL을 지정하고 복사할 때는 SUPABASE_ACCESS_TOKEN을 설정하세요.\n' +
+    'pnpm run demo:network -- build --region <코드> [--apply]\n' +
+    'pnpm run demo:network -- copy <프로젝트 이름> --region <코드> [--apply]';
   if (!region || !local || !['build', 'copy'].includes(mode ?? '')) {
     console.error(usage);
     process.exit(2);

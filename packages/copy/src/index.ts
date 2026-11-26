@@ -12,6 +12,7 @@ import { guidance } from './ko-KR/guidance.ts';
 import { home } from './ko-KR/home.ts';
 import { map } from './ko-KR/map.ts';
 import { onboarding } from './ko-KR/onboarding.ts';
+import { profile } from './ko-KR/profile.ts';
 import { report } from './ko-KR/report.ts';
 import { route } from './ko-KR/route.ts';
 import { search } from './ko-KR/search.ts';
@@ -35,6 +36,7 @@ const ko = {
   ...search,
   ...report,
   ...route,
+  ...profile,
   ...disclaimer,
   ...env,
   ...shade,

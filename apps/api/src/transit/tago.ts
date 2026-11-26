@@ -4,14 +4,6 @@ import {
   normalizeServiceKey,
 } from '@modu/nav-core/transit';
 
-export {
-  isJinjuBusArea,
-  isTagoRouteId,
-  isTagoStationId,
-  ROUTE_VEHICLES_UNAVAILABLE,
-  type TagoTransitSource,
-} from '@modu/nav-core/transit';
-
 export function createTagoTransitSource(
   options: Omit<Parameters<typeof createPortableTagoTransitSource>[0], 'vehicleId'>,
 ) {

@@ -44,6 +44,7 @@ export default function ReportCamera() {
   const screenReader = useScreenReaderEnabled();
   const camera = useRef<CameraView>(null);
   const buffer = useMemo(() => createLocationBuffer(), []);
+  const [preview, setPreview] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [takingPhoto, setTakingPhoto] = useState(false);
   const busy = takingPhoto || draft.sending;
   const [error, setError] = useState<string | null>(null);
@@ -72,12 +73,19 @@ export default function ReportCamera() {
   const granted = permission?.granted === true;
   const reviewing = draft.photoUri !== null;
   const web = Platform.OS === 'web';
+  const previewReady = preview === 'ready';
+  const shutterDisabled = busy || !previewReady;
+  const attachCamera = useCallback((view: CameraView | null) => {
+    camera.current = view;
+    if (view) setPreview('loading');
+  }, []);
 
   useEffect(() => {
-    if (!granted || reviewing || announced.current || screenReader === null) return;
+    if (!granted || !previewReady || reviewing || announced.current || screenReader === null)
+      return;
     announced.current = true;
     if (screenReader) announce(`${tSpeech('report.camera.opened')}. ${t('report.camera.guide')}`);
-  }, [granted, reviewing, screenReader]);
+  }, [granted, previewReady, reviewing, screenReader]);
 
   useEffect(() => {
     if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
@@ -135,7 +143,7 @@ export default function ReportCamera() {
 
   function shoot() {
     const view = camera.current;
-    if (view) {
+    if (previewReady && view) {
       void capture(
         () => view.takePictureAsync({ quality: 0.9, exif: false }),
         t('report.camera.failed'),
@@ -208,6 +216,16 @@ export default function ReportCamera() {
     }
   }
 
+  const photoFile = (
+    <PhotoFileButton
+      disabled={busy}
+      onPicked={(uri, size) =>
+        void capture(async () => ({ uri, ...size }), t('report.camera.file_failed'))
+      }
+      onError={() => showError(t('report.camera.file_failed'))}
+    />
+  );
+
   if (!web && !permission && !reviewing) {
     return (
       <SafeAreaView
@@ -244,13 +262,7 @@ export default function ReportCamera() {
           speech={tSpeech(permissionText)}
           alert={!waiting}
         />
-        <PhotoFileButton
-          disabled={busy}
-          onPicked={(uri, size) =>
-            void capture(async () => ({ uri, ...size }), t('report.camera.file_failed'))
-          }
-          onError={() => showError(t('report.camera.file_failed'))}
-        />
+        {photoFile}
         {web ? null : errorNotice}
         {web ? null : retry}
         <Button
@@ -284,16 +296,22 @@ export default function ReportCamera() {
   }
 
   if (!reviewing) {
+    const previewError = preview === 'failed' ? t('bus.recognize.camera_error') : null;
+    const currentError = error ?? previewError;
     return (
       <View style={{ flex: 1, backgroundColor: colorAt('ink.900') }}>
-        <CameraView
-          ref={camera}
-          testID="camera-view"
-          style={{ flex: 1 }}
-          facing="back"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-        />
+        {preview === 'failed' ? null : (
+          <CameraView
+            ref={attachCamera}
+            testID="camera-view"
+            style={{ flex: 1 }}
+            facing="back"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            onCameraReady={() => setPreview('ready')}
+            onMountError={() => setPreview('failed')}
+          />
+        )}
         <SafeAreaView
           edges={['top', 'bottom']}
           style={{
@@ -321,31 +339,51 @@ export default function ReportCamera() {
             <AppText tone="ink.inverse">
               {t(usesDirectNativeApi ? 'report.local.privacy' : 'report.camera.privacy')}
             </AppText>
-            {error ? (
-              <AppText tone="ink.inverse" accessibilityRole="alert">
-                {error}
+            {currentError ? (
+              <AppText testID="camera-error" tone="ink.inverse" accessibilityRole="alert">
+                {currentError}
+              </AppText>
+            ) : !previewReady ? (
+              <AppText tone="ink.inverse" accessibilityLiveRegion="polite">
+                {t('report.camera.starting')}
               </AppText>
             ) : null}
           </View>
           <View style={{ alignItems: 'center', padding: space['5'], gap: space['3'] }}>
-            <Pressable
-              testID="shutter"
-              accessibilityRole="button"
-              accessibilityLabel={t('report.camera.shutter')}
-              accessibilityState={{ busy: takingPhoto, disabled: busy }}
-              aria-busy={takingPhoto}
-              aria-disabled={busy}
-              disabled={busy}
-              onPress={shoot}
-              style={{
-                width: SHUTTER_SIZE,
-                height: SHUTTER_SIZE,
-                borderRadius: SHUTTER_SIZE / 2,
-                borderWidth: 6,
-                borderColor: colorAt('ink.inverse'),
-                backgroundColor: colorAt('brand.route'),
-              }}
-            />
+            {preview === 'failed' ? (
+              <>
+                {photoFile}
+                <Button
+                  testID="report-camera-retry"
+                  variant={HAS_PHOTO_FILE_FALLBACK ? 'secondary' : 'primary'}
+                  label={t('a11y.retry')}
+                  disabled={busy}
+                  onPress={() => {
+                    setError(null);
+                    setPreview('loading');
+                  }}
+                />
+              </>
+            ) : (
+              <Pressable
+                testID="shutter"
+                accessibilityRole="button"
+                accessibilityLabel={t('report.camera.shutter')}
+                accessibilityState={{ busy: takingPhoto, disabled: shutterDisabled }}
+                aria-busy={takingPhoto}
+                aria-disabled={shutterDisabled}
+                disabled={shutterDisabled}
+                onPress={shoot}
+                style={{
+                  width: SHUTTER_SIZE,
+                  height: SHUTTER_SIZE,
+                  borderRadius: SHUTTER_SIZE / 2,
+                  borderWidth: 6,
+                  borderColor: colorAt('ink.inverse'),
+                  backgroundColor: colorAt('brand.route'),
+                }}
+              />
+            )}
             <Button
               variant="secondary"
               testID="camera-close"

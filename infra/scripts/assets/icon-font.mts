@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { ROOT, isMain } from '../shared/workspace.mjs';
 import ts from 'typescript';
+import { encodeSymbol, symbolCodepoints, type EncodedGlyph } from './icon-glyphs.mts';
 
 const MOBILE = join(ROOT, 'apps/mobile');
 export const OUT_TTF = join(MOBILE, 'assets/fonts/modu-icons.ttf');
@@ -17,7 +18,7 @@ const FONT_NAMES = new Map<number, string>([
   [6, 'ModuIcons'],
   [
     10,
-    'Subset of Material Design Icons (pictogrammers.com). Modified: only the glyphs this app uses are kept, layout tables removed, family renamed.',
+    'Subset of Material Design Icons (pictogrammers.com). Modified: only the glyphs this app uses are kept, layout tables removed, family renamed. Includes original route condition symbols.',
   ],
   [13, 'Apache License 2.0'],
   [14, 'https://www.apache.org/licenses/LICENSE-2.0'],
@@ -156,7 +157,15 @@ function nameTable(strings: ReadonlyMap<number, string>): Buffer {
   return Buffer.concat([head, ...texts]);
 }
 
-export function cutFont(src: Buffer, codepoints: readonly number[]): Buffer {
+interface ExtraGlyph extends EncodedGlyph {
+  codepoint: number;
+}
+
+export function cutFont(
+  src: Buffer,
+  codepoints: readonly number[],
+  extras: readonly ExtraGlyph[] = [],
+): Buffer {
   const dir = new Map<string, Buffer>();
   for (let i = 0; i < src.readUInt16BE(4); i++) {
     const p = 12 + i * 16;
@@ -200,13 +209,21 @@ export function cutFont(src: Buffer, codepoints: readonly number[]): Buffer {
   if (absent.length > 0) {
     throw new Error(`원본 글꼴에 없는 코드포인트: ${absent.map((c) => c.toString(16)).join(', ')}`);
   }
+  const extraCodepoints = new Set<number>();
+  for (const { codepoint } of extras) {
+    if (glyphOf.has(codepoint) || extraCodepoints.has(codepoint)) {
+      throw new Error(`추가 글리프 코드포인트가 겹친다: ${codepoint.toString(16)}`);
+    }
+    extraCodepoints.add(codepoint);
+  }
   const keep = [...new Set([0, ...wanted.map((c) => glyphOf.get(c)!)])].sort((a, b) => a - b);
   const newId = new Map(keep.map((g, i) => [g, i]));
+  const total = keep.length + extras.length;
 
   const outlines: Buffer[] = [];
   const starts: number[] = [];
   let size = 0;
-  const metrics = Buffer.alloc(keep.length * 4);
+  const metrics = Buffer.alloc(total * 4);
   keep.forEach((g, i) => {
     if (g >= glyphCount) throw new Error(`글리프 번호 ${g}가 원본 글리프 수를 넘는다`);
     const data = glyf.subarray(glyphStart(g), glyphStart(g + 1));
@@ -225,13 +242,25 @@ export function cutFont(src: Buffer, codepoints: readonly number[]): Buffer {
     metrics.writeUInt16BE(advance, i * 4);
     metrics.writeInt16BE(bearing, i * 4 + 2);
   });
+  extras.forEach((glyph, index) => {
+    const padded = pad4(glyph.data);
+    starts.push(size);
+    outlines.push(padded);
+    size += padded.length;
+    const metricOffset = (keep.length + index) * 4;
+    metrics.writeUInt16BE(glyph.advance, metricOffset);
+    metrics.writeInt16BE(glyph.lsb, metricOffset + 2);
+  });
   starts.push(size);
   const newLoca = Buffer.alloc(starts.length * 4);
   starts.forEach((s, i) => newLoca.writeUInt32BE(s, i * 4));
 
+  const entries: [codepoint: number, glyph: number][] = [
+    ...wanted.map((c): [number, number] => [c, newId.get(glyphOf.get(c)!)!]),
+    ...extras.map((glyph, index): [number, number] => [glyph.codepoint, keep.length + index]),
+  ].sort((a, b) => a[0] - b[0]);
   const groups: [start: number, end: number, glyph: number][] = [];
-  for (const c of wanted) {
-    const g = newId.get(glyphOf.get(c)!)!;
+  for (const [c, g] of entries) {
     const last = groups.at(-1);
     if (last && c === last[1] + 1 && g === last[2] + (c - last[0])) last[1] = c;
     else groups.push([c, c, g]);
@@ -261,8 +290,12 @@ export function cutFont(src: Buffer, codepoints: readonly number[]): Buffer {
 
   head.writeUInt32BE(0, 8);
   head.writeInt16BE(1, 50);
-  maxp.writeUInt16BE(keep.length, 4);
-  hhea.writeUInt16BE(keep.length, 34);
+  maxp.writeUInt16BE(total, 4);
+  for (const glyph of extras) {
+    if (glyph.points > maxp.readUInt16BE(6)) maxp.writeUInt16BE(glyph.points, 6);
+    if (glyph.contours > maxp.readUInt16BE(8)) maxp.writeUInt16BE(glyph.contours, 8);
+  }
+  hhea.writeUInt16BE(total, 34);
 
   const tables: [tag: string, data: Buffer][] = [
     ['OS/2', table('OS/2')],
@@ -303,11 +336,16 @@ export function cutFont(src: Buffer, codepoints: readonly number[]): Buffer {
 }
 
 if (isMain(import.meta.url)) {
-  const all = JSON.parse(readFileSync(SRC_MAP, 'utf8')) as Record<string, number>;
+  const mdi = JSON.parse(readFileSync(SRC_MAP, 'utf8')) as Record<string, number>;
+  const symbols = symbolCodepoints();
+  const clashes = Object.keys(symbols).filter((name) => mdi[name] !== undefined);
+  if (clashes.length)
+    throw new Error(`Material Design Icons와 이름이 겹치는 심볼: ${clashes.join(', ')}`);
+  const all = { ...mdi, ...symbols };
   const used = usedIconNames();
   const unknown = [...used].filter(([name]) => all[name] === undefined);
   if (unknown.length > 0) {
-    console.error('Material Design Icons에 없는 아이콘 이름:');
+    console.error('정의되지 않은 아이콘 이름:');
     for (const [name, where] of unknown) console.error(`  '${name}' — ${where}`);
     process.exit(1);
   }
@@ -319,11 +357,19 @@ if (isMain(import.meta.url)) {
   const names = [...used.keys()].sort();
   const map = Object.fromEntries(names.map((n) => [n, all[n]!]));
   mkdirSync(dirname(OUT_TTF), { recursive: true });
-  writeFileSync(OUT_TTF, cutFont(readFileSync(SRC_TTF), Object.values(map)));
+  const custom = names.filter((name) => symbols[name] !== undefined);
+  writeFileSync(
+    OUT_TTF,
+    cutFont(
+      readFileSync(SRC_TTF),
+      names.filter((name) => symbols[name] === undefined).map((name) => map[name]!),
+      custom.map((name) => ({ codepoint: symbols[name]!, ...encodeSymbol(name) })),
+    ),
+  );
   writeFileSync(OUT_MAP, `${JSON.stringify(map, null, 2)}\n`);
 
   const kb = (n: number) => `${(n / 1024).toFixed(1)}KB`;
-  console.log(`아이콘 ${names.length}개`);
+  console.log(`아이콘 ${names.length}개(자체 심볼 ${custom.length}개)`);
   console.log(
     `글꼴 ${kb(statSync(SRC_TTF).size)} → ${kb(statSync(OUT_TTF).size)} · 이름표 ${kb(statSync(SRC_MAP).size)} → ${kb(statSync(OUT_MAP).size)}`,
   );

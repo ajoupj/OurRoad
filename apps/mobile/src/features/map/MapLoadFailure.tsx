@@ -50,7 +50,14 @@ export function MapLoadFailure({
 
   return (
     <View
-      style={[styles.root, failedBox(style), { paddingTop: space['5'] + overlayInsetTop }]}
+      style={[
+        styles.root,
+        failedBox(style),
+        {
+          paddingTop: space['5'] + overlayInsetTop,
+          paddingBottom: space['5'] + overlayInsetBottom,
+        },
+      ]}
       testID="map-failed"
     >
       <AppText variant="headline" accessibilityRole="header" accessibilityLiveRegion="polite">

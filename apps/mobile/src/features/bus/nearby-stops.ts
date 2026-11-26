@@ -1,7 +1,6 @@
 import { correctedBusStopPosition, localFrame } from '@modu/nav-core';
 import { nearbyJinjuStops } from '@modu/nav-core/transit';
 import { api, ApiError, type ApiClient } from '../../api/client.ts';
-import { usesDirectNativeApi } from '../../api/runtime.ts';
 import {
   BUS_STOP_RADIUS_M,
   isBoardingStop,
@@ -22,10 +21,8 @@ export function fetchNearbyBusBoard(
 ): Promise<NearbyBusBoard> {
   const allowOffline = client === api;
   const local = (): NearbyBusBoard => {
-    if (usesDirectNativeApi) {
-      const jinju = nearbyJinjuStops(center.lat, center.lng, BUS_STOP_RADIUS_M);
-      if (jinju.length > 0) return { items: jinju, offline: true };
-    }
+    const jinju = nearbyJinjuStops(center.lat, center.lng, BUS_STOP_RADIUS_M);
+    if (jinju.length > 0) return { items: jinju, offline: true };
     const stops = nearbyStoredBusStops(center);
     if (stops.length > 0) return { items: stops, offline: true };
     const { items } = nearbyOfflineFacilities({

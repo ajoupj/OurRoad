@@ -1,10 +1,8 @@
 import {
   LegacyTransitPlansResponse,
   LegacyWalkRoute,
-  LegacyWalkRouteResponse,
   TransitPlansResponse,
   WalkRoute,
-  WalkRouteResponse,
   type PreferenceKey,
   type RouteLevel,
   type ValidationIssue,
@@ -12,7 +10,6 @@ import {
 import { z } from 'zod';
 import { ApiError, type ApiClient } from '../../api/client.ts';
 
-const LEGACY_ROUTE_LEVEL: RouteLevel = 'ADVANCED';
 const LEGACY_PREFERENCES = new Set<PreferenceKey>([
   'HEAT_REFERENCE',
   'PREFER_GREEN',
@@ -32,19 +29,6 @@ function adaptLegacyWalkRoute(route: LegacyWalkRoute): WalkRoute {
 export const CompatibleWalkRoute = z.union([
   WalkRoute,
   LegacyWalkRoute.transform(adaptLegacyWalkRoute),
-]);
-
-export const CompatibleWalkRouteResponse = z.union([
-  WalkRouteResponse,
-  LegacyWalkRouteResponse.transform((response) => ({
-    ...response,
-    requested_level: LEGACY_ROUTE_LEVEL,
-    level: LEGACY_ROUTE_LEVEL,
-    fallback: [],
-    conditions_relaxed: false,
-    handoff: null,
-    routes: response.routes.map(adaptLegacyWalkRoute),
-  })),
 ]);
 
 export const CompatibleTransitPlansResponse = z.union([

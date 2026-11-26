@@ -1,38 +1,54 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
-import { parseEnv } from 'node:util';
-import { createPool } from '../../../packages/db/src/client.ts';
+import { resolve } from 'node:path';
+import { createSecureContext } from 'node:tls';
+import { createPool, tlsOptions } from '../../../packages/db/src/client.ts';
 import { getMigrationStatus } from '../../../packages/db/src/migrations.ts';
-import { ROOT } from '../shared/workspace.mjs';
+import { ROOT, loadDotEnv } from '../shared/workspace.mjs';
 
-const envArg = process.argv.slice(2).find((a) => !a.startsWith('-'));
-if (!envArg) {
-  console.error('사용법: pnpm run db:remote-setup -- .env.test');
+const args = process.argv.slice(2).filter((arg) => arg !== '--');
+if (args.length === 1 && (args[0] === '-h' || args[0] === '--help')) {
+  console.log('pnpm run db:remote-setup');
+  console.log('루트 .env의 REMOTE_DATABASE_URL과 REMOTE_DATABASE_SSL_CA를 사용합니다.');
+  process.exit(0);
+}
+if (args.length > 0) {
+  console.error('pnpm run db:remote-setup');
   process.exit(2);
 }
-const envFile = isAbsolute(envArg) ? envArg : join(ROOT, envArg);
-if (!existsSync(envFile)) {
-  console.error(`없는 파일: ${envArg}`);
-  process.exit(2);
-}
-const env = parseEnv(readFileSync(envFile, 'utf8'));
-const url = env.DATABASE_URL;
-const caSetting = env.DATABASE_SSL_CA;
-if (!url?.startsWith('postgres') || !caSetting) {
-  console.error(`${envArg}: DATABASE_URL(postgresql://…)과 DATABASE_SSL_CA가 필요합니다.`);
-  process.exit(2);
-}
-const ca =
-  caSetting.includes('BEGIN CERTIFICATE') || isAbsolute(caSetting)
-    ? caSetting
-    : join(ROOT, caSetting);
 
+const env = loadDotEnv();
+const url = env?.REMOTE_DATABASE_URL?.trim() ?? '';
+const database = URL.parse(url);
+const caSetting = env?.REMOTE_DATABASE_SSL_CA?.trim() ?? '';
+if (
+  !database?.hostname ||
+  !['postgres:', 'postgresql:'].includes(database.protocol) ||
+  !caSetting
+) {
+  console.error('루트 .env에 올바른 REMOTE_DATABASE_URL과 REMOTE_DATABASE_SSL_CA가 필요합니다.');
+  process.exit(2);
+}
+
+let ca: string;
+try {
+  const tls = tlsOptions(
+    caSetting.includes('-----BEGIN CERTIFICATE-----') ? caSetting : resolve(ROOT, caSetting),
+  );
+  if (!tls) throw new Error('TLS CA is required');
+  createSecureContext(tls);
+  ca = tls.ca;
+} catch {
+  console.error('루트 .env의 REMOTE_DATABASE_SSL_CA 인증서를 읽을 수 없습니다.');
+  process.exit(2);
+}
+
+const schema = process.env.PGBOSS_SCHEMA || env?.PGBOSS_SCHEMA || 'pgboss';
 const childEnv = {
   ...process.env,
   DATABASE_URL: url,
   DATABASE_MIGRATE_URL: url,
   DATABASE_SSL_CA: ca,
+  PGBOSS_SCHEMA: schema,
 };
 
 function step(title: string, args: string[]): void {
@@ -49,7 +65,7 @@ function step(title: string, args: string[]): void {
   }
 }
 
-console.log(`원격 DB 준비: ${envArg} (호스트 ${new URL(url).hostname}, 인증서 검증 TLS)`);
+console.log(`원격 DB 준비 (${database.hostname}, 인증서 검증 TLS)`);
 step('마이그레이션', ['-F', '@modu/db', 'db:migrate']);
 step('pg-boss 스키마', ['-F', '@modu/api', 'db:boss']);
 
@@ -68,7 +84,6 @@ try {
   for (const r of ext.rows) console.log(`확장 ${r.extname} ${r.extversion}`);
   const m = await getMigrationStatus(pool);
   console.log(`마이그레이션 ${m.applied}/${m.expected} 최신=${m.upToDate} (${m.latestTag ?? '-'})`);
-  const schema = process.env.PGBOSS_SCHEMA ?? 'pgboss';
   const q = await pool.query<{ ok: boolean }>('select to_regclass($1) is not null as ok', [
     `${schema}.job`,
   ]);

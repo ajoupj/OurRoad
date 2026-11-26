@@ -1,6 +1,7 @@
 import { STATION_NEARBY_RADIUS, type StationGuide } from '@modu/contracts';
 import type { LatLng } from '@modu/ui/map';
 import catalog from '../../../assets/offline/suwon-subway-stations.json';
+import { usesDirectNativeApi } from '../../api/runtime.ts';
 import { subwayLines } from '../bus/subway-network.ts';
 import { distanceM } from '../map/geo.ts';
 import { isOffline } from '../offline/fallback.ts';
@@ -90,7 +91,7 @@ export async function searchSubwayStations(
   center: LatLng,
   signal?: AbortSignal,
 ): Promise<SubwayStation[]> {
-  if (await isOffline()) return searchOfflineSubwayStations(query, center);
+  if (usesDirectNativeApi || (await isOffline())) return searchOfflineSubwayStations(query, center);
   const nearby = await fetchNearbyStations(center, undefined, {
     radiusM: STATION_NEARBY_RADIUS.max,
     signal,

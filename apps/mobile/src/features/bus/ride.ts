@@ -147,7 +147,14 @@ export function startRideSession(
     } else {
       tracking = r.mode;
       if (stopped) void r.stop();
-      else stopTracking = r.stop;
+      else {
+        stopTracking = r.stop;
+        void r.backgroundReady?.then((background) => {
+          if (stopped || !background) return;
+          tracking = 'background';
+          onView(view());
+        });
+      }
     }
     if (!stopped) onView(view());
   });

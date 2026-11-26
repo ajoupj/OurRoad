@@ -6,11 +6,57 @@ export interface LatLng {
   lng: number;
 }
 
+export const MAP_ROUTE_PROFILE_TONES = {
+  DEFAULT: 'route.profile-default',
+  MOBILITY: 'brand.route',
+  SAFETY: 'route.profile-safety',
+  COMFORT: 'route.profile-comfort',
+  REST: 'route.profile-rest',
+} as const;
+
+export type MapRouteProfile = keyof typeof MAP_ROUTE_PROFILE_TONES;
+
+export function mapRouteProfileColor(profile: MapRouteProfile, mode?: ColorMode): string {
+  return colorAt(MAP_ROUTE_PROFILE_TONES[profile], mode);
+}
+
+const ROUTE_CANDIDATE_TONES = [
+  'brand.route',
+  'route.profile-safety',
+  'brand.teal',
+  'route.profile-rest',
+  'route.profile-default',
+] as const;
+
+export const mapRouteCandidateTone = (rank: number) =>
+  ROUTE_CANDIDATE_TONES[rank - 1] ?? ROUTE_CANDIDATE_TONES[0];
+
+export const MAP_ROUTE_CONDITION_TONES = {
+  GREEN: 'route.condition-green',
+  SHADE: 'route.condition-shade',
+  CROSSING: 'route.condition-crossing',
+} as const;
+
+export type MapRouteConditionKind = keyof typeof MAP_ROUTE_CONDITION_TONES;
+
+export function mapRouteConditionColor(kind: MapRouteConditionKind, mode?: ColorMode): string {
+  return colorAt(MAP_ROUTE_CONDITION_TONES[kind], mode);
+}
+
 export interface MapRouteLine {
   id: string;
   path: LatLng[];
   selected: boolean;
+  profile?: MapRouteProfile;
+  candidateRank?: number;
   label?: string;
+  labelAt?: LatLng;
+}
+
+export interface MapRouteConditionLine {
+  id: string;
+  path: LatLng[];
+  kind: MapRouteConditionKind;
 }
 
 export interface MapHotLine {
@@ -21,6 +67,8 @@ export interface MapHotLine {
 export interface MapUnverifiedLine {
   id: string;
   path: LatLng[];
+  profile?: MapRouteProfile;
+  candidateRank?: number;
 }
 
 export type MapHazardKind =
@@ -43,7 +91,8 @@ export interface MapMarker {
   label: string;
   muted?: boolean;
   interactive?: boolean;
-  liveBus?: { color?: string | null };
+  routeFeature?: Exclude<MapRouteConditionKind, 'CROSSING'>;
+  liveBus?: { color?: string | null; routeNumber?: string; estimated?: boolean };
 }
 
 export type VulnLevel = 'VERY_HIGH' | 'HIGH' | 'CAUTION' | 'GOOD' | 'NO_DATA';
@@ -81,6 +130,7 @@ export interface MapScene {
   routes: MapRouteLine[];
   blocked: MapBlockedLine[];
   markers: MapMarker[];
+  routeConditions?: MapRouteConditionLine[];
   unverified?: MapUnverifiedLine[];
   hot?: MapHotLine[];
   segments?: MapSegmentLine[];
@@ -104,8 +154,12 @@ export interface LineStyle {
 }
 
 export interface MapStyle {
+  routeFeatureGlyphs?: { tree: string; shadeGround: string; stairs: string };
   route: LineStyle;
   alternative: LineStyle;
+  routeProfileColors?: Record<MapRouteProfile, string>;
+  routeCandidateColors?: readonly string[];
+  routeConditions: Record<MapRouteConditionKind, LineStyle>;
   blocked: LineStyle;
   unverified: LineStyle;
   hot: LineStyle;
@@ -164,6 +218,43 @@ export function mapStyle(opts: { textScale?: TextScaleName; mode?: ColorMode } =
   const casing = color.route.casing;
   const mode = opts.mode ?? colorMode();
   return {
+    routeFeatureGlyphs: {
+      // Shared 24-unit glyphs match the walking condition controls on the route sheet.
+      tree: 'M12 20.5 V15 M9.3 15.6 C7.8 16 6.4 15.4 5.8 14.1 C2.4 13.4 2.3 8.5 5.6 7.5 C6.2 7.2 6.9 7.2 7.6 7.3 C8 2.1 15.5 1.4 16.5 7.2 C20.9 6.5 23 12.6 18.1 14.1 C17.4 16.3 14.6 17 12 15.1 C11 15.9 10.2 16 9.3 15.6 Z',
+      shadeGround: 'M3.2 20.1 a8.8 2.3 0 1 0 17.6 0 a8.8 2.3 0 1 0 -17.6 0 Z',
+      stairs: 'M3 19 H7.5 V14.5 H12 V10 H16.5 V5.5 H21',
+    },
+    routeProfileColors: {
+      DEFAULT: mapRouteProfileColor('DEFAULT', mode),
+      MOBILITY: mapRouteProfileColor('MOBILITY', mode),
+      SAFETY: mapRouteProfileColor('SAFETY', mode),
+      COMFORT: mapRouteProfileColor('COMFORT', mode),
+      REST: mapRouteProfileColor('REST', mode),
+    },
+    routeCandidateColors: ROUTE_CANDIDATE_TONES.map((tone) => colorAt(tone, mode)),
+    routeConditions: {
+      GREEN: {
+        color: mapRouteConditionColor('GREEN', mode),
+        weight: mapLine.condition.greenStroke,
+        casingColor: casing,
+        casingWeight: 0,
+        dash: 'solid',
+      },
+      SHADE: {
+        color: mapRouteConditionColor('SHADE', mode),
+        weight: mapLine.condition.shadeStroke,
+        casingColor: casing,
+        casingWeight: 0,
+        dash: 'shortdash',
+      },
+      CROSSING: {
+        color: mapRouteConditionColor('CROSSING', mode),
+        weight: mapLine.condition.crossingStroke,
+        casingColor: casing,
+        casingWeight: mapLine.condition.crossingCasing,
+        dash: 'shortdot',
+      },
+    },
     route: {
       color: colorAt('route.verified', mode),
       weight: mapLine.verified.stroke,

@@ -1,3 +1,4 @@
+import type { WalkRouteStructureKind } from '@modu/contracts';
 import { containsPolygon } from '@modu/nav-core';
 
 const MAGIC = 'ORWALK01';
@@ -13,6 +14,8 @@ const MAX_BURDEN_COST_INCREASE = 0.2;
 const ENV_MAGIC = 'ORWENV01';
 const ENV_HEADER_BYTES = 44;
 const ENV_EDGE_BYTES = 3;
+const TERRAIN_MAGIC = 'ORWTRN01';
+const TERRAIN_HEADER_BYTES = 44;
 
 type Point = [lng: number, lat: number];
 type Ring = Point[];
@@ -78,6 +81,8 @@ export class OfflineWalkingGraph {
     private readonly area: Polygon[],
     private readonly burden?: DataView,
     private readonly environment?: DataView,
+    private readonly terrain?: DataView,
+    readonly edgeStructures?: ReadonlyMap<number, WalkRouteStructureKind>,
   ) {
     this.#edgeStart = HEADER_BYTES + nodeCount * NODE_BYTES;
     this.#head = new Int32Array(nodeCount).fill(-1);
@@ -167,6 +172,11 @@ export class OfflineWalkingGraph {
     return value === -32_768 ? null : value / 100;
   }
 
+  edgeTerrainSlopePct(edge: number): number | null {
+    const value = this.terrain?.getUint8(TERRAIN_HEADER_BYTES + edge);
+    return value === undefined || value > 100 ? null : value;
+  }
+
   edgeWidthM(edge: number): number | null {
     const value = this.view.getUint16(this.#edgeStart + edge * EDGE_BYTES + 12, true);
     return value === 65_535 ? null : value / 100;
@@ -190,6 +200,38 @@ export class OfflineWalkingGraph {
 interface AlignedAsset {
   bytes: Uint8Array;
   graphSha256: string;
+}
+
+export interface WalkingStructureData {
+  graphSha256: string;
+  bridgeEdges: readonly number[];
+  overpassEdges: readonly number[];
+  tunnelEdges: readonly number[];
+}
+
+interface AlignedStructures {
+  data: WalkingStructureData;
+  graphSha256: string;
+}
+
+function decodeStructures(asset: AlignedStructures | undefined, edgeCount: number) {
+  if (!asset || asset.data.graphSha256 !== asset.graphSha256) return undefined;
+  const groups = [
+    ['FOOTBRIDGE', asset.data.bridgeEdges],
+    ['ROAD_OVERPASS', asset.data.overpassEdges],
+    ['PEDESTRIAN_TUNNEL', asset.data.tunnelEdges],
+  ] as const;
+  const structures = new Map<number, WalkRouteStructureKind>();
+  for (const [kind, edges] of groups) {
+    if (!Array.isArray(edges)) return undefined;
+    for (const edge of edges) {
+      if (!Number.isInteger(edge) || edge < 0 || edge >= edgeCount || structures.has(edge)) {
+        return undefined;
+      }
+      structures.set(edge, kind);
+    }
+  }
+  return structures.size ? structures : undefined;
 }
 
 function readAlignedHeader(
@@ -236,6 +278,8 @@ export function decodeWalkingPack(
   bytes: Uint8Array,
   burden?: AlignedAsset,
   environment?: AlignedAsset,
+  terrain?: AlignedAsset,
+  structures?: AlignedStructures,
 ): OfflineWalkingGraph {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < HEADER_BYTES || String.fromCharCode(...bytes.subarray(0, 8)) !== MAGIC) {
@@ -255,6 +299,8 @@ export function decodeWalkingPack(
     areaPolygons(bytes.subarray(areaStart)),
     decodeBurden(burden, edgeCount),
     decodeEnvironment(environment, edgeCount),
+    readAlignedHeader(terrain, edgeCount, TERRAIN_MAGIC, TERRAIN_HEADER_BYTES, 1),
+    decodeStructures(structures, edgeCount),
   );
 }
 

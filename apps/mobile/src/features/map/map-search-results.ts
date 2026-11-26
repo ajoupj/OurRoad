@@ -1,5 +1,6 @@
 import { FACILITY_NEARBY_RADIUS, type FacilityInterest, type StationGuide } from '@modu/contracts';
 import { t } from '@modu/copy';
+import { isJinjuPoint, jinjuOverpasses } from '@modu/nav-core';
 import type { LatLng } from '@modu/ui/map';
 import { api } from '../../api/client.ts';
 import { fetchNearbyBusBoard } from '../bus/nearby-stops.ts';
@@ -9,7 +10,7 @@ import { busStopQuery, searchStoredBusStops, type NearbyBusStop } from '../offli
 import { searchPlaces } from '../search/places.ts';
 import { searchSubwayStations } from '../stations/subway.ts';
 import { fetchNearbyFacilities } from './api.ts';
-import { distanceText } from './geo.ts';
+import { distanceM, distanceText } from './geo.ts';
 
 export interface MapSearchResult extends LatLng {
   id: string;
@@ -20,6 +21,7 @@ export interface MapSearchResult extends LatLng {
   interest?: FacilityInterest;
   stationGuide?: StationGuide;
   stopCode?: string;
+  directionsUnavailable?: true;
 }
 
 export type StopSearchLandmark = LatLng & { name: string };
@@ -29,7 +31,7 @@ export const MAP_FACILITY_INTERESTS = [
   'TOILET',
   'DISABILITY_FACILITY',
 ] as const satisfies readonly FacilityInterest[];
-export type MapFacilityFilter = 'ALL' | (typeof MAP_FACILITY_INTERESTS)[number];
+export type MapFacilityFilter = 'ALL' | 'OVERPASS' | (typeof MAP_FACILITY_INTERESTS)[number];
 
 const RESULT_LIMIT = 12;
 
@@ -135,6 +137,27 @@ export async function searchMapDiscover(
   filter: MapFacilityFilter,
   signal: AbortSignal,
 ): Promise<MapSearchResult[]> {
+  if (filter === 'OVERPASS') {
+    if (!isJinjuPoint(center)) return [];
+    return jinjuOverpasses
+      .map((place) => ({ place, metres: distanceM(center, place) }))
+      .sort((a, b) => a.metres - b.metres)
+      .map(({ place, metres }) => ({
+        id: place.facility_id,
+        name: place.name,
+        lat: place.lat,
+        lng: place.lng,
+        ...(place.notice ? { directionsUnavailable: true as const } : {}),
+        detail: [
+          resultDistance(metres),
+          place.access_info.ramp === 'PRESENT' && t('fac.overpass.recorded_ramp'),
+          place.notice === 'REMOVAL_ANNOUNCED' && t('fac.overpass.removal_announced'),
+          t('fac.source.jinju_overpass'),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      }));
+  }
   const interests = filter === 'ALL' ? [...MAP_FACILITY_INTERESTS] : [filter];
   async function searchWithin(radius: number): Promise<MapSearchResult[]> {
     const nearby = await fetchNearbyFacilities(

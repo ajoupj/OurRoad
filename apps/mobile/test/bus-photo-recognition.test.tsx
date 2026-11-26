@@ -1,18 +1,19 @@
 import { t } from '@modu/copy';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type * as ReactModule from 'react';
-import type { EffectCallback, PropsWithChildren, Ref } from 'react';
+import type { EffectCallback, PropsWithChildren } from 'react';
 import { Platform, type View as NativeView } from 'react-native';
 import BusNumberRecognition from '../app/bus/recognize.tsx';
-import type { BusReaderHostProps } from '../src/features/device/bus-photo-reader.tsx';
+import { BusNumberCamera } from '../src/features/device/BusNumberCamera.tsx';
+import { defaultSettings, settingsStore } from '../src/features/settings/index.ts';
+import { secureStore, STORAGE_KEYS } from '../src/platform/storage.ts';
 
-const PHOTO_URI = 'file:///cache/storefront.jpg';
-const mockTakePicture = jest.fn(async () => ({ uri: PHOTO_URI }));
-const mockReadText = jest.fn(async () => ['24']);
 const mockSay = jest.fn();
-const mockDeleteCapture = jest.fn();
-let mockOnReader: BusReaderHostProps['onReader'] | undefined;
+const mockCancelInfo = jest.fn();
+const mockPreviewVoice = jest.fn();
 let mockBlur: (() => void) | undefined;
+let mockLiveFrame: ((event: { nativeEvent: { json: string } }) => void) | undefined;
+let mockHasLiveCamera = false;
 
 jest.mock('expo-camera', () => {
   const react = jest.requireActual<typeof ReactModule>('react');
@@ -22,29 +23,12 @@ jest.mock('expo-camera', () => {
   const checkPermission = async () => permission;
   return {
     useCameraPermissions: () => [permission, requestPermission, checkPermission],
-    CameraView({
-      ref,
-      onCameraReady,
-      testID,
-    }: {
-      ref: Ref<{ takePictureAsync: typeof mockTakePicture }>;
-      onCameraReady(): void;
-      testID: string;
-    }) {
-      react.useImperativeHandle(ref, () => ({ takePictureAsync: mockTakePicture }), []);
+    CameraView({ onCameraReady, testID }: { onCameraReady(): void; testID: string }) {
       react.useEffect(() => onCameraReady(), [onCameraReady]);
       return <View testID={testID} />;
     },
   };
 });
-
-jest.mock('expo-file-system', () => ({
-  File: class {
-    delete() {
-      mockDeleteCapture();
-    }
-  },
-}));
 
 jest.mock('expo-router', () => ({
   useFocusEffect(effect: EffectCallback) {
@@ -67,31 +51,62 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('../src/features/device/bus-photo-reader', () => ({
-  getBusPhotoReader: () => ({ detectsBusRegion: false, read: mockReadText }),
-  BusReaderHost({ onReader }: BusReaderHostProps) {
-    const { useEffect } = jest.requireActual<typeof ReactModule>('react');
-    useEffect(() => {
-      mockOnReader = onReader;
-      return () => {
-        mockOnReader = undefined;
-      };
-    }, [onReader]);
-    return null;
-  },
+  BusReaderHost: null,
+  getBusPhotoReader: () => null,
 }));
-jest.mock('../src/features/vision/live-bus-camera.ts', () => ({
-  getLiveBusCameraView: () => null,
-}));
+jest.mock('../src/features/vision/live-bus-camera.ts', () => {
+  const react = jest.requireActual<typeof ReactModule>('react');
+  const { View } = jest.requireActual<{ View: typeof NativeView }>('react-native');
+  function LiveCamera({
+    onCameraReady,
+    onBusResult,
+    testID,
+  }: {
+    onCameraReady: () => void;
+    onBusResult: NonNullable<typeof mockLiveFrame>;
+    testID: string;
+  }) {
+    react.useEffect(() => onCameraReady(), [onCameraReady]);
+    mockLiveFrame = onBusResult;
+    return <View testID={testID} />;
+  }
+  return { getLiveBusCameraView: () => (mockHasLiveCamera ? LiveCamera : null) };
+});
 jest.mock('../src/guidance-output/index.ts', () => ({
-  guidanceOutput: { say: (...args: unknown[]) => mockSay(...args), cancelInfo: jest.fn() },
+  guidanceOutput: {
+    say: (...args: unknown[]) => mockSay(...args),
+    cancelInfo: (...args: string[]) => mockCancelInfo(...args),
+    previewVoice: (...args: unknown[]) => mockPreviewVoice(...args),
+  },
+  isScreenReaderOn: () => false,
 }));
-jest.mock('../src/platform/a11y.ts', () => ({ announce: jest.fn() }));
+jest.mock('../src/platform/a11y.ts', () => ({
+  announce: jest.fn(),
+  useScreenReaderEnabled: () => false,
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({}));
+jest.mock('../src/features/settings/DisplayForm.tsx', () => ({ DisplayForm: () => null }));
+jest.mock('../src/platform/secure-kv.ts', () => ({
+  secureKv: { get: jest.fn(), set: jest.fn(), remove: jest.fn() },
+}));
 jest.mock('../src/ui/BackButton.tsx', () => ({ BackButton: () => null }));
 jest.mock('../src/ui/Icon.tsx', () => ({ Icon: () => null }));
 
-beforeEach(() => {
+const storage = jest.mocked(secureStore);
+const values = new Map<string, string>();
+
+beforeEach(async () => {
   expect(Platform.OS).toBe('ios');
   jest.clearAllMocks();
+  mockHasLiveCamera = false;
+  mockLiveFrame = undefined;
+  values.clear();
+  values.set(STORAGE_KEYS.settings, JSON.stringify(defaultSettings(true, '2026-11-25')));
+  storage.get.mockImplementation(async (key) => values.get(key) ?? null);
+  storage.set.mockImplementation(async (key, value) => {
+    values.set(key, value);
+  });
+  await settingsStore.hydrate();
 });
 
 async function openCamera() {
@@ -99,79 +114,145 @@ async function openCamera() {
   await fireEvent.press(screen.getByTestId('bus-camera-start'));
 }
 
-test('shows the photo and reports no confirmed number when the reader only detects text', async () => {
+test('opens and closes a preview with no shutter and reports when live reading is unavailable', async () => {
   await openCamera();
-  await fireEvent.press(screen.getByTestId('bus-camera-capture'));
-
-  expect(screen.getByTestId('bus-camera-photo')).toBeTruthy();
-  expect(screen.getByText(t('bus.recognize.no_number'))).toBeTruthy();
-  expect(mockReadText).not.toHaveBeenCalled();
-  expect(mockSay).toHaveBeenLastCalledWith(expect.any(String), {
-    screen: t('bus.recognize.no_number'),
-    speech: t('bus.recognize.no_number'),
-  });
+  expect(screen.getByTestId('bus-camera-preview')).toBeTruthy();
+  expect(screen.getByText(t('bus.recognize.unavailable'))).toBeTruthy();
+  expect(screen.queryByTestId('bus-camera-capture')).toBeNull();
+  expect(screen.queryByTestId('bus-camera-auto-read')).toBeNull();
+  await fireEvent.press(screen.getByTestId('bus-camera-stop'));
+  expect(screen.queryByTestId('bus-camera-preview')).toBeNull();
+  expect(screen.getByTestId('bus-camera-start')).toBeTruthy();
 });
 
-test('retries a retained photo when the region reader becomes ready', async () => {
+function liveFrame(route: string) {
+  return {
+    nativeEvent: {
+      json: JSON.stringify({
+        width: 10,
+        height: 10,
+        detections: [{ box: [1, 1, 8, 8], score: 1, route, textConfidence: 1 }],
+      }),
+    },
+  };
+}
+
+const update = (route: string) =>
+  fireEvent(screen.getByTestId('bus-camera-preview'), 'busResult', liveFrame(route));
+
+test('ignores late live frames when the screen loses focus', async () => {
+  mockHasLiveCamera = true;
   await openCamera();
-  await fireEvent.press(screen.getByTestId('bus-camera-capture'));
-  const read = jest.fn(async () => ['12-1']);
-  await act(() => mockOnReader?.({ detectsBusRegion: true, read }));
-  await fireEvent.press(screen.getByTestId('bus-camera-retry'));
-
-  const message = t('bus.recognize.result', { routes: '12-1번' });
-  expect(screen.getByTestId('bus-camera-photo')).toBeTruthy();
-  expect(screen.getByText(message)).toBeTruthy();
-  expect(read).toHaveBeenCalledWith(PHOTO_URI);
-  expect(mockSay).toHaveBeenLastCalledWith(expect.any(String), {
-    screen: message,
-    speech: message,
-  });
-});
-
-test('uses the region reader if it becomes ready before the shutter returns', async () => {
-  let finishCapture: (photo: { uri: string }) => void = () => {};
-  const capture = new Promise<{ uri: string }>((resolve) => {
-    finishCapture = resolve;
-  });
-  mockTakePicture.mockReturnValueOnce(capture);
-  await openCamera();
-  await fireEvent.press(screen.getByTestId('bus-camera-capture'));
-  expect(screen.queryByTestId('bus-camera-photo')).toBeNull();
-
-  const read = jest.fn(async () => ['12-1']);
-  await act(() => mockOnReader?.({ detectsBusRegion: true, read }));
-  await act(() => finishCapture({ uri: PHOTO_URI }));
-
-  const message = t('bus.recognize.result', { routes: '12-1번' });
-  expect(screen.getByTestId('bus-camera-photo')).toBeTruthy();
-  expect([read.mock.calls.length, mockSay.mock.lastCall?.[1]]).toEqual([
-    1,
-    { screen: message, speech: message },
-  ]);
-  expect(read).toHaveBeenCalledWith(PHOTO_URI);
-  expect(screen.getByText(message)).toBeTruthy();
-  expect(screen.queryByTestId('bus-camera-retry')).toBeNull();
-  expect(mockReadText).not.toHaveBeenCalled();
-});
-
-test('ignores a delayed region result when the screen loses focus', async () => {
-  await openCamera();
-  let resolveRead: (routes: string[]) => void = () => {};
-  const waiting = new Promise<string[]>((resolve) => {
-    resolveRead = resolve;
-  });
-  const read = jest.fn(() => waiting);
-  await act(() => mockOnReader?.({ detectsBusRegion: true, read }));
-  await fireEvent.press(screen.getByTestId('bus-camera-capture'));
-  expect(read).toHaveBeenCalledWith(PHOTO_URI);
-
+  await update('12');
+  const delayedFrame = mockLiveFrame;
   await act(() => mockBlur?.());
-  mockSay.mockClear();
-  await act(() => resolveRead(['12-1']));
-
-  expect(screen.queryByTestId('bus-camera-photo')).toBeNull();
-  expect(mockOnReader).toBeUndefined();
-  expect(mockDeleteCapture).toHaveBeenCalledTimes(1);
+  await act(() => delayedFrame?.(liveFrame('12')));
+  expect(screen.queryByTestId('bus-camera-preview')).toBeNull();
+  expect(screen.queryByTestId('bus-camera-result')).toBeNull();
   expect(mockSay).not.toHaveBeenCalled();
+});
+
+test('closes a broken native session and retries with the same camera control', async () => {
+  mockHasLiveCamera = true;
+  await openCamera();
+  await fireEvent(screen.getByTestId('bus-camera-preview'), 'busResult', {
+    nativeEvent: { json: 'invalid' },
+  });
+  expect(screen.getByText(t('bus.recognize.live_error'))).toBeTruthy();
+  expect(screen.queryByTestId('bus-camera-preview')).toBeNull();
+  await fireEvent.press(screen.getByTestId('bus-camera-start'));
+  expect(screen.getByTestId('bus-camera-preview')).toBeTruthy();
+  expect(screen.queryByTestId('bus-camera-photo-fallback')).toBeNull();
+});
+
+test('closes live recognition when native frames stop after a confirmed route', async () => {
+  jest.useFakeTimers();
+  try {
+    mockHasLiveCamera = true;
+    await openCamera();
+    await update('12');
+    await update('12');
+    expect(screen.getByTestId('bus-camera-result')).toBeTruthy();
+
+    await act(() => jest.advanceTimersByTimeAsync(24_000));
+    await fireEvent(screen.getByTestId('bus-camera-preview'), 'busResult', {
+      nativeEvent: { json: JSON.stringify({ width: 10, height: 10, detections: [] }) },
+    });
+    await act(() => jest.advanceTimersByTimeAsync(24_000));
+    expect(screen.getByTestId('bus-camera-preview')).toBeTruthy();
+
+    await update('12');
+    await update('12');
+    expect(screen.getByTestId('bus-camera-read-aloud')).toBeTruthy();
+    await act(() => jest.advanceTimersByTimeAsync(25_000));
+
+    expect(screen.queryByTestId('bus-camera-preview')).toBeNull();
+    expect(screen.queryByTestId('bus-camera-result')).toBeNull();
+    expect(screen.queryByTestId('bus-camera-read-aloud')).toBeNull();
+    expect(screen.getByText(t('bus.recognize.live_error'))).toBeTruthy();
+    expect(mockCancelInfo).toHaveBeenCalledWith(expect.stringMatching(/^bus-live:.*:12$/));
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('allows turning on bus speech independently of general guidance speech', async () => {
+  values.set(STORAGE_KEYS.settings, JSON.stringify(defaultSettings(false, '2026-11-25')));
+  await settingsStore.hydrate();
+  mockHasLiveCamera = true;
+  await openCamera();
+  await fireEvent.press(screen.getByTestId('bus-camera-auto-read'));
+  await update('12-1');
+  await update('12-1');
+
+  const message = t('bus.recognize.result', { routes: '12-1번' });
+  expect(mockSay).toHaveBeenLastCalledWith(
+    expect.stringMatching(/^bus-live:/),
+    { screen: message, speech: '12-1' },
+    undefined,
+    { voice: true },
+  );
+  expect(settingsStore.getState().settings?.accessibility.voice).toBe(false);
+});
+
+test('continues live recognition without repeating a number or speaking while disabled', async () => {
+  mockHasLiveCamera = true;
+  await openCamera();
+  expect(screen.queryByTestId('bus-camera-capture')).toBeNull();
+  expect(screen.queryByTestId('bus-camera-photo-fallback')).toBeNull();
+
+  await update('12');
+  expect(mockSay).not.toHaveBeenCalled();
+  await update('12');
+  await update('12');
+  expect(mockSay).toHaveBeenCalledTimes(1);
+  expect(mockSay.mock.lastCall?.[1]).toMatchObject({ speech: '12' });
+  await fireEvent.press(screen.getByTestId('bus-camera-auto-read'));
+  expect(mockCancelInfo).toHaveBeenCalledWith(expect.stringMatching(/^bus-live:.*:12$/));
+
+  await update('24');
+  await update('24');
+  expect(mockSay).toHaveBeenCalledTimes(1);
+  const message = t('bus.recognize.result', { routes: '12번, 24번' });
+  expect(screen.getByText(message)).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('bus-camera-read-aloud'));
+  expect(mockPreviewVoice).toHaveBeenCalledWith({ screen: message, speech: '12, 24' });
+  await act(() => settingsStore.hydrate());
+  expect(settingsStore.getState().settings).toMatchObject({
+    accessibility: { voice: true },
+    bus_auto_read: false,
+  });
+});
+
+test('speaks only the matched route number when checking a bus to board', async () => {
+  mockHasLiveCamera = true;
+  await render(<BusNumberCamera routeNo="12-1" arrivalMin={1} onClose={jest.fn()} />);
+  const preview = screen.getByTestId('busnum-preview', { includeHiddenElements: true });
+  await fireEvent(preview, 'busResult', liveFrame('12-1'));
+  expect(mockPreviewVoice).not.toHaveBeenCalled();
+  await fireEvent(preview, 'busResult', liveFrame('12-1'));
+  expect(mockPreviewVoice).toHaveBeenCalledWith({
+    screen: t('busnum.match', { route: '12-1' }),
+    speech: '12-1',
+  });
 });

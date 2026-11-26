@@ -6,7 +6,6 @@ import {
 } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
 import { colorAt, radius, size, space } from '@modu/ui';
-import { DEFAULT_MAP_CENTER } from '@modu/ui/map';
 import { AppText, Button } from '@modu/ui/native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
@@ -32,17 +31,15 @@ import {
   type Point,
 } from '../../../src/features/map/geo.ts';
 import { useHere } from '../../../src/features/map/here.ts';
+import { locationAccuracy } from '../../../src/features/map/location-accuracy.ts';
 import { goToFavorite } from '../../../src/features/map/home.tsx';
 import { STORED_BUS_FETCH_DATE } from '../../../src/features/offline/bus-stops.ts';
 import { isJinjuTransitArea } from '../../../src/features/region/transit-area.ts';
 import { startReport } from '../../../src/features/report/start.ts';
 import { tripStore, useFavorites } from '../../../src/features/search/stores.ts';
 import { useSettings } from '../../../src/features/settings/index.ts';
-import { fetchNearbyStations, stationSession } from '../../../src/features/stations/stations.ts';
-import {
-  searchOfflineSubwayStations,
-  type SubwayStation,
-} from '../../../src/features/stations/subway.ts';
+import { stationSession } from '../../../src/features/stations/stations.ts';
+import { searchSubwayStations, type SubwayStation } from '../../../src/features/stations/subway.ts';
 import { routeLevelOf } from '../../../src/features/settings/schema.ts';
 import { BackButton } from '../../../src/ui/BackButton.tsx';
 import { Chip } from '../../../src/ui/Chip.tsx';
@@ -101,18 +98,15 @@ export default function NearbyList() {
   const wantStops = interests.includes('BUS_STOP') || filter === 'stops';
   const facInterests = interests.filter((i) => i !== 'BUS_STOP');
   const fix = here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
-  const point: Point | null = browsePoint ?? (fix ? { lat: fix.lat, lng: fix.lng } : null);
   const pointRevision = here.kind === 'locating' ? (here.previousAttempt ?? 0) : locateAttempt;
   const facilityLocationTooUncertain =
     !browsePoint &&
-    fix?.accuracyM !== undefined &&
-    fix.accuracyM !== null &&
-    fix.accuracyM > MAX_FACILITY_LOCATION_ERROR_M;
+    !!fix &&
+    (fix.accuracyM === null || fix.accuracyM > MAX_FACILITY_LOCATION_ERROR_M);
+  const point: Point | null = browsePoint ?? (fix && !facilityLocationTooUncertain ? fix : null);
+  const precision = locationAccuracy(fix);
   const pointKey = point ? `${point.lat.toFixed(5)},${point.lng.toFixed(5)}` : null;
   const subwayAvailable = !isJinjuTransitArea(point);
-  const stopsAtPoint = point !== null && !facilityLocationTooUncertain;
-  const stopsCenter = stopsAtPoint ? point : DEFAULT_MAP_CENTER;
-  const stopsAtCurrentLocation = stopsAtPoint && !browsePoint;
   const center = point
     ? { type: 'Point' as const, coordinates: [point.lng, point.lat] as [number, number] }
     : null;
@@ -122,8 +116,8 @@ export default function NearbyList() {
     fetchEnvMeta(),
   );
   const [stops, retryStops] = useLoad(
-    wantStops ? `stops:${stopsAtPoint ? pointKey : 'default-map'}` : null,
-    () => fetchNearbyBusBoard(stopsCenter),
+    wantStops && pointKey ? `stops:${pointKey}` : null,
+    () => fetchNearbyBusBoard(point!),
     pointRevision,
   );
   const [facilities, retryFacilities] = useLoad<FacilitiesNearbyResponse>(
@@ -150,11 +144,7 @@ export default function NearbyList() {
 
   const [stations] = useLoad<SubwayStation[]>(
     pointKey && !focusedInterest && subwayAvailable ? `stn:${pointKey}` : null,
-    async () => {
-      if (usesDirectNativeApi) return searchOfflineSubwayStations('', point!);
-      const { items } = await fetchNearbyStations(point!);
-      return items.map((guide) => ({ ...guide, id: guide.station_id, guide }));
-    },
+    () => searchSubwayStations('', point!),
     pointRevision,
   );
   const stationData = stations.kind === 'ready' ? stations.data : null;
@@ -235,10 +225,12 @@ export default function NearbyList() {
                 <AppText tone="ink.600">{t('map.location.locating')}</AppText>
               ) : here.kind === 'ok' ? (
                 <AppText
-                  accessibilityLabel={tSpeech('map.list.here', { m: here.accuracyM ?? 0 })}
+                  accessibilityLabel={
+                    precision?.speech ?? tSpeech('map.list.here', { m: here.accuracyM! })
+                  }
                   style={{ fontVariant: ['tabular-nums'] }}
                 >
-                  {t('map.list.here', { m: here.accuracyM ?? 0 })}
+                  {precision?.screen ?? t('map.list.here', { m: here.accuracyM! })}
                 </AppText>
               ) : (
                 <AppText tone="ink.600">{t(locationIssue)}</AppText>
@@ -343,12 +335,22 @@ export default function NearbyList() {
 
         {wantStops && shown('stops') ? (
           <Area title={t('map.list.stops')} testID="list-stops">
-            {!stopsAtCurrentLocation ? (
+            {browsePoint ? (
               <AppText variant="label" tone="ink.600">
                 {t('bus.home.map_center')}
               </AppText>
             ) : null}
-            {stops.kind === 'loading' ? (
+            {!point ? (
+              <AppText tone="ink.600">
+                {t(
+                  facilityLocationTooUncertain
+                    ? 'map.facilities.location_uncertain'
+                    : needLocation
+                      ? locationIssue
+                      : 'map.location.locating',
+                )}
+              </AppText>
+            ) : stops.kind === 'loading' ? (
               <AppText tone="ink.600">{t('map.list.loading')}</AppText>
             ) : stops.kind === 'failed' ? (
               <Retry text={t('map.list.failed')} onRetry={retryStops} />
@@ -358,8 +360,8 @@ export default function NearbyList() {
               stops.data.items.slice(0, MAX_STOPS).map((st) => {
                 const lines = servingRouteSummary(st.routeNumbers);
                 const distance = distanceText(st.distance_m);
-                const parts = stopsAtCurrentLocation
-                  ? rowParts(st.name, stopsCenter, { lat: st.lat, lng: st.lng }, st.distance_m)
+                const parts = !browsePoint
+                  ? rowParts(st.name, point, { lat: st.lat, lng: st.lng }, st.distance_m)
                   : { name: st.name, meta: distance, speech: `${st.name}, ${distance.speech}` };
                 return (
                   <Row
@@ -386,7 +388,7 @@ export default function NearbyList() {
           <Area title={t('map.list.facilities')} testID="list-facilities">
             {facilityLocationTooUncertain || facilityOutsideArea || (!point && needLocation) ? (
               <View style={{ gap: space['2'] }}>
-                {point ? (
+                {facilityLocationTooUncertain || point ? (
                   <AppText tone="ink.600">
                     {t(
                       facilityLocationTooUncertain
@@ -402,7 +404,7 @@ export default function NearbyList() {
                   onPress={() =>
                     router.push({
                       pathname: '/search-map',
-                      params: { tab: 'discover', ...mapCenterParams(browsePoint) },
+                      params: { tab: 'discover', ...mapCenterParams(browsePoint ?? fix) },
                     })
                   }
                 />

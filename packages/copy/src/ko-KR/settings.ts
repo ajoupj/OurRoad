@@ -46,6 +46,12 @@ export const settings = {
   'settings.sources.credit.kakao': '카카오 지도',
   'settings.sources.credit.osm': 'OpenStreetMap 이용 조건',
   'settings.sources.credit.boundary': '서비스 경계 이용 조건',
+  'settings.sources.credit.jinju_walk': '진주시 보행 시설 및 지형',
+  'settings.sources.credit.jinju_walk_detail':
+    '진주시청 자료에 등록된 육교 {overpasses}곳을 표시해요. 이 중 {ramps}곳에는 경사로 설치 기록이 있어요. 경로에서는 OpenStreetMap에 기록된 계단, 육교, 보행교, 지하 보행 통로를 표시해요. 위성에서 추정한 지형 경사는 완만한 경로를 찾을 때 참고해요.',
+  'settings.sources.credit.jinju_overpass': '진주시청 육교 설치 자료',
+  'settings.sources.credit.jinju_sangdae_removal': '상대육교 철거 공사 공고',
+  'settings.sources.credit.copernicus_dem': 'Copernicus GLO-30 지형 자료',
   'settings.sources.credit.bus': '버스 정류장과 노선',
   'settings.sources.credit.bus_detail':
     '수원은 경기버스정보 자료({date} 기준), 진주는 국토교통부 정류장 자료(2026년 11월 9일 기준)를 사용해요. 진주의 실시간 도착 시간과 저상버스 여부는 TAGO 자료, 실시간 버스 위치는 진주시 버스정보시스템 자료로 표시해요.',

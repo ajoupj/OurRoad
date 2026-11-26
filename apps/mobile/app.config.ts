@@ -12,19 +12,24 @@ import {
   withProjectBuildGradle,
 } from 'expo/config-plugins';
 
+const TRANSIT_KEYS = {
+  gbisServiceKey: ['OURROAD_NATIVE_GBIS_CLIENT_KEY', 'GBIS_SERVICE_KEY'],
+  tagoServiceKey: ['OURROAD_NATIVE_TAGO_CLIENT_KEY', 'TAGO_SERVICE_KEY'],
+  seoulSubwayApiKey: ['OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY', 'SEOUL_SUBWAY_API_KEY'],
+} as const;
 const PICK = [
   'KAKAO_MAP_JS_KEY',
   'KAKAO_MAP_ANDROID_NATIVE_KEY',
   'KAKAO_MAP_WEBVIEW_JS_KEY',
   'KAKAO_MAP_WEBVIEW_ORIGIN',
   'EXPO_PUBLIC_API_BASE_URL',
-  'OURROAD_NATIVE_GBIS_CLIENT_KEY',
-  'OURROAD_NATIVE_TAGO_CLIENT_KEY',
-  'OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY',
+  'OURROAD_ANDROID_QA_REUSE_SERVER_TRANSIT_KEYS',
+  'OURROAD_REQUIRE_NATIVE_TRANSIT',
+  ...Object.values(TRANSIT_KEYS).flat(),
 ] as const;
 const KAKAO_MAP_REPOSITORY = 'https://devrepo.kakao.com/nexus/repository/kakaomap-releases/';
 const KAKAO_MAP_NATIVE_METADATA = 'life.ourroad.KAKAO_MAP_NATIVE_APP_KEY';
-const ANDROID_QA_RELEASE = 39;
+const ANDROID_QA_RELEASE = 64;
 const SEOUL_SUBWAY_HOST = 'swopenapi.seoul.go.kr';
 const TRANSIT_NETWORK_CONFIG = 'ourroad_direct_transit_network';
 const TRANSIT_NETWORK_RESOURCE = `@xml/${TRANSIT_NETWORK_CONFIG}`;
@@ -32,7 +37,7 @@ const TRANSIT_NETWORK_XML = `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
   <base-config cleartextTrafficPermitted="false" />
   <domain-config cleartextTrafficPermitted="true">
-    <domain>${SEOUL_SUBWAY_HOST}</domain>
+    <domain includeSubdomains="false">${SEOUL_SUBWAY_HOST}</domain>
   </domain-config>
 </network-security-config>
 `;
@@ -145,10 +150,11 @@ function withSeoulDirectTransit(app: ExpoConfig, enabled: boolean): ExpoConfig {
     },
   ]);
   return withInfoPlist(app, (config) => {
-    const security = config.modResults.NSAppTransportSecurity;
-    const exceptions = security?.NSExceptionDomains;
-    if (!enabled && !exceptions?.[SEOUL_SUBWAY_HOST]) return config;
-    const domains = { ...exceptions };
+    const dictionary = (value: typeof config.modResults.NSAppTransportSecurity) =>
+      value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    const security = dictionary(config.modResults.NSAppTransportSecurity);
+    const domains = { ...dictionary(security.NSExceptionDomains) };
+    if (!enabled && !Object.hasOwn(domains, SEOUL_SUBWAY_HOST)) return config;
     if (enabled) domains[SEOUL_SUBWAY_HOST] = { NSExceptionAllowsInsecureHTTPLoads: true };
     else delete domains[SEOUL_SUBWAY_HOST];
     config.modResults.NSAppTransportSecurity = { ...security, NSExceptionDomains: domains };
@@ -177,13 +183,29 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
       process.argv.some((arg) =>
         /^(?:prebuild|(?:run:|--platform=|--)?(?:android|ios))$/.test(arg),
       ));
+  const reuseServerKeys =
+    releaseQa &&
+    !process.env.EAS_BUILD_PLATFORM &&
+    pick('OURROAD_ANDROID_QA_REUSE_SERVER_TRANSIT_KEYS') === '1';
   const directTransit = nativeBuild
-    ? {
-        gbisServiceKey: pick('OURROAD_NATIVE_GBIS_CLIENT_KEY').trim(),
-        tagoServiceKey: pick('OURROAD_NATIVE_TAGO_CLIENT_KEY').trim(),
-        seoulSubwayApiKey: pick('OURROAD_NATIVE_SEOUL_SUBWAY_CLIENT_KEY').trim(),
-      }
+    ? Object.fromEntries(
+        Object.entries(TRANSIT_KEYS).map(([field, [appKey, serverKey]]) => [
+          field,
+          pick(appKey).trim() || (reuseServerKeys ? pick(serverKey).trim() : ''),
+        ]),
+      )
     : undefined;
+  if (directTransit && pick('OURROAD_REQUIRE_NATIVE_TRANSIT') === '1') {
+    const missing = Object.entries(TRANSIT_KEYS)
+      .filter(([field]) => !directTransit[field])
+      .map(([, [appKey]]) => appKey);
+    if (missing.length) throw new Error(`Missing native transit settings: ${missing.join(', ')}`);
+  }
+  const extra = { ...config.extra };
+  // These values are generated per target and must never carry over from base config.
+  delete extra.directTransit;
+  delete extra.kakaoMapWebViewJsKey;
+  delete extra.kakaoMapWebViewOrigin;
   const app: ExpoConfig = {
     ...config,
     name: releaseQa ? '모두의 길 테스트' : (config.name ?? '모두의 길'),
@@ -200,7 +222,7 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
       : {}),
     ...(qaMode === '1' ? { android: { ...config.android, package: 'life.ourroad.qa' } } : {}),
     extra: {
-      ...config.extra,
+      ...extra,
       kakaoMapJsKey: pick('KAKAO_MAP_JS_KEY'),
       ...(webExport
         ? {}

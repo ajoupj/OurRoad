@@ -1,10 +1,5 @@
+import { koreaToday } from '@modu/core';
 import type { Pool } from '@modu/db';
-
-const KST_OFFSET_MS = 9 * 3600 * 1000;
-
-export function kstDay(at: Date): string {
-  return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
-}
 
 const ADD_SQL = `
   insert into ops.segment_passed_daily as d (edge_group_id, day, count)
@@ -17,7 +12,7 @@ export async function addPassed(
   at: Date,
 ): Promise<number> {
   const ids = [...new Set(publicIds)];
-  const { rowCount } = await pool.query(ADD_SQL, [ids, kstDay(at)]);
+  const { rowCount } = await pool.query(ADD_SQL, [ids, koreaToday(at)]);
   return rowCount ?? 0;
 }
 

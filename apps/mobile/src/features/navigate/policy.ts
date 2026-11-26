@@ -34,7 +34,3 @@ export async function loadNavPolicy(
     clearTimeout(timer);
   }
 }
-
-export function resetNavPolicyCache(): void {
-  cached = null;
-}

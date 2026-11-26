@@ -1,6 +1,7 @@
 data/
 pnpm-lock.yaml
 node_modules/
+/out/
 dist/
 build/
 coverage/

@@ -3,19 +3,21 @@ import {
   type ArrivalStatus,
   type TransitStationArrivalsResponse,
 } from '@modu/contracts';
+import { koreaToday } from '@modu/core';
 import type { Pool } from '@modu/db';
-import type { ArrivalSource } from './gbis-client.ts';
-import { ArrivalFetchError } from './provider-http.ts';
-import { isTagoStationId, type TagoTransitSource } from './tago.ts';
 import {
+  ArrivalFetchError,
   decideStatus,
   isFrozen,
   isStable,
+  isTagoStationId,
   updateHistory,
   type ArrivalObs,
+  type ArrivalSource,
   type FailKind,
   type PlateHistory,
-} from './stability.ts';
+  type TagoTransitSource,
+} from '@modu/nav-core/transit';
 
 export interface TransitSettings {
   ttlS: number;
@@ -50,7 +52,6 @@ interface Row {
 
 export type OpsAlert = (event: string, fields: Record<string, unknown>) => void;
 
-const koreaDay = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 const STATION_CACHE_LIMIT = 256;
 const STATION_CACHE_MAX_AGE_S = 15;
 type StationSnapshot = { checkedAt: number; response: TransitStationArrivalsResponse };
@@ -74,13 +75,13 @@ export function createArrivalsService(deps: {
   async function callsToday(at: Date): Promise<number> {
     const { rows } = await pool.query<{ calls: number }>(
       'select calls from ops.transit_call_daily where day = $1',
-      [koreaDay(at)],
+      [koreaToday(at)],
     );
     return rows[0]?.calls ?? 0;
   }
 
   async function countCall(at: Date): Promise<void> {
-    const day = koreaDay(at);
+    const day = koreaToday(at);
     const { rows } = await pool.query<{ calls: number; alerted_at: Date | null }>(
       `insert into ops.transit_call_daily (day, calls) values ($1, 1)
        on conflict (day) do update set calls = ops.transit_call_daily.calls + 1

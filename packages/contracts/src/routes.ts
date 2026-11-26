@@ -13,7 +13,19 @@ import { PolicyVersionId } from './meta.ts';
 import { Latitude, Longitude } from './places.ts';
 import { RequestId } from './platform.ts';
 
-export const ROUTE_MAX_ALTERNATIVES = 4;
+export const WALK_ROUTE_PROFILES = ['DEFAULT', 'MOBILITY', 'SAFETY', 'COMFORT', 'REST'] as const;
+export const WalkRouteProfile = z.enum(WALK_ROUTE_PROFILES);
+export type WalkRouteProfile = z.infer<typeof WalkRouteProfile>;
+export const ROUTE_MAX_ALTERNATIVES = WALK_ROUTE_PROFILES.length;
+export const ROUTE_PROFILE_MAX_ALTERNATIVES = 4;
+
+const WalkRouteProfiles = z
+  .array(WalkRouteProfile)
+  .min(1)
+  .max(WALK_ROUTE_PROFILES.length)
+  .refine((profiles) => new Set(profiles).size === profiles.length, {
+    message: 'Walking route profiles must be unique',
+  });
 
 const RouteOrigin = z.strictObject({
   lat: Latitude,
@@ -60,6 +72,15 @@ export const WalkRouteRequest = z
   .meta({ id: 'WalkRouteRequest' });
 export type WalkRouteRequest = z.infer<typeof WalkRouteRequest>;
 export type WalkRouteRequestInput = z.input<typeof WalkRouteRequest>;
+
+export const ProfiledWalkRouteRequest = WalkRouteRequest.extend({
+  profile: WalkRouteProfile.optional(),
+  profiles: WalkRouteProfiles.optional(),
+}).refine(({ profile, profiles }) => profile === undefined || profiles === undefined, {
+  message: 'Choose an individual walking route profile or request one route per profile',
+});
+export type ProfiledWalkRouteRequest = z.infer<typeof ProfiledWalkRouteRequest>;
+export type ProfiledWalkRouteRequestInput = z.input<typeof ProfiledWalkRouteRequest>;
 
 export const ROUTE_PASSED_MAX = 200;
 export const RoutePassedRequest = z
@@ -124,6 +145,19 @@ export const UnverifiedSpan = z.strictObject({
   }),
 });
 export type UnverifiedSpan = z.infer<typeof UnverifiedSpan>;
+
+export const ROUTE_CROSSING_SPAN_MAX = 100;
+export const ROUTE_ENVIRONMENT_SPAN_MAX = 100;
+export const WalkRouteEnvironmentKind = z.enum(['GREEN', 'SHADE']);
+export type WalkRouteEnvironmentKind = z.infer<typeof WalkRouteEnvironmentKind>;
+export const WalkRouteEnvironmentSpan = UnverifiedSpan.extend({ kind: WalkRouteEnvironmentKind });
+export type WalkRouteEnvironmentSpan = z.infer<typeof WalkRouteEnvironmentSpan>;
+
+export const ROUTE_STRUCTURE_SPAN_MAX = 100;
+export const WalkRouteStructureKind = z.enum(['FOOTBRIDGE', 'ROAD_OVERPASS', 'PEDESTRIAN_TUNNEL']);
+export type WalkRouteStructureKind = z.infer<typeof WalkRouteStructureKind>;
+export const WalkRouteStructureSpan = UnverifiedSpan.extend({ kind: WalkRouteStructureKind });
+export type WalkRouteStructureSpan = z.infer<typeof WalkRouteStructureSpan>;
 
 export const CONDITION_VIOLATION_MAX = 50;
 
@@ -244,6 +278,30 @@ export const WalkRoute = z
   .strictObject({
     route_id: z.string().regex(/^rt_[0-9A-HJKMNP-TV-Z]{26}$/),
     rank: z.number().int().min(1).max(ROUTE_MAX_ALTERNATIVES),
+    profiles: WalkRouteProfiles.optional().describe(
+      '같은 경로가 선택된 목적. 첫 값은 지도와 목록에 사용하는 대표 목적',
+    ),
+    mapped_rest_place_count: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('경로 주변 지도에 등록된 쉼터 수. 접근성 현장 확인은 별도'),
+    environment_spans: z
+      .array(WalkRouteEnvironmentSpan)
+      .max(ROUTE_ENVIRONMENT_SPAN_MAX)
+      .optional()
+      .describe('지도에서 구분해 표시하는 녹지와 그늘 추정 구간'),
+    crossing_spans: z
+      .array(UnverifiedSpan)
+      .max(ROUTE_CROSSING_SPAN_MAX)
+      .optional()
+      .describe('지도 자료에 등록된 횡단보도를 지나는 구간'),
+    structure_spans: z
+      .array(WalkRouteStructureSpan)
+      .max(ROUTE_STRUCTURE_SPAN_MAX)
+      .optional()
+      .describe('지도에 등록된 보행교, 육교, 지하 보행 통로를 지나는 구간'),
     status: RouteStatus,
     distance_m: z.number().int().nonnegative(),
     duration_s: z.number().int().nonnegative(),

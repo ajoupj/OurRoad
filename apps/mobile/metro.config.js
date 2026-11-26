@@ -6,6 +6,26 @@ const { getDefaultConfig } = require('expo/metro-config');
 const config = getDefaultConfig(__dirname);
 config.resolver.assetExts.push('walkpack');
 
+const previewApi = process.env.OURROAD_WEB_DEV_API_ORIGIN;
+const previewPort = process.env.OURROAD_WEB_DEV_PORT;
+if (previewApi && previewPort) {
+  // The Windows watcher tests absolute paths when traversing generated outputs.
+  const generatedOutputs =
+    /[/\\]apps[/\\]mobile[/\\](?:android[/\\](?:app[/\\]build|\.gradle)|ios[/\\]Pods|dist|\.vercel[/\\]output)(?:[/\\]|$)/;
+  config.resolver.blockList = [config.resolver.blockList ?? [], generatedOutputs].flat();
+
+  const {
+    apiOrigin,
+    createLocalPreviewRouter,
+  } = require('../../infra/scripts/shared/local-preview-router.mts');
+  const route = createLocalPreviewRouter(apiOrigin(previewApi), Number(previewPort));
+  const enhanceMiddleware = config.server.enhanceMiddleware;
+  config.server.enhanceMiddleware = (middleware, server) => {
+    const nextMiddleware = enhanceMiddleware?.(middleware, server) ?? middleware;
+    return (req, res, next) => route(req, res, () => nextMiddleware(req, res, next));
+  };
+}
+
 const EXPLICIT = /^(\.{1,2}\/.*)\.(tsx?|jsx?)$/;
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {

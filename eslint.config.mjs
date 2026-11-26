@@ -12,6 +12,7 @@ export default tseslint.config(
       'engines/ourroad-engine/**',
       'engines/dist/**',
       'apps/dashboard/public/ai/**',
+      'out/**',
       '**/dist/**',
       '**/build/**',
       '**/coverage/**',

@@ -16,6 +16,7 @@ import {
   withWheelchairWidth,
 } from '@modu/core';
 import type { Pool } from '@modu/db';
+import { shortestPath } from '@modu/nav-core';
 import { decideArea, relaxedDecisions, type AreaDecisions } from './allowed-edges.ts';
 import { loadRoutingArea, type AreaEdge, type Queryable, type RoutingArea } from './area.sql.ts';
 import {
@@ -32,9 +33,10 @@ import {
   type Snap,
 } from './candidates.sql.ts';
 import { diagnoseNoRoute } from './diagnose.ts';
-import { memoryFinder } from './dijkstra.ts';
 import { chooseSnaps } from './snaps.ts';
 import { createRoutingPolicyCache, type RoutingPolicy, type RoutingPolicyCache } from './policy.ts';
+
+const memoryFinder: PathFinder = async (edges, from, to) => shortestPath(edges, from, to);
 
 export interface PlannedRoute {
   status: RouteStatus;

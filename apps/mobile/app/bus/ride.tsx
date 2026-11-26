@@ -10,12 +10,13 @@ import { startRideSession, type RideSession, type RideView } from '../../src/fea
 import { itinerary } from '../../src/features/bus/itinerary.ts';
 import { busWalks, rideScene, routePath, stopAt } from '../../src/features/bus/scene.ts';
 import { busSession, hasNextLeg, useBusSession } from '../../src/features/bus/session.ts';
+import { openTransitWalk, transitWalkGuidance } from '../../src/features/bus/walk-guidance.ts';
 import { RouteBadge, TripTimeline } from '../../src/features/bus/TripParts.tsx';
 import { useEarphoneReplay } from '../../src/features/device/useEarphoneReplay.ts';
 import { MapView } from '../../src/features/map/MapView.tsx';
-import { displayOf, useSettings } from '../../src/features/settings/index.ts';
+import { displayOf, useRoutingSettings } from '../../src/features/settings/index.ts';
 import { guidanceOutput } from '../../src/guidance-output/index.ts';
-import { useTrip } from '../../src/features/search/stores.ts';
+import { tripStore, useTrip } from '../../src/features/search/stores.ts';
 import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
 import { announce } from '../../src/platform/a11y.ts';
 import {
@@ -41,13 +42,14 @@ export default function BusRide() {
 
 function RideLeg() {
   const navigation = useNavigation();
-  const { selected, full, leg, riding, stops: cached } = useBusSession();
+  const { selected, full, leg, riding, stops: cached, response } = useBusSession();
   const next = hasNextLeg({ full, leg }) ? (full?.transfer ?? null) : null;
   const [confirmed] = useState(riding);
   const [stops, setStops] = useState<RouteStopsResponse | null>(cached);
   const [failed, setFailed] = useState(false);
   const [stopsAttempt, setStopsAttempt] = useState(0);
   const [view, setView] = useState<RideView | null>(null);
+  const [endedBeforeTracking, setEndedBeforeTracking] = useState(false);
   const [dismissed, setDismissed] = useState<Record<Dismissible, boolean>>({
     passed: false,
     wrongWay: false,
@@ -55,8 +57,8 @@ function RideLeg() {
   });
   const session = useRef<RideSession | null>(null);
   const leaving = useRef(false);
-  const { origin, destination } = useTrip();
-  const { settings } = useSettings();
+  const { origin, destination, companion } = useTrip();
+  const settings = useRoutingSettings();
   useEarphoneReplay(
     confirmed && displayOf(settings).earphone_replay === true && selected !== null,
     () => {
@@ -102,7 +104,8 @@ function RideLeg() {
     selected.alight_station.seq > selected.board_station.seq;
 
   useEffect(() => {
-    if (!confirmed || !selected || !stops || !usable || leaving.current) return;
+    if (!confirmed || !selected || !stops || !usable || leaving.current || endedBeforeTracking)
+      return;
     guidanceOutput.stopAll();
     const s = startRideSession(
       { stops, boardSeq: selected.board_station.seq, alightSeq: selected.alight_station.seq },
@@ -113,7 +116,7 @@ function RideLeg() {
       s.stop();
       session.current = null;
     };
-  }, [confirmed, selected, stops, usable]);
+  }, [confirmed, selected, stops, usable, endedBeforeTracking]);
 
   const ride = view?.ride ?? null;
   const seqNow = ride && ride.along !== null ? ride.seqNow : null;
@@ -166,14 +169,8 @@ function RideLeg() {
   const end = () => {
     if (leaving.current) return;
     const active = session.current;
-    if (!active) {
-      leaving.current = true;
-      clearBoarded();
-      announce(t('bus.ride.ended'));
-      router.replace('/map');
-      return;
-    }
-    active.end();
+    if (active) active.end();
+    else setEndedBeforeTracking(true);
     clearBoarded();
     announce(next ? t('bus.ride.ended_transfer', { route: next.route_no }) : t('bus.ride.ended'));
   };
@@ -184,7 +181,8 @@ function RideLeg() {
   };
   const dismiss = (k: Dismissible) => setDismissed((d) => ({ ...d, [k]: true }));
 
-  if (!confirmed || !selected || failed || (stops && !usable)) {
+  const ended = endedBeforeTracking || ride?.state === 'ENDED';
+  if (!confirmed || !selected || (!ended && (failed || (stops && !usable)))) {
     return (
       <Scaffold title={t('bus.ride.title')} backTo="/bus">
         <AppText testID="ride-error" accessibilityRole="alert">
@@ -211,8 +209,18 @@ function RideLeg() {
   }
 
   const geom = view?.geom ?? null;
-  const ended = ride?.state === 'ENDED';
   const alightName = selected.alight_station.name;
+  const it = itinerary(selected, null);
+  const destinationName = destination?.name ?? t('itin.destination');
+  const egressWalk =
+    ended && !next && selected.egress_status === null && response?.demo_network === false
+      ? transitWalkGuidance('egress', selected.egress_walk, destination, settings, companion)
+      : null;
+  const canFindEgress =
+    !egressWalk &&
+    destination?.lat !== undefined &&
+    destination.lng !== undefined &&
+    (selected.egress_walk !== null || !it.walkFromVerified || it.walkFromMin > 0);
   const direction = geom
     ? (geom.stops.find((s) => s.seq === geom.board.seq + 1)?.name ?? alightName)
     : alightName;
@@ -304,7 +312,20 @@ function RideLeg() {
           </View>
         </>
       ) : null}
-      <Note testID="ride-notice" icon="information-outline" k="bus.ride.notice" />
+      {ended && !next ? (
+        <AppText testID="ride-egress-summary" weight={700}>
+          {t(
+            egressWalk
+              ? 'bus.ride.egress_summary'
+              : canFindEgress
+                ? 'bus.ride.egress_find'
+                : 'bus.ride.egress_destination',
+            { destination: destinationName, min: it.walkFromMin },
+          )}
+        </AppText>
+      ) : (
+        <Note testID="ride-notice" icon="information-outline" k="bus.ride.notice" />
+      )}
     </View>
   );
 
@@ -339,6 +360,24 @@ function RideLeg() {
                 label={t('bus.ride.to_transfer')}
                 labelSuffix={t('itin.route', { route: next.route_no })}
                 onPress={toTransfer}
+              />
+            ) : egressWalk ? (
+              <Button
+                testID="ride-walk-to-destination"
+                label={t('bus.ride.walk_start')}
+                onPress={() => openTransitWalk(egressWalk)}
+              />
+            ) : canFindEgress ? (
+              <Button
+                testID="ride-find-walk"
+                label={t('bus.ride.find_walk')}
+                onPress={() => {
+                  tripStore.setField('origin', {
+                    kind: 'current',
+                    name: t('search.current_location'),
+                  });
+                  router.replace('/routes');
+                }}
               />
             ) : (
               <Button
@@ -407,11 +446,11 @@ function RideLeg() {
           testID="ride-timeline"
           plan={selected}
           stops={stops?.stops ?? []}
-          it={itinerary(selected, null)}
+          it={it}
           originName={
             leg === 1 && full ? full.alight_station.name : (origin?.name ?? t('itin.here'))
           }
-          destinationName={destination?.name ?? t('itin.destination')}
+          destinationName={destinationName}
           arrival={null}
           current={ended ? null : 'ride'}
           seqNow={seqNow}

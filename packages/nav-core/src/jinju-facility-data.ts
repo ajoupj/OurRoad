@@ -3,7 +3,24 @@
 // 2 is an exact address match to the provincial inventory. Shelters are public smart stops
 // from the city list with a unique ARS match in the November 2026 TAGO stop inventory.
 type Place = readonly [id: string, name: string, lat: number, lng: number];
+type Overpass = readonly [...Place, hasRecordedRamp: boolean, notice?: 'REMOVAL_ANNOUNCED'];
 type Toilet = readonly [...Place, accessibleStallEvidence: 0 | 1 | 2];
+
+// National overpass inventory (15025444), Jinju City, 2026-09-01.
+// The coordinates identify the overpasses. Individual ramp entrances are not surveyed by this source.
+export const JINJU_OVERPASSES: readonly Overpass[] = [
+  ['jeongchon-industrial-2', '정촌산단육교(2)', 35.122549, 128.1024309, true],
+  ['jeongchon-industrial-1', '정촌산단육교(1)', 35.126626, 128.1043619, false],
+  ['naedong', '내동육교', 35.163992, 128.0674456, false],
+  ['hyeoksin', '혁신육교', 35.175281, 128.1453082, false],
+  ['gajwa', '가좌육교', 35.150298, 128.1038711, false],
+  ['gaeyang', '개양육교', 35.179612, 128.1045126, true],
+  // Jinju tender 2026-2572 announces removal. The inventory predates the tender.
+  ['sangdae', '상대육교', 35.180241, 128.1092772, false, 'REMOVAL_ANNOUNCED'],
+  ['chiram', '칠암육교', 35.179039, 128.0961044, false],
+  ['dodong', '도동육교', 35.189174, 128.116881, false],
+  ['sinan', '신안육교', 35.183265, 128.0707412, false],
+];
 
 export const JINJU_BF_PLACES: readonly Place[] = [
   ['1-6edf786e3b960c', '진주(부산방향)휴게소', 35.159633, 128.12199],

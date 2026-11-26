@@ -346,6 +346,7 @@ export function TripTimeline(props: {
             label={[
               tr.sameStop ? t('itin.transfer_same') : t('itin.transfer_walk', { stop: tr.toStop }),
               tr.sameStop ? null : transferWalk,
+              tr.walkVerified ? null : tSpeech('itin.walk_unverified'),
             ]
               .filter(Boolean)
               .join(', ')}
@@ -357,6 +358,11 @@ export function TripTimeline(props: {
             {tr.sameStop ? null : (
               <AppText variant="label" tone="ink.600">
                 {t('itin.walk_detail', { min: tr.walkMin, m: tr.walkM })}
+              </AppText>
+            )}
+            {tr.walkVerified ? null : (
+              <AppText variant="label" weight={700}>
+                {t('itin.walk_unverified')}
               </AppText>
             )}
           </Row>

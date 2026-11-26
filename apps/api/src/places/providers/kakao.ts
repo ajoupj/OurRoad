@@ -11,11 +11,14 @@ export const KAKAO_LOCAL_BASE_URL = 'https://dapi.kakao.com';
 export const KAKAO_NEAR_RADIUS_M = 20_000;
 
 type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 const str = (v: unknown): string =>
-  typeof v === 'string' ? v.trim() : v === null || v === undefined ? '' : String(v);
-const coord = (v: unknown): number | null => {
-  const n = Number(str(v));
-  return str(v) !== '' && Number.isFinite(n) ? n : null;
+  typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
+const coord = (value: unknown, limit: number): number | null => {
+  const text = str(value);
+  const coordinate = Number(text);
+  return text !== '' && Math.abs(coordinate) <= limit ? coordinate : null;
 };
 
 const GROUP: Record<string, PlaceCategory> = {
@@ -46,8 +49,8 @@ export function kakaoCategory(p: Row): PlaceCategory {
 function toPlace(p: Row): ProviderPlace | null {
   const id = str(p.id).replace(/[^A-Za-z0-9_.:-]/g, '');
   const name = str(p.place_name);
-  const lng = coord(p.x);
-  const lat = coord(p.y);
+  const lng = coord(p.x, 180);
+  const lat = coord(p.y, 90);
   if (!id || !name || lat === null || lng === null) return null;
   return {
     id,
@@ -70,7 +73,7 @@ export function createKakaoLocalProvider(opts: {
   const f = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 3_000;
 
-  async function get(path: string, params: Record<string, string>): Promise<Row> {
+  async function get(path: string, params: Record<string, string>): Promise<unknown[]> {
     const signal = AbortSignal.timeout(timeoutMs);
     try {
       const res = await f(`${base}${path}?${new URLSearchParams(params)}`, {
@@ -79,7 +82,9 @@ export function createKakaoLocalProvider(opts: {
       });
       if (res.status === 429) throw new ProviderError('quota');
       if (!res.ok) throw new ProviderError('unavailable');
-      return (await res.json()) as Row;
+      const body: unknown = await res.json();
+      if (!isRow(body) || !Array.isArray(body.documents)) throw new ProviderError('unavailable');
+      return body.documents;
     } catch (e) {
       if (e instanceof ProviderError) throw e;
       throw new ProviderError(signal.aborted ? 'timeout' : 'unavailable');
@@ -95,40 +100,38 @@ export function createKakaoLocalProvider(opts: {
         params.x = near.lng.toFixed(6);
         params.y = near.lat.toFixed(6);
       }
-      const rows = (body: Row) => (Array.isArray(body.documents) ? (body.documents as Row[]) : []);
-      const docs: Row[] = [];
+      const docs: unknown[] = [];
       if (near) {
         docs.push(
-          ...rows(
-            await get('/v2/local/search/keyword.json', {
-              ...params,
-              radius: String(KAKAO_NEAR_RADIUS_M),
-            }),
-          ),
+          ...(await get('/v2/local/search/keyword.json', {
+            ...params,
+            radius: String(KAKAO_NEAR_RADIUS_M),
+          })),
         );
       }
-      if (docs.length < size)
-        docs.push(...rows(await get('/v2/local/search/keyword.json', params)));
+      if (docs.length < size) docs.push(...(await get('/v2/local/search/keyword.json', params)));
       const seen = new Set<string>();
       const out: ProviderPlace[] = [];
       for (const d of docs) {
+        if (!isRow(d)) continue;
         const place = toPlace(d);
         if (!place || seen.has(place.id)) continue;
         seen.add(place.id);
         out.push(place);
         if (out.length >= limit) break;
       }
+      if (docs.length > 0 && out.length === 0) throw new ProviderError('unavailable');
       return out;
     },
     async reverse(point: LatLng): Promise<ProviderAddress> {
-      const body = await get('/v2/local/geo/coord2address.json', {
+      const [doc] = await get('/v2/local/geo/coord2address.json', {
         x: point.lng.toFixed(6),
         y: point.lat.toFixed(6),
       });
-      const doc = (Array.isArray(body.documents) ? (body.documents as Row[]) : [])[0];
-      const road = (doc?.road_address ?? null) as Row | null;
-      const jibun = (doc?.address ?? null) as Row | null;
-      const address = str(road?.address_name) || str(jibun?.address_name);
+      if (doc !== undefined && !isRow(doc)) throw new ProviderError('unavailable');
+      const road = isRow(doc?.road_address) ? doc.road_address : undefined;
+      const parcel = isRow(doc?.address) ? doc.address : undefined;
+      const address = str(road?.address_name) || str(parcel?.address_name);
       if (!address) return { label: '선택한 위치', address: '' };
       const building = str(road?.building_name);
       return { label: building ? `${building} 앞` : address, address };

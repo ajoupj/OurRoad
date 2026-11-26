@@ -1,10 +1,14 @@
 package expo.modules.ourroadkakaomap
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.route.RouteLine
 import com.kakao.vectormap.route.RouteLineOptions
+import com.kakao.vectormap.route.RouteLinePattern
 import com.kakao.vectormap.route.RouteLineSegment
 import com.kakao.vectormap.route.RouteLineStyle
 import com.kakao.vectormap.shape.LatLngVertex
@@ -18,9 +22,14 @@ import kotlin.math.roundToInt
 
 internal class KakaoGeometry(map: KakaoMap) {
   private data class LineKey(val group: String, val id: String)
-  private data class Stroke(val width: Float, val color: Int, val outlineWidth: Float, val outlineColor: Int) {
-    fun native() = RouteLineStyle.from(width, color, outlineWidth, outlineColor)
-  }
+  private enum class Pattern { DASH, DOT }
+  private data class Stroke(
+    val width: Float,
+    val color: Int,
+    val outlineWidth: Float,
+    val outlineColor: Int,
+    val pattern: Pattern? = null,
+  )
   private data class Line(val paths: List<List<LatLng>>, val stroke: Stroke, val order: Int)
   private data class RenderedLine(val value: Line, val handle: RouteLine)
   private data class Area(val rings: List<List<LatLng>>, val fill: Int, val outline: Int, val outlineWidth: Float)
@@ -30,6 +39,7 @@ internal class KakaoGeometry(map: KakaoMap) {
   private val areaLayer = map.shapeManager?.addLayer(ShapeLayerOptions.from("ourroad-areas", 0))
   private val lines = mutableMapOf<LineKey, RenderedLine>()
   private val areas = mutableMapOf<String, RenderedArea>()
+  private val linePatterns = mutableMapOf<Stroke, RouteLinePattern>()
 
   fun render(scene: JSONObject, style: JSONObject?) {
     val nextAreas = buildMap {
@@ -60,7 +70,7 @@ internal class KakaoGeometry(map: KakaoMap) {
     for ((key, line) in next) {
       val previous = lines[key]
       if (previous?.value == line) continue
-      val stroke = line.stroke.native()
+      val stroke = nativeStroke(line.stroke)
       val segments = line.paths.map { RouteLineSegment.from(it, stroke) }
       if (previous == null) {
         val handle = lineLayer?.addRouteLine(RouteLineOptions.from(segments).setZOrder(line.order))
@@ -96,24 +106,68 @@ internal class KakaoGeometry(map: KakaoMap) {
       val selected = item.optBoolean("selected")
       val theme = style?.optJSONObject(if (selected) "route" else "alternative")
       val fallback = if (selected) 0xff2563eb.toInt() else 0xff607eae.toInt()
-      put(LineKey("routes", item.optString("id")), Line(listOf(path), stroke(theme, fallback), if (selected) 4 else 3))
+      val routeStroke = stroke(theme, fallback, style.routeColor(item))
+      put(LineKey("routes", item.optString("id")), Line(listOf(path), routeStroke, if (selected) 4 else 3))
     }
-    for ((index, group) in listOf("unverified", "hot", "blocked").withIndex()) {
+    for ((group, order) in listOf("unverified" to 5, "hot" to 9, "blocked" to 10)) {
       val fallback = if (group == "unverified") 0xff2563eb.toInt() else 0xffb42318.toInt()
       val stroke = stroke(style?.optJSONObject(group), fallback)
       for (item in scene.optJSONArray(group).objects()) {
         val path = item.optJSONArray("path").coordinates()
-        if (path.size >= 2) put(LineKey(group, item.optString("id")), Line(listOf(path), stroke, index + 5))
+        if (path.size < 2) continue
+        val profileColor = if (group == "unverified") style.routeColor(item) else null
+        val spanStroke = if (profileColor == null) stroke else stroke.copy(color = profileColor)
+        put(LineKey(group, item.optString("id")), Line(listOf(path), spanStroke, order))
       }
     }
+    val conditions = style?.optJSONObject("routeConditions")
+    for (item in scene.optJSONArray("routeConditions").objects()) {
+      val path = item.optJSONArray("path").coordinates()
+      if (path.size < 2) continue
+      val kind = item.optString("kind")
+      val theme = conditions?.optJSONObject(kind) ?: continue
+      val order = when (kind) {
+        "GREEN" -> 6
+        "SHADE" -> 7
+        "CROSSING" -> 8
+        else -> continue
+      }
+      val pattern = when (theme.optString("dash")) {
+        "shortdash" -> Pattern.DASH
+        "shortdot" -> Pattern.DOT
+        else -> null
+      }
+      val stroke = stroke(theme, Color.TRANSPARENT).copy(pattern = pattern)
+      put(LineKey("routeConditions", item.optString("id")), Line(listOf(path), stroke, order))
+    }
+  }
+
+  private fun nativeStroke(stroke: Stroke): RouteLineStyle {
+    val kind = stroke.pattern
+      ?: return RouteLineStyle.from(stroke.width, stroke.color, stroke.outlineWidth, stroke.outlineColor)
+    val pattern = linePatterns.getOrPut(stroke) {
+      val diameter = stroke.width.roundToInt().coerceAtLeast(1)
+      val bitmap = Bitmap.createBitmap(if (kind == Pattern.DOT) diameter else 6, diameter, Bitmap.Config.ARGB_8888)
+      when (kind) {
+        Pattern.DASH -> bitmap.eraseColor(stroke.color)
+        Pattern.DOT -> {
+          val radius = diameter / 2f
+          val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = stroke.color }
+          Canvas(bitmap).drawCircle(radius, radius, radius, paint)
+        }
+      }
+      RouteLinePattern.from(bitmap, 4f).setPinStart(true)
+    }
+    val casing = if (stroke.outlineWidth > 0f) stroke.outlineColor else Color.TRANSPARENT
+    return RouteLineStyle.from(stroke.width + stroke.outlineWidth * 2f, casing, pattern)
   }
 
   private fun width(style: JSONObject?, key: String, fallback: Float): Float =
     (style?.optDouble(key, fallback.toDouble()) ?: fallback.toDouble()).toFloat().coerceIn(0f, 32f)
 
-  private fun stroke(style: JSONObject?, fallback: Int): Stroke {
+  private fun stroke(style: JSONObject?, fallback: Int, profileColor: Int? = null): Stroke {
     val width = width(style, "weight", 6f)
     val casing = width(style, "casingWeight", width + 4f)
-    return Stroke(width, style.color("color", fallback), ((casing - width) / 2).coerceAtLeast(0f), style.color("casingColor", Color.WHITE))
+    return Stroke(width, profileColor ?: style.color("color", fallback), ((casing - width) / 2).coerceAtLeast(0f), style.color("casingColor", Color.WHITE))
   }
 }

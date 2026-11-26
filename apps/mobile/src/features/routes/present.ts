@@ -4,13 +4,17 @@ import type {
   EdgeGroupEvidenceResponse,
   NoRouteReason,
   PreferenceKey,
-  RouteLevel,
+  UnverifiedSpan,
   WalkRoute,
+  WalkRouteProfile,
   WalkRouteResponse,
 } from '@modu/contracts';
 import { t, tSpeech, type CopyKey, type Params } from '@modu/copy';
-import type { MapHazardKind, MapScene } from '@modu/ui/map';
+import { localFrame, projectOnSegment } from '@modu/nav-core';
+import type { MapHazardKind, MapPress, MapRouteConditionKind, MapScene } from '@modu/ui/map';
+import { distanceM } from '../map/geo.ts';
 import { distanceParts } from '../search/places.ts';
+import type { RouteProfileChoice } from '../settings/schema.ts';
 import { levelName } from './level.ts';
 
 export interface Phrase {
@@ -39,8 +43,30 @@ export function distancePhrase(m: number): Phrase {
 export const timeDistance = (r: WalkRoute): Phrase =>
   join([durationPhrase(r.duration_s), distancePhrase(r.distance_m)]);
 
-export const rankLabel = (rank: number): string =>
-  rank === 1 ? t('route.badge.recommended') : t('route.badge.alternative', { n: rank - 1 });
+export const candidateName = (route: WalkRoute): Phrase =>
+  route.rank === 1
+    ? phrase('route.candidate.recommended')
+    : phrase('route.candidate.numbered', { n: route.rank - 1 });
+
+const DEFAULT_PROFILE = ['DEFAULT'] as const;
+const NO_PROFILES = [] as const;
+
+export function routeProfiles(route: WalkRoute): readonly WalkRouteProfile[] {
+  return route.profiles?.length ? route.profiles : route.rank === 1 ? DEFAULT_PROFILE : NO_PROFILES;
+}
+
+export function routeName(route: WalkRoute, selectedProfile?: RouteProfileChoice): Phrase {
+  const profile = selectedProfile ?? routeProfiles(route)[0];
+  return phrase(profile ? `route.profile.${profile}` : 'route.profile.other');
+}
+
+export function sameRouteProfiles(route: WalkRoute): Phrase | null {
+  const profiles = routeProfiles(route).slice(1);
+  if (!profiles.length) return null;
+  const names = join(profiles.map((profile) => phrase(`route.profile.${profile}`)));
+  const key = 'route.profile.same_route';
+  return { screen: t(key, { names: names.screen }), speech: tSpeech(key, { names: names.speech }) };
+}
 
 export const isPartly = (r: WalkRoute): boolean => r.status === 'PARTLY_UNVERIFIED';
 
@@ -78,6 +104,13 @@ export function routeCautionSpans(route: WalkRoute): ConditionViolation[] {
 export function fallbackPhrase(res: WalkRouteResponse): Phrase | null {
   if (res.routes.length === 0) return null;
   if (res.conditions_relaxed) return phrase('route.fallback.relaxed');
+  if (res.fallback.some(({ reason }) => reason === 'PROFILE_UNAVAILABLE')) {
+    return phrase(
+      res.routes.every((route) => route.profiles?.includes('DEFAULT'))
+        ? 'route.fallback.profile_base'
+        : 'route.fallback.profile_alternatives',
+    );
+  }
   if (res.fallback.length === 0 || res.level === res.requested_level) return null;
   return phrase('route.fallback.lowered', {
     from: levelName(res.requested_level),
@@ -118,9 +151,6 @@ export function unknownChecks(r: WalkRoute): Phrase | null {
 
 export const countText = (res: WalkRouteResponse): string =>
   t(res.routes.some(needsNotice) ? 'route.count_any' : 'route.count', { n: res.routes.length });
-
-export const levelUsedPhrase = (level: RouteLevel): Phrase =>
-  phrase('route.level.used', { level: levelName(level) });
 
 const ORDER: { key: ConstraintKey; item: (r: WalkRoute) => Phrase }[] = [
   { key: 'AVOID_STAIRS', item: stairsItem },
@@ -185,9 +215,12 @@ function widthItem(r: WalkRoute): Phrase {
 export function verifiedInfo(r: WalkRoute, constraints: readonly ConstraintKey[]): Phrase {
   const on = ORDER.filter((o) => constraints.includes(o.key));
   const off = ORDER.filter((o) => !constraints.includes(o.key));
+  const mappedRestPlaces = r.mapped_rest_place_count ?? 0;
   return join([
     ...[...on, ...off].map((o) => o.item(r)),
-    phrase('route.info.rest', { n: r.rest_facilities.length }),
+    mappedRestPlaces > 0 && r.rest_facilities.length === 0
+      ? phrase('route.profile.mapped_rest_places', { n: mappedRestPlaces })
+      : phrase('route.info.rest', { n: r.rest_facilities.length }),
   ]);
 }
 
@@ -305,9 +338,7 @@ export function envChips(
       observed: null,
       stale: false,
     });
-  const ranked =
-    env?.ranking_applied &&
-    preferences.some((p) => p === 'HEAT_REFERENCE' || p === 'PREFER_GREEN' || p === 'PREFER_SHADE');
+  const ranked = env?.ranking_applied === true;
   const label = ranked ? phrase('env.chip.ranked') : phrase('env.chip.reference_tag');
   return { chips, label };
 }
@@ -330,10 +361,13 @@ export function cardSpeech(
   total: number,
   constraints: readonly ConstraintKey[],
   env?: string | null,
+  profile?: RouteProfileChoice,
 ): string {
   const range = checkedRange(r);
   return [
-    rankLabel(r.rank),
+    routeName(r, profile).speech,
+    candidateName(r).speech,
+    sameRouteProfiles(r)?.speech,
     statusPhrase(r).speech,
     timeDistance(r).speech,
     cautionsPhrase(r)?.speech,
@@ -348,15 +382,16 @@ export function cardSpeech(
     .join(', ');
 }
 
-export function summaryPhrase(res: WalkRouteResponse): Phrase | null {
-  const first = res.routes[0];
-  if (!first) return null;
+export function summaryPhrase(res: WalkRouteResponse, profile?: RouteProfileChoice): Phrase | null {
+  const route = res.routes[0];
+  if (!route) return null;
   const head = countText(res);
-  const status = statusPhrase(first);
-  const time = timeDistance(first);
+  const name = join([routeName(route, profile), candidateName(route)]);
+  const status = statusPhrase(route);
+  const time = timeDistance(route);
   return {
-    screen: `${head}. ${[rankLabel(1), status.screen, time.screen].join(', ')}`,
-    speech: `${head}. ${[rankLabel(1), status.speech, time.speech].join(', ')}`,
+    screen: `${head}. ${[name.screen, status.screen, time.screen].join(', ')}`,
+    speech: `${head}. ${[name.speech, status.speech, time.speech].join(', ')}`,
   };
 }
 
@@ -365,6 +400,7 @@ export const NO_ROUTE_REASON_KEY = {
   ALL_CANDIDATES_VIOLATE: 'route.no_route.all_violate',
   OUT_OF_SERVICE_AREA: 'route.no_route.out_of_area',
   NO_NETWORK: 'route.no_route.no_network',
+  PROFILE_UNAVAILABLE: 'route.no_route.profile_unavailable',
 } as const satisfies Record<NoRouteReason, CopyKey>;
 
 export function conditionsMayHelp(reason: NoRouteReason): boolean {
@@ -408,6 +444,133 @@ export function routeCautionLines(route: WalkRoute, alongM = -1): MapScene['bloc
   );
 }
 
+export function routeConditionSpans(
+  route: WalkRoute | undefined,
+): (UnverifiedSpan & { kind: MapRouteConditionKind })[] {
+  return [
+    ...(route?.environment_spans ?? []),
+    ...(route?.crossing_spans ?? []).map((span) => ({ ...span, kind: 'CROSSING' as const })),
+  ];
+}
+
+function routePointAt(path: readonly Point[], fraction: number): Point | undefined {
+  if (path.length < 2) return path[0];
+  const lengths = path.slice(1).map((end, index) => distanceM(path[index]!, end));
+  let left = lengths.reduce((total, length) => total + length, 0) * fraction;
+  for (let index = 0; index < lengths.length; index += 1) {
+    const length = lengths[index]!;
+    if (length > 0 && left <= length) {
+      const a = path[index]!;
+      const b = path[index + 1]!;
+      const portion = left / length;
+      return { lat: a.lat + (b.lat - a.lat) * portion, lng: a.lng + (b.lng - a.lng) * portion };
+    }
+    left -= length;
+  }
+  return path.at(-1);
+}
+
+export function routeFeatureMarkers(
+  route: WalkRoute | undefined,
+  alongM = -1,
+): MapScene['markers'] {
+  const upcoming = route?.environment_spans?.filter((span) => span.end_m > alongM) ?? [];
+  const environmentMarkers: MapScene['markers'] = (['GREEN', 'SHADE'] as const).flatMap((kind) => {
+    const spans = upcoming.filter((span) => span.kind === kind);
+    spans.sort((a, b) =>
+      alongM < 0 ? b.end_m - b.start_m - (a.end_m - a.start_m) : a.start_m - b.start_m,
+    );
+    const span = spans[0];
+    if (!span) return [];
+    const path = span.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
+    // Separate the symbols along a shared span so the green and shade measurements remain visible.
+    const position = routePointAt(path, kind === 'GREEN' ? 0.35 : 0.65);
+    return position
+      ? [
+          {
+            id: `condition-${kind}-${span.start_m}`,
+            kind: 'POINT' as const,
+            position,
+            label: t(`route.condition.${kind}`),
+            routeFeature: kind,
+          },
+        ]
+      : [];
+  });
+  const structureMarkers: MapScene['markers'] = [];
+  route?.structure_spans?.forEach((span, index) => {
+    if (span.end_m <= alongM) return;
+    const path = span.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
+    const position = routePointAt(path, 0.5);
+    if (position) {
+      structureMarkers.push({
+        id: `structure-${span.kind}-${index}`,
+        kind: 'POINT',
+        position,
+        label: t(`route.structure.${span.kind}`),
+      });
+    }
+  });
+  return [...environmentMarkers, ...structureMarkers];
+}
+
+export function routeAtMapPress(routes: MapScene['routes'], press: MapPress): string | undefined {
+  const { toXY } = localFrame(press);
+  const tap = { x: 0, y: 0 };
+  const radius = Math.min(100, press.metersPerPixel * 14);
+  const nearest = routes
+    .map((route) => {
+      const path = route.path.map(toXY);
+      let distance = Infinity;
+      for (let index = 1; index < path.length; index += 1) {
+        distance = Math.min(distance, projectOnSegment(tap, path[index - 1]!, path[index]!).d);
+      }
+      return { route, distance };
+    })
+    .sort((a, b) => a.distance - b.distance);
+  const first = nearest[0];
+  if (!first || first.distance > radius) return undefined;
+  const selected = nearest.find(({ route }) => route.selected);
+  if (selected && selected.distance <= first.distance + press.metersPerPixel * 2)
+    return selected.route.id;
+  return first.route.id;
+}
+
+const ROUTE_LABEL_FRACTIONS = [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85];
+
+function positionRouteLabels(routes: MapScene['routes']): void {
+  const start = routes[0]?.path[0];
+  if (!start) return;
+  const { toXY } = localFrame(start);
+  const paths = routes.map((route) => route.path.map(toXY));
+  const anchors: ReturnType<typeof toXY>[] = [];
+  routes.forEach((route, index) => {
+    let bestScore = -Infinity;
+    for (const fraction of ROUTE_LABEL_FRACTIONS) {
+      const position = routePointAt(route.path, fraction);
+      if (!position) continue;
+      const point = toXY(position);
+      let clearance = routes.length > 1 ? 60 : 0;
+      for (const [otherIndex, path] of paths.entries()) {
+        if (otherIndex === index) continue;
+        for (let i = 1; i < path.length; i++) {
+          clearance = Math.min(clearance, projectOnSegment(point, path[i - 1]!, path[i]!).d);
+        }
+      }
+      const spacing = Math.min(
+        120,
+        ...anchors.map((p) => Math.hypot(p.x - point.x, p.y - point.y)),
+      );
+      const score = clearance + spacing;
+      if (score > bestScore) {
+        bestScore = score;
+        route.labelAt = position;
+      }
+    }
+    if (route.labelAt) anchors.push(toXY(route.labelAt));
+  });
+}
+
 export function routeScene(
   res: WalkRouteResponse | null,
   selectedRank: number,
@@ -422,24 +585,46 @@ export function routeScene(
   if (!res || res.routes.length === 0) return { routes: [], blocked: [], markers };
   const toPath = (c: [number, number][]) => c.map(([lng, lat]) => ({ lat, lng }));
   const picked = res.routes.find((r) => r.rank === selectedRank);
+  const profile = picked && routeProfiles(picked)[0];
   const spans = picked?.unverified_spans ?? [];
   const hot = (picked?.environment?.hot_spans ?? []).map((h, i) => ({
     id: `hot-${i}`,
     path: toPath(h.geometry.coordinates),
   }));
+  const routeConditions = routeConditionSpans(picked).map((span, i) => ({
+    id: `route-condition-${i}`,
+    kind: span.kind,
+    path: toPath(span.geometry.coordinates),
+  }));
   const unverified = spans.map((s, i) => ({
     id: `unverified-${i}`,
     path: toPath(s.geometry.coordinates),
+    profile,
+    candidateRank: picked?.rank,
   }));
+  const routes = res.routes.map((route) => {
+    const name =
+      route.rank === 1
+        ? t('route.candidate.recommended_short')
+        : t('route.badge.alternative', { n: route.rank - 1 });
+    const duration = t('route.bubble', { min: Math.max(1, Math.ceil(route.duration_s / 60)) });
+    const selected = route.rank === selectedRank;
+    return {
+      id: route.route_id,
+      path: toPath(route.geometry.coordinates),
+      selected,
+      label: selected ? `${name} · ${duration}` : name,
+      profile: routeProfiles(route)[0],
+      candidateRank: route.rank,
+    };
+  });
+  positionRouteLabels(routes);
+  markers.push(...routeFeatureMarkers(picked));
   return {
     ...(unverified.length ? { unverified } : {}),
     ...(hot.length ? { hot } : {}),
-    routes: res.routes.map((r) => ({
-      id: r.route_id,
-      path: toPath(r.geometry.coordinates),
-      selected: r.rank === selectedRank,
-      label: t('route.bubble', { min: Math.max(1, Math.ceil(r.duration_s / 60)) }),
-    })),
+    ...(routeConditions.length ? { routeConditions } : {}),
+    routes,
     blocked: [
       ...(picked ? routeCautionLines(picked) : []),
       ...res.blocked_segments.map((b, i) => ({

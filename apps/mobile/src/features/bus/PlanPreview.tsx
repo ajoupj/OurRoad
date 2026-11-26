@@ -23,8 +23,6 @@ function stopsOf(routeId: string): Promise<RouteStopsResponse> {
   return p;
 }
 
-export const resetPlanPreviewCache = () => cache.clear();
-
 export function PlanPreview(props: {
   plan: TransitPlan;
   start: LatLng | null;

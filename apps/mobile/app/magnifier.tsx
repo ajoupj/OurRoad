@@ -3,7 +3,7 @@ import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
 import { CameraView } from 'expo-camera';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Linking, Platform, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { announce } from '../src/platform/a11y.ts';
@@ -23,6 +23,15 @@ export default function Magnifier() {
   const [level, setLevel] = useState<Level>(2);
   const [frozen, setFrozen] = useState(false);
   const [invert, setInvert] = useState(false);
+  const [preview, setPreview] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const previewReady = preview === 'ready';
+  const attachCamera = useCallback((view: CameraView | null) => {
+    camera.current = view;
+    if (view) {
+      setPreview('loading');
+      setFrozen(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
@@ -30,13 +39,16 @@ export default function Magnifier() {
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/map'));
   const toggleFreeze = async () => {
+    const view = camera.current;
+    if (!previewReady || !view) return;
     const next = !frozen;
     try {
-      if (next) await camera.current?.pausePreview();
-      else await camera.current?.resumePreview();
+      if (next) await view.pausePreview();
+      else await view.resumePreview();
     } catch {
       return;
     }
+    if (camera.current !== view) return;
     setFrozen(next);
     announce(t(next ? 'mag.frozen' : 'mag.resumed'));
   };
@@ -98,13 +110,17 @@ export default function Magnifier() {
             Platform.OS === 'web' && invert ? { filter: 'invert(1) contrast(1.2)' } : null,
           ]}
         >
-          <CameraView
-            ref={camera}
-            testID="mag-camera"
-            style={{ flex: 1 }}
-            facing="back"
-            zoom={NATIVE_ZOOM[level]}
-          />
+          {preview === 'failed' ? null : (
+            <CameraView
+              ref={attachCamera}
+              testID="mag-camera"
+              style={{ flex: 1 }}
+              facing="back"
+              zoom={NATIVE_ZOOM[level]}
+              onCameraReady={() => setPreview('ready')}
+              onMountError={() => setPreview('failed')}
+            />
+          )}
         </View>
       </View>
       <SafeAreaView
@@ -123,6 +139,15 @@ export default function Magnifier() {
           <AppText testID="mag-privacy" variant="label" tone="ink.inverse">
             {t('mag.privacy')}
           </AppText>
+          {preview === 'failed' ? (
+            <AppText testID="mag-camera-error" tone="ink.inverse" accessibilityRole="alert">
+              {t('bus.recognize.camera_error')}
+            </AppText>
+          ) : !previewReady ? (
+            <AppText tone="ink.inverse" accessibilityLiveRegion="polite">
+              {t('report.camera.starting')}
+            </AppText>
+          ) : null}
         </View>
         <View style={{ flex: 1 }} pointerEvents="none" />
         <View
@@ -147,8 +172,9 @@ export default function Magnifier() {
                   testID={`mag-level-${l}`}
                   accessibilityRole="radio"
                   accessibilityLabel={`${t('mag.level.title')} ${name}, ${tSpeech('route.position', { n: LEVELS.length, i: i + 1 })}`}
-                  accessibilityState={{ checked: on }}
+                  accessibilityState={{ checked: on, disabled: !previewReady }}
                   aria-checked={on}
+                  disabled={!previewReady}
                   onPress={() => setLevel(l)}
                   style={{
                     flex: 1,
@@ -175,6 +201,8 @@ export default function Magnifier() {
               accessibilityLabel={
                 frozen ? t('mag.resume') : `${t('mag.freeze')}, ${t('mag.freeze.speech')}`
               }
+              accessibilityState={{ disabled: !previewReady }}
+              disabled={!previewReady}
               onPress={() => void toggleFreeze()}
               style={({ pressed }) => ({
                 flex: 1,
@@ -195,8 +223,9 @@ export default function Magnifier() {
                 testID="mag-invert"
                 accessibilityRole="switch"
                 accessibilityLabel={`${t('mag.invert')}, ${t('mag.invert.speech')}`}
-                accessibilityState={{ checked: invert }}
+                accessibilityState={{ checked: invert, disabled: !previewReady }}
                 aria-checked={invert}
+                disabled={!previewReady}
                 onPress={() => setInvert((v) => !v)}
                 style={({ pressed }) => ({
                   flex: 1,
@@ -218,6 +247,13 @@ export default function Magnifier() {
               </Pressable>
             ) : null}
           </View>
+          {preview === 'failed' ? (
+            <Button
+              testID="mag-camera-retry"
+              label={t('a11y.retry')}
+              onPress={() => setPreview('loading')}
+            />
+          ) : null}
           <Button testID="mag-close" variant="secondary" label={t('mag.close')} onPress={close} />
         </View>
       </SafeAreaView>

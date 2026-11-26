@@ -357,16 +357,31 @@ export function MapView(props: MapViewProps) {
     onAvailabilityChange?.(status.kind === 'ready' ? 'online' : status.kind);
   }, [status.kind, onAvailabilityChange]);
 
+  // The native scene layer replaces its static labels together. Move the live
+  // location dot through the SDK's persistent tracking label as fixes arrive.
+  const trackSceneLocation = renderer === 'native' && trackedMarker === undefined;
+  const { staticScene, sceneLocation } = useMemo(() => {
+    const me = trackSceneLocation
+      ? scene.markers.find((marker) => marker.kind === 'ME')
+      : undefined;
+    return {
+      staticScene: me
+        ? { ...scene, markers: scene.markers.filter((marker) => marker !== me) }
+        : scene,
+      sceneLocation: me,
+    };
+  }, [scene, trackSceneLocation]);
   useEffect(() => {
-    if (readyBoot !== null) send({ type: 'setScene', scene });
-  }, [readyBoot, scene, send]);
+    if (readyBoot !== null) send({ type: 'setScene', scene: staticScene });
+  }, [readyBoot, staticScene, send]);
 
+  const locationMarker = trackedMarker === undefined ? sceneLocation : trackedMarker;
   const trackedMarkerSent = useRef(false);
   useEffect(() => {
-    if (readyBoot === null || (trackedMarker === undefined && !trackedMarkerSent.current)) return;
-    trackedMarkerSent.current = trackedMarker !== undefined;
-    send({ type: 'setTrackedMarker', marker: trackedMarker ?? null });
-  }, [readyBoot, trackedMarker, send]);
+    if (readyBoot === null || (locationMarker === undefined && !trackedMarkerSent.current)) return;
+    trackedMarkerSent.current = locationMarker !== undefined;
+    send({ type: 'setTrackedMarker', marker: locationMarker ?? null });
+  }, [readyBoot, locationMarker, send]);
 
   const centerTop = centerInVisibleArea ? overlayInsetTop : 0;
   const centerBottom = centerInVisibleArea
@@ -376,30 +391,45 @@ export function MapView(props: MapViewProps) {
     () => ({
       center: { lat, lng },
       recenterKey,
-      followGuidance,
       padding: centerInVisibleArea
         ? { top: centerTop, right: 0, bottom: centerBottom, left: 0 }
         : undefined,
     }),
-    [lat, lng, recenterKey, followGuidance, centerInVisibleArea, centerTop, centerBottom],
+    [lat, lng, recenterKey, centerInVisibleArea, centerTop, centerBottom],
   );
   const hasFit = (fit?.points.length ?? 0) > 0;
   const lastCenter = useRef<{ boot: number; request: typeof centerRequest } | null>(null);
   useEffect(() => {
-    if (readyBoot === null) {
+    if (readyBoot === null || hasFit || preserveCamera || followGuidance) {
       lastCenter.current = null;
       return;
     }
     const previous = lastCenter.current;
-    const changed = previous?.boot !== readyBoot || previous.request !== centerRequest;
+    const changed =
+      previous?.boot !== readyBoot ||
+      previous.request.center.lat !== lat ||
+      previous.request.center.lng !== lng ||
+      previous.request.recenterKey !== recenterKey ||
+      (!keepScreenPositionOnResize && previous.request !== centerRequest);
     lastCenter.current = { boot: readyBoot, request: centerRequest };
-    if (!hasFit && !preserveCamera && !centerRequest.followGuidance && changed)
+    if (changed)
       send({
         type: 'setCenter',
         center: centerRequest.center,
         ...(centerRequest.padding ? { padding: centerRequest.padding } : {}),
       });
-  }, [readyBoot, centerRequest, hasFit, preserveCamera, send]);
+  }, [
+    readyBoot,
+    centerRequest,
+    hasFit,
+    preserveCamera,
+    lat,
+    lng,
+    recenterKey,
+    followGuidance,
+    keepScreenPositionOnResize,
+    send,
+  ]);
 
   const headingFollowsCamera = renderer === 'native' && followGuidance && Boolean(trackedMarker);
   const cameraHeading = headingFollowsCamera ? heading : null;

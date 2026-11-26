@@ -2,21 +2,14 @@ import type { ManeuverType, RouteLevel } from '@modu/contracts';
 import { t, tSpeech, type CopyKey } from '@modu/copy';
 import { elevation, radius, size, space } from '@modu/ui';
 import type { LatLng, MapMarker, MapScene } from '@modu/ui/map';
-import {
-  AppText,
-  Button,
-  ButtonRow,
-  SwitchRow,
-  useColorAt,
-  useIsLargeLayout,
-  useTextScale,
-} from '@modu/ui/native';
+import { AppText, Button, ButtonRow, SwitchRow, useColorAt } from '@modu/ui/native';
 import {
   router,
   useFocusEffect,
   useIsFocused,
   useLocalSearchParams,
   useNavigation,
+  usePreventRemove,
 } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -34,8 +27,14 @@ import { distanceM } from '../../src/features/map/geo.ts';
 import { useLocationSettingsRetry } from '../../src/features/map/here.ts';
 import { useHeading } from '../../src/features/navigate/heading.ts';
 import { navScene } from '../../src/features/navigate/map-scene.ts';
+import { RouteConditionLegend } from '../../src/features/routes/components.tsx';
+import { ConditionSymbol } from '../../src/ui/ConditionSymbol.tsx';
 import { routeCache } from '../../src/features/navigate/route-cache.ts';
-import { cautionText, nearbyCaution } from '../../src/features/navigate/unverified.ts';
+import {
+  cautionText,
+  currentCautionKinds,
+  nearbyCaution,
+} from '../../src/features/navigate/unverified.ts';
 import {
   navSession,
   remainingText,
@@ -81,6 +80,7 @@ type CameraMode = 'follow' | 'overview' | 'manual';
 function GuidanceMap({
   points,
   trackedMarker,
+  cameraPosition,
   scene,
   mode,
   recenterKey,
@@ -91,6 +91,7 @@ function GuidanceMap({
 }: {
   points: LatLng[];
   trackedMarker: MapMarker | null;
+  cameraPosition: LatLng | null;
   scene: MapScene | undefined;
   mode: CameraMode;
   recenterKey: number;
@@ -101,14 +102,22 @@ function GuidanceMap({
 }) {
   const { top, bottom } = inset;
   const focused = useIsFocused();
-  const heading = useHeading(headingEnabled && focused, trackedMarker?.position);
+  const heading = useHeading(
+    headingEnabled && focused && cameraPosition !== null,
+    cameraPosition ?? undefined,
+  );
   const overview = mode === 'overview';
   const fit = useMemo(
     () =>
       overview
         ? {
             points,
-            padding: { top: top + 24, right: 48, bottom: bottom + 56, left: 48 },
+            padding: {
+              top: top + space['4'],
+              right: space['5'],
+              bottom: bottom + space['5'],
+              left: space['5'],
+            },
           }
         : undefined,
     [overview, points, top, bottom],
@@ -120,7 +129,7 @@ function GuidanceMap({
     <MapView
       scene={scene}
       fit={fit}
-      center={overview ? start : (trackedMarker?.position ?? start)}
+      center={overview ? start : (cameraPosition ?? start)}
       trackedMarker={trackedMarker}
       followGuidance={mode === 'follow'}
       preserveCamera={mode === 'manual'}
@@ -270,10 +279,11 @@ function BannerBox({
 
 export default function Navigate() {
   const colorAt = useColorAt();
-  const largeLayout = useIsLargeLayout();
-  const large = useTextScale() === 'XLARGE' || largeLayout;
   const view = useNavSession();
-  const { practice: practiceParam } = useLocalSearchParams<{ practice?: string }>();
+  const { practice: practiceParam, transitRoute } = useLocalSearchParams<{
+    practice?: string;
+    transitRoute?: string;
+  }>();
   const navigation = useNavigation();
   const [dim, setDim] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
@@ -301,12 +311,13 @@ export default function Navigate() {
   const cautionSpans = useMemo(() => (route ? routeCautionSpans(route) : []), [route]);
   const along = Math.floor((view.snapshot?.along ?? 0) / ROUTE_DRAW_STEP_M) * ROUTE_DRAW_STEP_M;
   const nextSeq = view.snapshot?.next?.seq ?? null;
-  const meLat = view.cameraPosition?.lat ?? null;
-  const meLng = view.cameraPosition?.lng ?? null;
-  const showStart = meLat === null || meLng === null;
+  const markerPosition = view.cameraPosition ?? view.position;
+  const meLat = markerPosition?.lat ?? null;
+  const meLng = markerPosition?.lng ?? null;
+  const showStart = view.cameraPosition === null;
   const trackedMarker = useMemo<MapMarker | null>(
     () =>
-      meLat !== null && meLng !== null
+      meLat !== null && Math.abs(meLat) <= 90 && meLng !== null && Math.abs(meLng) <= 180
         ? { id: 'me', kind: 'ME', position: { lat: meLat, lng: meLng }, label: t('map.me') }
         : null,
     [meLat, meLng],
@@ -337,6 +348,15 @@ export default function Navigate() {
     void (async () => {
       const { phase } = navSession.getState();
       if (phase === 'active' || phase === 'starting') return;
+      if (transitRoute) {
+        const walk = routeSession.getState().transitWalk;
+        if (walk?.route.route_id !== transitRoute) {
+          setMissing(true);
+          return;
+        }
+        await navSession.start(walk.route, walk.destination, { level: walk.level });
+        return;
+      }
       const trip = tripStore.getState().destination;
       const requested =
         trip?.lat !== undefined && trip.lng !== undefined ? { lat: trip.lat, lng: trip.lng } : null;
@@ -370,18 +390,25 @@ export default function Navigate() {
       // Expo Router emits `removed` just after the screen unmounts.
       queueMicrotask(unsubscribe);
     };
-  }, [navigation, practiceParam]);
+  }, [navigation, practiceParam, transitRoute]);
 
   useEffect(() => {
     if (view.phase === 'arrived' || view.phase === 'ended') {
       router.replace({
         pathname: '/navigate/arrived',
-        params: { kind: view.phase, ...(view.practice ? { practice: '1' } : {}) },
+        params: {
+          kind: view.phase,
+          ...(view.practice ? { practice: '1' } : {}),
+          ...(transitRoute && routeSession.getState().transitWalk?.leg === 'access'
+            ? { returnToBus: '1' }
+            : {}),
+        },
       });
     }
-  }, [view.phase, view.practice]);
+  }, [view.phase, view.practice, transitRoute]);
 
   const confirmEnd = useCallback(() => setEndOpen(true), []);
+  usePreventRemove(view.phase === 'active' || view.phase === 'starting', confirmEnd);
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
@@ -449,13 +476,21 @@ export default function Navigate() {
       level: current.level,
     });
   };
+  const canEnableBackground =
+    Platform.OS === 'android' &&
+    view.phase === 'active' &&
+    view.tracking === 'foreground' &&
+    !view.practice;
   const openLocationSettings = useLocationSettingsRetry(
     trackingFailure === 'services-disabled'
       ? 'services-disabled'
-      : trackingFailure === 'permission-blocked'
+      : trackingFailure === 'permission-blocked' || canEnableBackground
         ? 'denied'
         : 'idle',
-    retryTracking,
+    () => {
+      if (canEnableBackground) void navSession.refreshBackgroundMode();
+      else retryTracking();
+    },
   );
 
   if (missing || view.phase === 'denied') {
@@ -464,8 +499,12 @@ export default function Navigate() {
       : trackingFailure === 'services-disabled'
         ? 'map.location.services_disabled'
         : trackingFailure === 'permission-denied' || trackingFailure === 'permission-blocked'
-          ? 'nav.location_denied'
-          : 'map.location.unavailable';
+          ? Platform.OS === 'web'
+            ? 'map.location.web_denied'
+            : 'nav.location_denied'
+          : Platform.OS === 'web' && globalThis.isSecureContext === false
+            ? 'map.location.insecure_context'
+            : 'map.location.unavailable';
     return (
       <SafeAreaView
         edges={['top', 'bottom']}
@@ -510,8 +549,9 @@ export default function Navigate() {
   let cardSpeech: string;
   let arrow = '';
   if (waiting) {
-    cardScreen = t('nav.waiting_fix');
-    cardSpeech = tSpeech('nav.waiting_fix');
+    const key = view.firstFixDelayed ? 'nav.waiting_fix_delayed' : 'nav.waiting_fix';
+    cardScreen = t(key);
+    cardSpeech = tSpeech(key);
   } else if (uncertain) {
     cardScreen = t('nav.uncertain');
     cardSpeech = tSpeech('nav.uncertain');
@@ -532,11 +572,20 @@ export default function Navigate() {
   const rest = remainingText(view);
   const partly = (route?.unverified_spans.length ?? 0) > 0;
   const progress = view.snapshot?.along ?? 0;
+  const showCaution = view.phase === 'active' && view.hasFix && !view.banner && !!view.snapshot;
+  const currentKinds = showCaution ? currentCautionKinds(cautionSpans, progress) : [];
   const caution =
-    view.phase === 'active' && view.hasFix && !view.banner
-      ? nearbyCaution(cautionSpans, progress)
-      : undefined;
-  const cautionWords = caution ? cautionText(caution, progress) : null;
+    showCaution && !currentKinds.length ? nearbyCaution(cautionSpans, progress) : undefined;
+  const currentNames = currentKinds.map((kind) => t(`cond.short.${kind}`)).join(', ');
+  const cautionWords = currentKinds.length
+    ? {
+        screen: t('nav.violation_here', { name: currentNames }),
+        speech: tSpeech('nav.violation_here', { name: currentNames }),
+      }
+    : caution
+      ? cautionText(caution, progress)
+      : null;
+  const cautionSymbols = caution ? [caution.constraint] : currentKinds;
   const cautionNotice = cautionWords ? (
     <View
       testID="nav-caution"
@@ -553,7 +602,9 @@ export default function Navigate() {
         backgroundColor: colorAt('status.danger-bg'),
       }}
     >
-      <Icon name="alert-outline" size={18} tone="status.danger" />
+      {cautionSymbols.map((condition) => (
+        <ConditionSymbol key={condition} condition={condition} size={18} />
+      ))}
       <AppText variant="label" tone="status.danger" weight={700} style={{ flexShrink: 1 }}>
         {cautionWords.screen}
       </AppText>
@@ -857,6 +908,7 @@ export default function Navigate() {
         <GuidanceMap
           points={routePoints}
           trackedMarker={trackedMarker}
+          cameraPosition={view.cameraPosition}
           scene={scene}
           mode={cameraMode}
           recenterKey={recenterKey}
@@ -899,35 +951,41 @@ export default function Navigate() {
         </View>
       }
       footer={
-        <View style={{ flexDirection: large ? 'column' : 'row', gap: space['2'] }}>
-          <View style={large ? undefined : { flex: 3 }}>
-            <Button
-              testID="nav-map-mode"
-              label={t(cameraMode === 'follow' ? 'nav.map.overview' : 'nav.map.follow')}
-              leadingIcon={(tone) => (
-                <Icon
-                  name={cameraMode === 'follow' ? 'map-outline' : 'crosshairs-gps'}
-                  size={20}
-                  tone={tone}
-                />
-              )}
-              onPress={changeCameraMode}
-              disabled={!route}
-            />
-          </View>
-          <View style={large ? undefined : { flex: 2 }}>
-            <Button
-              testID="nav-end"
-              label={t('nav.end')}
-              variant="secondary"
-              leadingIcon={(tone) => <Icon name="stop-circle-outline" size={20} tone={tone} />}
-              onPress={confirmEnd}
-            />
-          </View>
-        </View>
+        <ButtonRow>
+          <Button
+            testID="nav-end"
+            label={t('nav.end')}
+            variant="secondary"
+            leadingIcon={(tone) => <Icon name="stop-circle-outline" size={20} tone={tone} />}
+            onPress={confirmEnd}
+          />
+          <Button
+            testID="nav-map-mode"
+            label={t(cameraMode === 'follow' ? 'nav.map.overview' : 'nav.map.follow')}
+            leadingIcon={(tone) => (
+              <Icon
+                name={cameraMode === 'follow' ? 'map-outline' : 'crosshairs-gps'}
+                size={20}
+                tone={tone}
+              />
+            )}
+            onPress={changeCameraMode}
+            disabled={!route}
+          />
+        </ButtonRow>
       }
     >
-      {view.tracking === 'foreground' && !view.practice ? (
+      <RouteConditionLegend conditions={scene?.routeConditions} blocked={scene?.blocked} />
+      {canEnableBackground && openLocationSettings ? (
+        <Button
+          testID="nav-background-settings"
+          label={t('nav.background_settings')}
+          variant="secondary"
+          onPress={() =>
+            void openLocationSettings().catch(() => announce(t('nav.background_denied')))
+          }
+        />
+      ) : view.tracking === 'foreground' && !view.practice ? (
         <View accessible accessibilityLabel={tSpeech('nav.background_denied')}>
           <Tag testID="nav-background-denied" icon="cellphone-screenshot">
             {t('nav.background_denied')}
@@ -976,7 +1034,14 @@ export default function Navigate() {
         testID="nav-help-card"
         variant="secondary"
         label={t('card.help.open')}
-        onPress={() => openCard({ kind: 'help', place: tripStore.getState().destination?.name })}
+        onPress={() =>
+          openCard({
+            kind: 'help',
+            place: transitRoute
+              ? routeSession.getState().transitWalk?.destination.name
+              : tripStore.getState().destination?.name,
+          })
+        }
       />
     </MapSheetScreen>
   );

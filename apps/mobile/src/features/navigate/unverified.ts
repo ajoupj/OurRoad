@@ -20,6 +20,16 @@ export const VIOLATION_LEADS_M = [50, 20] as const;
 
 const CAUTION_RANGE_M = VIOLATION_LEADS_M[0];
 
+export function currentCautionKinds(cautions: readonly ConditionViolation[], alongM: number) {
+  return [
+    ...new Set(
+      cautions
+        .filter(({ start_m, end_m }) => start_m <= alongM && alongM < end_m)
+        .map(({ constraint }) => constraint),
+    ),
+  ];
+}
+
 export function nearbyCaution(
   cautions: readonly ConditionViolation[],
   alongM: number,

@@ -119,7 +119,8 @@ export function useMapDragSheet(waitingForContent = false) {
       toValue,
       duration,
       easing: Easing.inOut(Easing.quad),
-      useNativeDriver: Platform.OS !== 'web',
+      // The location button follows the sheet height, which uses the native driver on Android.
+      useNativeDriver: Platform.OS === 'android',
     });
     let completed = false;
     const complete = () => {

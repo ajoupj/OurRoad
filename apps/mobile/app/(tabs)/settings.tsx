@@ -6,14 +6,16 @@ import { Alert, View } from 'react-native';
 import { usesDirectNativeApi } from '../../src/api/runtime.ts';
 import { AccessibilityForm, conditionsSummary } from '../../src/features/onboarding/forms.tsx';
 import { Scaffold } from '../../src/features/onboarding/Scaffold.tsx';
-import { levelName } from '../../src/features/routes/level.ts';
+import { PROFILE_ICONS, profileName } from '../../src/features/routes/RouteProfileChoices.tsx';
 import { tripStore } from '../../src/features/search/stores.ts';
 import {
   addToday,
+  baseConditions,
   DisplayForm,
   localDay,
   removeToday,
   routeLevelOf,
+  routeProfileOf,
   setTired,
   settingsStore,
   tiredActive,
@@ -21,8 +23,7 @@ import {
   TODAY_CONSTRAINTS,
   useSettings,
 } from '../../src/features/settings/index.ts';
-import { announce } from '../../src/platform/a11y.ts';
-import { useScreenReaderEnabled } from '../../src/platform/a11y.ts';
+import { announce, useScreenReaderEnabled } from '../../src/platform/a11y.ts';
 import { LinkRow, SectionCard, ToggleRow } from '../../src/ui/ListRow.tsx';
 
 export default function SettingsTab() {
@@ -43,7 +44,7 @@ export default function SettingsTab() {
   const todayOn = todayActive(settings, day);
   const todayUseful = todayOn || TODAY_CONSTRAINTS.some((c) => !settings.constraints.includes(c));
   const tiredOn = tiredActive(settings, day);
-  const routeLevel = routeLevelOf(settings);
+  const routeProfile = routeProfileOf(settings);
 
   const resetAll = () =>
     Alert.alert(t('settings.reset.confirm_title'), t('settings.reset.confirm_body'), [
@@ -64,15 +65,23 @@ export default function SettingsTab() {
     <Scaffold title={t('settings.title')} surface="card">
       <SectionCard title={t('settings.group.route')}>
         <LinkRow
-          testID="edit-conditions"
-          icon="wheelchair-accessibility"
-          title={t('settings.section.conditions')}
-          detail={t('route.level.summary', { level: levelName(routeLevel) })}
+          testID="edit-route-type"
+          icon={PROFILE_ICONS[routeProfile]}
+          title={t('settings.route_type')}
+          detail={profileName(routeProfile)}
+          onPress={() => router.push('/onboarding/route-type?mode=edit')}
+        />
+        <LinkRow
+          testID="edit-custom-route"
+          icon="tune-variant"
+          iconTone="teal"
+          title={t('settings.custom_route')}
+          detail={t('settings.custom_route.detail')}
           speech={conditionsSummary({
-            constraints: settings.constraints,
-            preferences: settings.preferences,
+            ...baseConditions(settings),
+            route_level: routeLevelOf(settings),
           })}
-          onPress={() => router.push('/onboarding/conditions?mode=edit')}
+          onPress={() => router.push('/settings/custom-route')}
         />
         {todayUseful ? (
           <ToggleRow

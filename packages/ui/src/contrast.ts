@@ -82,6 +82,16 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: 'ink.inverse', bg: 'ink.900', min: 4.5, use: '히어로 시작 면 흰 글자' },
   { fg: 'ink.inverse', bg: 'brand.coral-deep', min: 4.5, use: '히어로 산호 짙은 면 흰 글자' },
   { fg: 'ink.inverse', bg: 'brand.navy', min: 4.5, use: '히어로 남색 면 흰 글자' },
+  { fg: 'brand.violet', bg: 'brand.violet-bg', min: 3, use: '안전한 길 아이콘 / 보라 바탕' },
+  { fg: 'brand.green', bg: 'brand.green-bg', min: 3, use: '쾌적한 길 아이콘 / 초록 바탕' },
+  { fg: 'brand.green', bg: 'surface.card', min: 3, use: '녹지·그늘 심볼 / 흰 바탕' },
+  { fg: 'brand.green', bg: 'surface.sunken', min: 3, use: '녹지·그늘 심볼 / 회색 바탕' },
+  { fg: 'brand.amber', bg: 'surface.card', min: 3, use: '쉼터 심볼 / 흰 바탕' },
+  { fg: 'brand.amber', bg: 'surface.sunken', min: 3, use: '쉼터 심볼 / 회색 바탕' },
+  { fg: 'brand.amber', bg: 'brand.amber-bg', min: 3, use: '쉼터 심볼 / 주황 바탕' },
+  { fg: 'brand.coral-deep', bg: 'brand.coral-bg', min: 3, use: '휴식이 있는 길 아이콘' },
+  { fg: 'brand.coral-deep', bg: 'surface.sunken', min: 3, use: '열환경 심볼 / 회색 바탕' },
+  { fg: 'brand.navy', bg: 'surface.sunken', min: 3, use: '기본 경로 아이콘 / 회색 바탕' },
 ];
 
 export const FORBIDDEN_PAIRS: readonly ContrastPair[] = [

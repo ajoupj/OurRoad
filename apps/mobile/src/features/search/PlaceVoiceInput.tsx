@@ -136,30 +136,37 @@ type PlaceVoice = ReturnType<typeof usePlaceVoiceInput>;
 export function PlaceVoiceButton({
   voice,
   testID,
-  label,
+  iconOnly,
 }: {
   voice: PlaceVoice;
   testID: string;
-  label: string;
+  iconOnly: boolean;
 }) {
   const idle = voice.phase === 'idle';
   const recording = voice.phase === 'recording';
+  const label = t(
+    idle ? 'search.voice.start' : recording ? 'search.voice.finish' : 'search.voice.cancel',
+  );
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={
-        idle ? label : t(recording ? 'search.voice.finish' : 'search.voice.cancel')
-      }
+      accessibilityLabel={label}
       accessibilityHint={idle ? t('search.voice.hint') : undefined}
       onPress={idle ? voice.start : recording ? voice.finish : voice.cancel}
       style={({ pressed }) => ({
-        width: size['touch-min-android-dp'],
-        height: size['touch-min-android-dp'],
+        minHeight: size['touch-min-android-dp'],
+        minWidth: size['touch-min-android-dp'],
         flexShrink: 0,
+        paddingHorizontal: iconOnly ? 0 : space['3'],
+        paddingVertical: space['1'],
+        flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
+        gap: space['2'],
         borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: colorAt(recording ? 'brand.route' : 'line.control'),
         backgroundColor: colorAt(recording || pressed ? 'surface.selected' : 'surface.card'),
       })}
     >
@@ -167,6 +174,11 @@ export function PlaceVoiceButton({
         name={idle ? 'microphone-outline' : recording ? 'stop-circle-outline' : 'close'}
         tone="brand.route-ink"
       />
+      {!iconOnly ? (
+        <AppText variant="label" weight={600}>
+          {label}
+        </AppText>
+      ) : null}
     </Pressable>
   );
 }

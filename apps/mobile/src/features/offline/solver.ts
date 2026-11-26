@@ -1,16 +1,20 @@
 import {
   CONDITION_VIOLATION_MAX,
   DEFAULT_CLIENT_POLICY,
+  PREFERENCE_DETOUR_CAP,
+  ProfiledWalkRouteRequest,
+  ROUTE_PROFILE_MAX_ALTERNATIVES,
+  TIRED_DETOUR_CAP,
   UNVERIFIED_SPAN_COORDS_MAX,
   UNVERIFIED_SPAN_MAX,
-  WalkRouteRequest,
   type ConstraintKey,
   type ConditionViolation,
   type NoRouteReason,
+  type ProfiledWalkRouteRequestInput,
   type UnverifiedAttribute,
   type UnverifiedSummary,
   type WalkRoute,
-  type WalkRouteRequestInput,
+  type WalkRouteProfile,
   type WalkRouteResponse,
 } from '@modu/contracts';
 import {
@@ -18,12 +22,16 @@ import {
   dist,
   localFrame,
   projectOnSegment,
+  routeCrossingSpans,
   shortestIndexedPath,
+  walkingSegmentOffsets,
   type LatLng,
   type ManeuverSegment,
 } from '@modu/nav-core';
 import { containsOfflinePoint, OfflineEdgeFlag, type OfflineWalkingGraph } from './pack.ts';
-import { environmentForEdges, prioritizeEnvironmentRoutes } from './environment.ts';
+import { environmentForEdges, prioritizePreferredRoutes } from './environment.ts';
+import { routeEnvironmentSpans, routeStructureSpans } from './route-condition-spans.ts';
+import { createCustomPreferenceRule, createProfileRule } from './route-profiles.ts';
 
 // The dated policy identifier distinguishes local responses from the online API.
 export const OFFLINE_POLICY_VERSION = '2026-11-21.0';
@@ -37,6 +45,8 @@ const CONNECTOR_THRESHOLD_M = 5;
 const METRES_PER_DEGREE = 111_195;
 const ALTERNATIVE_PENALTY = 1.5;
 const MAX_ALTERNATIVE_OVERLAP = 0.7;
+const MAX_PROFILE_ALTERNATIVE_OVERLAP = 0.85;
+const ROUTE_WORK_SLICE_MS = 8;
 
 type Point = [lng: number, lat: number];
 
@@ -188,7 +198,7 @@ interface Candidate {
   path: Path;
   lengths: Map<number, number>;
   distance: number;
-  burdenCost: number;
+  score: number;
 }
 
 function segmentKey(graph: OfflineWalkingGraph, edge: number): number {
@@ -197,10 +207,14 @@ function segmentKey(graph: OfflineWalkingGraph, edge: number): number {
   return Math.min(from, to) * graph.nodeCount + Math.max(from, to);
 }
 
-function describeCandidate(graph: OfflineWalkingGraph, path: Path): Candidate {
+function describeCandidate(
+  graph: OfflineWalkingGraph,
+  path: Path,
+  scoreEdge: (edge: number) => number,
+): Candidate {
   const lengths = new Map<number, number>();
   let distance = 0;
-  let burdenCost = 2 * (path.origin.distance + path.destination.distance);
+  let score = 2 * (path.origin.distance + path.destination.distance);
   for (const { edge, from, to } of path.parts) {
     const fraction = to - from;
     if (fraction === 0) continue;
@@ -208,17 +222,17 @@ function describeCandidate(graph: OfflineWalkingGraph, path: Path): Candidate {
     const key = segmentKey(graph, edge);
     lengths.set(key, (lengths.get(key) ?? 0) + metres);
     distance += metres;
-    burdenCost += fraction * graph.edgeSearchCost(edge);
+    score += fraction * scoreEdge(edge);
   }
-  return { path, lengths, distance, burdenCost };
+  return { path, lengths, distance, score };
 }
 
-function isDistinct(a: Candidate, b: Candidate): boolean {
+function isDistinct(a: Candidate, b: Candidate, overlap = MAX_ALTERNATIVE_OVERLAP): boolean {
   let shared = 0;
   for (const [key, length] of a.lengths) {
     shared += Math.min(length, b.lengths.get(key) ?? 0);
   }
-  return shared < Math.min(a.distance, b.distance) * MAX_ALTERNATIVE_OVERLAP;
+  return shared < Math.min(a.distance, b.distance) * overlap;
 }
 
 function penalizeDirection(
@@ -234,45 +248,67 @@ function penalizeDirection(
   }
 }
 
-function alternativePaths(
+function* alternativeCandidates(
+  graph: OfflineWalkingGraph,
+  first: Path,
+  origin: Snap[],
+  destination: Snap[],
+  allowed: (edge: number) => boolean,
+  attempts: number,
+  profileCost?: (edge: number) => number,
+): Generator<Candidate> {
+  let penalties: Float64Array | undefined;
+  let path: Path | null = first;
+  const searchCost = profileCost ?? ((edge: number) => graph.edgeLengthM(edge));
+  const scoreEdge = profileCost ?? ((edge: number) => graph.edgeSearchCost(edge));
+  for (let i = 0; i < attempts && path; i++) {
+    const candidate = describeCandidate(graph, path, scoreEdge);
+    if (candidate.distance === 0) break;
+    yield candidate;
+    if (i + 1 === attempts) break;
+    const factors = (penalties ??= new Float64Array(graph.edgeCount));
+    // Penalize both directions once for each segment used by the latest path.
+    for (const key of candidate.lengths.keys()) {
+      const from = Math.floor(key / graph.nodeCount);
+      const to = key % graph.nodeCount;
+      penalizeDirection(graph, factors, from, to);
+      if (from !== to) penalizeDirection(graph, factors, to, from);
+    }
+    path = search(
+      graph,
+      origin,
+      destination,
+      allowed,
+      (edge) => searchCost(edge) * (factors[edge] || 1),
+    );
+  }
+}
+
+function* alternativePaths(
   graph: OfflineWalkingGraph,
   first: Path,
   origin: Snap[],
   destination: Snap[],
   allowed: (edge: number) => boolean,
   count: number,
-): Path[] {
-  let penalties: Float64Array | undefined;
+): Generator<void, RankedPath[]> {
   const candidates: Candidate[] = [];
-  let path: Path | null = first;
-  // The online rule engine also tries up to four searches per requested route.
-  for (let i = 0; i < count * 4 && path; i++) {
-    const candidate = describeCandidate(graph, path);
-    if (candidate.distance === 0) break;
+  for (const candidate of alternativeCandidates(
+    graph,
+    first,
+    origin,
+    destination,
+    allowed,
+    count * 4,
+  )) {
     if (candidates.every((kept) => isDistinct(kept, candidate))) {
       candidates.push(candidate);
       if (candidates.length === count) break;
     }
-    if (i + 1 < count * 4) {
-      const factors = (penalties ??= new Float64Array(graph.edgeCount));
-      // Penalize both directions once for each segment used by the latest path.
-      for (const key of candidate.lengths.keys()) {
-        const from = Math.floor(key / graph.nodeCount);
-        const to = key % graph.nodeCount;
-        penalizeDirection(graph, factors, from, to);
-        if (from !== to) penalizeDirection(graph, factors, to, from);
-      }
-      path = search(
-        graph,
-        origin,
-        destination,
-        allowed,
-        (edge) => graph.edgeLengthM(edge) * (factors[edge] || 1),
-      );
-    }
+    yield;
   }
   // The model can order eligible routes. It cannot admit an edge or discard a candidate.
-  return candidates.sort((a, b) => a.burdenCost - b.burdenCost).map((c) => c.path);
+  return candidates.sort((a, b) => a.score - b.score).map(({ path }) => ({ path }));
 }
 
 const CONSTRAINT_ATTRIBUTES: Record<ConstraintKey, UnverifiedAttribute> = {
@@ -321,6 +357,202 @@ function pointOn(graph: OfflineWalkingGraph, edge: number, fraction: number): Po
   return [from[0] + (to[0] - from[0]) * fraction, from[1] + (to[1] - from[1]) * fraction];
 }
 
+type RankedPath = { path: Path; profiles?: WalkRouteProfile[]; mappedRestPlaceCount?: number };
+
+function pathLength(graph: OfflineWalkingGraph, path: Path): number {
+  return path.parts.reduce(
+    (total, { edge, from, to }) => total + graph.edgeLengthM(edge) * (to - from),
+    path.origin.distance + path.destination.distance,
+  );
+}
+
+function pathGeometryKey(graph: OfflineWalkingGraph, path: Path): string {
+  const parts = path.parts.filter((part) => part.from < part.to);
+  if (!parts.length) return '';
+  const first = parts[0]!;
+  return [
+    pointOn(graph, first.edge, first.from),
+    ...parts.map(({ edge, to }) => pointOn(graph, edge, to)),
+  ]
+    .map(([lng, lat]) => `${lng.toFixed(8)},${lat.toFixed(8)}`)
+    .join(';');
+}
+
+type ProfileSearch = {
+  graph: OfflineWalkingGraph;
+  input: ProfiledWalkRouteRequest;
+  baseline: Path;
+  origin: Snap[];
+  destination: Snap[];
+  allowed: (edge: number) => boolean;
+  required: ReadonlySet<ConstraintKey>;
+};
+
+function profileDetourLimit({ graph, input, baseline }: ProfileSearch): number {
+  const cap = input.pace === 'TIRED' ? TIRED_DETOUR_CAP : PREFERENCE_DETOUR_CAP;
+  return pathLength(graph, baseline) * (1 + cap);
+}
+
+function profileSearchRules(
+  { graph, input, baseline, allowed, required }: ProfileSearch,
+  profile: Exclude<WalkRouteProfile, 'DEFAULT'>,
+) {
+  const rule = createProfileRule(graph, profile, input.origin);
+  const { allowsEdge } = rule;
+  const mandatory =
+    profile === 'MOBILITY'
+      ? constraintFilter(
+          graph,
+          new Set<ConstraintKey>([
+            ...required,
+            'AVOID_STAIRS',
+            'AVOID_STEEP_SLOPE',
+            'AVOID_KERB',
+            'AVOID_NARROW',
+          ]),
+          input.min_width_m,
+        )
+      : allowed;
+  return {
+    costOf: rule.costOf,
+    filter: allowsEdge ? (edge: number) => mandatory(edge) && allowsEdge(edge) : mandatory,
+    rankedPath(path: Path): RankedPath | null {
+      const mappedRestPlaceCount = rule.restCount?.(path.parts);
+      const supported =
+        mappedRestPlaceCount === undefined
+          ? rule.supports(path.parts, baseline.parts)
+          : mappedRestPlaceCount > 0;
+      return supported ? { path, profiles: [profile], mappedRestPlaceCount } : null;
+    },
+  };
+}
+
+function* selectedProfilePaths(
+  context: ProfileSearch,
+  profile: WalkRouteProfile,
+): Generator<void, RankedPath[]> {
+  const { graph, input, baseline, origin, destination, allowed } = context;
+  const rule = profile === 'DEFAULT' ? null : profileSearchRules(context, profile);
+  const filter = rule?.filter ?? allowed;
+  const distanceCost = (edge: number) => graph.edgeLengthM(edge);
+  const shortest = baseline.parts.every(({ edge, from, to }) => from === to || filter(edge))
+    ? baseline
+    : search(graph, origin, destination, filter, distanceCost);
+  if (!shortest) return [];
+  yield;
+  const costCache = rule ? new Float64Array(graph.edgeCount) : null;
+  const costOf =
+    rule && costCache
+      ? (edge: number) => costCache[edge] || (costCache[edge] = rule.costOf(edge))
+      : distanceCost;
+  const first = rule ? (search(graph, origin, destination, filter, costOf) ?? shortest) : shortest;
+  yield;
+
+  const limit = Math.min(input.max_alternatives, ROUTE_PROFILE_MAX_ALTERNATIVES);
+  const maxLength = profileDetourLimit({ ...context, baseline: shortest });
+  const discovered = new Map<string, Candidate & RankedPath & { fallback: boolean }>();
+  const keep = (candidate: Candidate) => {
+    const { path } = candidate;
+    if (candidate.distance + path.origin.distance + path.destination.distance > maxLength) return;
+    const key = pathGeometryKey(graph, path);
+    const prior = discovered.get(key);
+    if (!key || (prior && prior.score <= candidate.score)) return;
+    const ranked = rule ? rule.rankedPath(path) : { path, profiles: [profile] };
+    discovered.set(key, {
+      ...candidate,
+      ...(ranked ?? { profiles: ['DEFAULT'] }),
+      fallback: ranked === null,
+    });
+  };
+  for (const candidate of alternativeCandidates(
+    graph,
+    first,
+    origin,
+    destination,
+    filter,
+    limit * 4,
+    costOf,
+  )) {
+    keep(candidate);
+    if (limit === 1 && candidate.path === first) {
+      const match = discovered.values().next().value;
+      if (match && !match.fallback) return [match];
+    }
+    yield;
+  }
+  if (rule) keep(describeCandidate(graph, shortest, costOf));
+  const pickDistinct = () => {
+    const candidates: (Candidate & RankedPath)[] = [];
+    const ordered = [...discovered.values()].sort(
+      (a, b) =>
+        Number(a.fallback) - Number(b.fallback) ||
+        (a.fallback ? a.distance - b.distance : a.score - b.score || a.distance - b.distance),
+    );
+    for (const candidate of ordered) {
+      if (
+        candidates.every((kept) => isDistinct(kept, candidate, MAX_PROFILE_ALTERNATIVE_OVERLAP))
+      ) {
+        candidates.push(candidate);
+        if (candidates.length === limit) break;
+      }
+    }
+    return candidates;
+  };
+  let candidates = pickDistinct();
+  if (rule && limit > 1 && candidates.length < limit) {
+    // Distance alternatives can reveal eligible routes the selected profile didn't explore.
+    for (const candidate of alternativeCandidates(
+      graph,
+      shortest,
+      origin,
+      destination,
+      filter,
+      limit * 2,
+      distanceCost,
+    )) {
+      keep(describeCandidate(graph, candidate.path, costOf));
+      candidates = pickDistinct();
+      if (candidates.length === limit) break;
+      yield;
+    }
+  }
+  return candidates;
+}
+
+function* profiledPaths(context: ProfileSearch): Generator<void, RankedPath[]> {
+  const { graph, input, baseline, origin, destination } = context;
+  const matched = new Map<string, RankedPath>();
+  const maxLength = profileDetourLimit(context);
+
+  const keep = (path: Path, profile: WalkRouteProfile, mappedRestPlaceCount?: number) => {
+    const key = pathGeometryKey(graph, path);
+    if (!key) return;
+    const prior = matched.get(key);
+    if (prior) {
+      prior.profiles!.push(profile);
+      if (mappedRestPlaceCount !== undefined) prior.mappedRestPlaceCount = mappedRestPlaceCount;
+    } else if (matched.size < input.max_alternatives) {
+      matched.set(key, { path, profiles: [profile], mappedRestPlaceCount });
+    }
+  };
+
+  for (const profile of input.profiles ?? []) {
+    if (profile === 'DEFAULT') {
+      keep(baseline, profile);
+      continue;
+    }
+    const rule = profileSearchRules(context, profile);
+    const path = search(graph, origin, destination, rule.filter, rule.costOf);
+    yield;
+    if (!path || pathLength(graph, path) > maxLength) continue;
+    const ranked = rule.rankedPath(path);
+    if (ranked) keep(path, profile, ranked.mappedRestPlaceCount);
+  }
+
+  if (!matched.size) keep(baseline, 'DEFAULT');
+  return [...matched.values()];
+}
+
 function unverifiedSpans(coords: Point[], cumulative: number[]): WalkRoute['unverified_spans'] {
   // Preserve distances over exceptionally complex paths by retaining the full
   // navigation geometry and sampling only the warning overlay if it exceeds its limit.
@@ -345,7 +577,7 @@ function unverifiedSpans(coords: Point[], cumulative: number[]): WalkRoute['unve
 function assemble(
   graph: OfflineWalkingGraph,
   path: Path,
-  input: WalkRouteRequest,
+  input: ProfiledWalkRouteRequest,
   constraints: ConstraintKey[],
   at: Date,
 ): WalkRoute | null {
@@ -403,15 +635,11 @@ function assemble(
   }
 
   const geometry = [segments[0]!.coords[0]!, ...segments.map((segment) => segment.coords[1]!)];
-  const frame = localFrame({ lng: geometry[0]![0], lat: geometry[0]![1] });
-  const cumulative = [0];
-  let prev = frame.toXY({ lng: geometry[0]![0], lat: geometry[0]![1] });
-  for (const [lng, lat] of geometry.slice(1)) {
-    const xy = frame.toXY({ lng, lat });
-    cumulative.push(cumulative.at(-1)! + dist(prev, xy));
-    prev = xy;
-  }
+  const cumulative = walkingSegmentOffsets(segments);
   const lengthM = cumulative.at(-1)!;
+  const environmentSpans = routeEnvironmentSpans(graph, segments, cumulative);
+  const crossingSpans = routeCrossingSpans(segments, cumulative);
+  const structureSpans = routeStructureSpans(graph.edgeStructures, segments, cumulative);
   const cautions: ConditionViolation[] = [];
   const previous = new Map<ConstraintKey, { index: number; span: ConditionViolation }>();
   const thresholds = DEFAULT_CLIENT_POLICY.thresholds;
@@ -472,6 +700,9 @@ function assemble(
     segment_attributes: [],
     rest_facilities: [],
     environment: environmentForEdges(graph, path.parts),
+    ...(environmentSpans.length ? { environment_spans: environmentSpans } : {}),
+    ...(crossingSpans.length ? { crossing_spans: crossingSpans } : {}),
+    ...(structureSpans.length ? { structure_spans: structureSpans } : {}),
     maneuvers: buildManeuvers(
       segments,
       input.voice_guidance
@@ -498,12 +729,12 @@ function summarizeUnknown(path: Path, constraints: ConstraintKey[]): UnverifiedS
   };
 }
 
-export function routeOfflineWalk(
+function* planOfflineWalk(
   graph: OfflineWalkingGraph,
-  request: WalkRouteRequestInput,
-  at: Date = new Date(),
-): WalkRouteResponse {
-  const input = WalkRouteRequest.parse(request);
+  request: ProfiledWalkRouteRequestInput,
+  at: Date,
+): Generator<void, WalkRouteResponse> {
+  const input = ProfiledWalkRouteRequest.parse(request);
   const level = input.level ?? 'BASIC';
   const required = new Set(input.constraints);
   if (input.min_width_m !== undefined) required.add('AVOID_NARROW');
@@ -539,9 +770,12 @@ export function routeOfflineWalk(
     return fail('OUT_OF_SERVICE_AREA');
   }
   const origin = nearestSnaps(graph, input.origin);
+  yield;
   const destination = nearestSnaps(graph, input.destination);
+  yield;
   const allowed = constraintFilter(graph, required, input.min_width_m);
   const path = search(graph, origin, destination, allowed);
+  yield;
   if (!path) {
     // A custom wheelchair width with missing measurements stays unverified.
     // This search only diagnoses missing evidence and never supplies a route.
@@ -553,6 +787,7 @@ export function routeOfflineWalk(
         constraintFilter(graph, required, input.min_width_m, true),
       );
       if (candidate) return fail('ONLY_UNVERIFIED', summarizeUnknown(candidate, constraints));
+      yield;
     }
     return fail(
       required.size > 0 && search(graph, origin, destination, () => true)
@@ -565,22 +800,110 @@ export function routeOfflineWalk(
     return fail('ONLY_UNVERIFIED', summarizeUnknown(path, constraints));
   }
   const routes: WalkRoute[] = [];
-  for (const candidate of alternativePaths(
-    graph,
-    path,
-    origin,
-    destination,
-    allowed,
-    input.max_alternatives,
-  )) {
-    const route = assemble(graph, candidate, input, constraints, at);
-    if (route) routes.push({ ...route, rank: routes.length + 1 });
+  const preferenceScores = new Map<string, number>();
+  const context = { graph, input, baseline: path, origin, destination, allowed, required };
+  const named = Boolean(input.profile || input.profiles);
+  const customRule = named
+    ? null
+    : createCustomPreferenceRule(
+        graph,
+        input.preferences,
+        input.origin,
+        input.max_alternatives === 1,
+      );
+  const candidates: RankedPath[] = input.profile
+    ? yield* selectedProfilePaths(context, input.profile)
+    : input.profiles
+      ? yield* profiledPaths(context)
+      : yield* alternativePaths(graph, path, origin, destination, allowed, input.max_alternatives);
+  if (customRule) {
+    // Look for a route the distance alternatives would miss, using the same hard filter.
+    const preferred = search(graph, origin, destination, allowed, customRule.costOf);
+    yield;
+    if (preferred && pathLength(graph, preferred) <= profileDetourLimit(context)) {
+      const geometry = pathGeometryKey(graph, preferred);
+      if (geometry && !candidates.some(({ path }) => pathGeometryKey(graph, path) === geometry))
+        candidates.push({ path: preferred });
+    }
   }
+  for (const candidate of candidates) {
+    const route = assemble(graph, candidate.path, input, constraints, at);
+    yield;
+    if (!route) continue;
+    const preferenceEvidence = customRule?.evidence(candidate.path.parts);
+    if (preferenceEvidence) preferenceScores.set(route.route_id, preferenceEvidence.score);
+    const restCount = candidate.mappedRestPlaceCount ?? preferenceEvidence?.mappedRestPlaceCount;
+    const shadeWeighted = candidate.profiles?.includes('COMFORT');
+    routes.push({
+      ...route,
+      rank: routes.length + 1,
+      ...(candidate.profiles ? { profiles: candidate.profiles } : {}),
+      ...(restCount === undefined ? {} : { mapped_rest_place_count: restCount }),
+      environment:
+        shadeWeighted && route.environment
+          ? { ...route.environment, ranking_applied: true }
+          : route.environment,
+    });
+  }
+  const profileFallback =
+    input.profile !== undefined &&
+    input.profile !== 'DEFAULT' &&
+    routes.some((route) => route.profiles?.includes('DEFAULT'));
   return routes.length
     ? {
         ...response,
-        routes: prioritizeEnvironmentRoutes(routes, input.preferences, input.pace === 'TIRED'),
+        fallback: profileFallback ? [{ level, reason: 'PROFILE_UNAVAILABLE' }] : response.fallback,
+        routes: named
+          ? routes
+          : prioritizePreferredRoutes(
+              routes,
+              input.preferences,
+              input.pace === 'TIRED',
+              preferenceScores,
+            ).slice(0, input.max_alternatives),
         no_route_reason: null,
       }
-    : response;
+    : input.profile && input.profile !== 'DEFAULT'
+      ? fail('PROFILE_UNAVAILABLE')
+      : response;
+}
+
+export function routeOfflineWalk(
+  graph: OfflineWalkingGraph,
+  request: ProfiledWalkRouteRequestInput,
+  at: Date = new Date(),
+): WalkRouteResponse {
+  const work = planOfflineWalk(graph, request, at);
+  let step = work.next();
+  while (!step.done) step = work.next();
+  return step.value;
+}
+
+export async function routeOfflineWalkAsync(
+  graph: OfflineWalkingGraph,
+  request: ProfiledWalkRouteRequestInput,
+  signal?: AbortSignal,
+  at: Date = new Date(),
+): Promise<WalkRouteResponse> {
+  const checkAborted = () => {
+    if (!signal?.aborted) return;
+    const error = new Error('Walking route calculation aborted');
+    error.name = 'AbortError';
+    throw error;
+  };
+  const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const work = planOfflineWalk(graph, request, at);
+  checkAborted();
+  await nextTurn();
+  let sliceStart = performance.now();
+  for (;;) {
+    checkAborted();
+    const step = work.next();
+    if (step.done) return step.value;
+    // Keep each graph search intact and give rendering and input time between searches.
+    if (performance.now() - sliceStart >= ROUTE_WORK_SLICE_MS) {
+      await nextTurn();
+      sliceStart = performance.now();
+    }
+  }
 }

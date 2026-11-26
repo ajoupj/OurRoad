@@ -13,6 +13,7 @@ import {
   type OpsPolicyCreateRequest,
   PolicyValues,
 } from '@modu/contracts';
+import { koreaToday } from '@modu/core';
 import type { Pool } from '@modu/db';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { pruneUsageAndSnapshots, recomputeAllRegions } from '../priority/recompute.ts';
@@ -356,7 +357,7 @@ export function createOpsHandlers({
     if (violations.length)
       throw new ProblemError('validation-failed', { detail: violations.join('; ') });
     const t = now();
-    const day = new Date(t.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+    const day = koreaToday(t);
     const client = await pool.connect();
     try {
       await client.query('begin');

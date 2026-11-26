@@ -16,6 +16,7 @@ import android.os.Build
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.LruCache
+import androidx.core.graphics.PathParser
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.label.CompetitionType
@@ -24,6 +25,7 @@ import com.kakao.vectormap.label.LabelLayer
 import com.kakao.vectormap.label.LabelLayerOptions
 import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
+import com.kakao.vectormap.label.LabelStyles
 import com.kakao.vectormap.label.TransformMethod
 import org.json.JSONObject
 import kotlin.math.ceil
@@ -35,17 +37,23 @@ import kotlin.math.roundToInt
 internal data class OverlayPress(val type: String, val id: String)
 
 private val ALTERNATIVE_LABEL_FRACTIONS = doubleArrayOf(0.3, 0.7, 0.4, 0.6)
-private val GEOMETRY_KEYS = listOf("routes", "unverified", "blocked", "hot", "segments", "envLines", "areas")
+private val GEOMETRY_KEYS = listOf("routes", "routeConditions", "unverified", "blocked", "hot", "segments", "envLines", "areas")
 private val SCENE_LABEL_KEYS = listOf("markers", "dots")
 private val SCENE_KEYS = (GEOMETRY_KEYS + SCENE_LABEL_KEYS).distinct()
 private const val MAP_LEVEL_OFFSET = 20
-private const val LIVE_BUS_MOVE_MS = 250
+private const val LIVE_BUS_MOVE_MS = 700
+// Match the vehicle prediction interval so the label keeps moving between estimates.
+private const val ESTIMATED_BUS_MOVE_MS = 1_000
+private const val LIVE_BUS_TOUCH_DP = 48f
+// Native zoom grows as the camera gets closer. The SDK switches bitmaps without replacing the label.
+private val LIVE_BUS_ZOOM_SCALES = listOf(0 to 0.42f, 14 to 0.52f, 16 to 0.64f, 18 to 0.72f)
 private val BUS_PAINT = Regex("^#[0-9a-fA-F]{6}$")
 
 internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONObject?) {
   private val geometry = KakaoGeometry(map)
   private val layers = mutableMapOf<Int, LabelLayer>()
   private val icons = LruCache<String, LabelStyle>(128)
+  private val liveBusIcons = LruCache<LiveBusAppearance, LabelStyles>(24)
   private var scene = JSONObject()
   private var sceneKeys = emptyMap<String, String>()
   private val sceneLabels = mutableListOf<Label>()
@@ -67,15 +75,21 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
   }
 
   private data class Hazard(val position: LatLng, val kind: String, val onRoute: Boolean)
-  private data class LiveBusLabel(val label: Label, val text: String, val color: Int?, var position: LatLng)
+  private data class LiveBusAppearance(val text: String, val color: Int?, val estimated: Boolean)
+  private data class LiveBusLabel(
+    val label: Label,
+    var appearance: LiveBusAppearance,
+    var interactive: Boolean,
+    var position: LatLng,
+  )
 
   fun setStyle(next: JSONObject?) {
     style = next
     icons.evictAll()
+    liveBusIcons.evictAll()
     geometry.render(scene, style)
     renderSceneLabels()
-    clearLiveBusLabels()
-    renderLiveBuses(scene.optJSONArray("markers").objects().filter(::isLiveBus))
+    liveBusLabels.values.forEach { it.label.changeStyles(liveBusStyles(it.appearance), false) }
     hazardLabels.values.forEach(Label::remove)
     hazardLabels.clear()
     hazardZoom = -1
@@ -165,7 +179,9 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       if (text.isEmpty()) continue
       val tone = if (selected) "accent" else "plain"
       val rank = if (selected) 7 else 6
-      label(path[index], chip(text, tone, false), rank, OverlayPress("route", route.optString("id")))
+      val anchor = route.optJSONObject("labelAt")?.coordinate() ?: path[index]
+      label(anchor, chip(text, tone, false, style.routeColor(route)), rank,
+        OverlayPress("route", route.optString("id")))
         ?.let(sceneLabels::add)
     }
 
@@ -192,21 +208,36 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       val position = marker.optJSONObject("position")?.coordinate() ?: continue
       val id = marker.optString("id")
       if (id.isEmpty() || !visible.add(id)) continue
-      val text = marker.optString("label")
-      val color = marker.optJSONObject("liveBus")?.optString("color")
-        ?.takeIf(BUS_PAINT::matches)?.let(Color::parseColor)
+      val bus = marker.optJSONObject("liveBus") ?: continue
+      val text = (bus.opt("routeNumber") as? String)?.trim().orEmpty().ifEmpty { marker.optString("label") }
+      val color = bus.optString("color").takeIf(BUS_PAINT::matches)?.let(Color::parseColor)
+      val appearance = LiveBusAppearance(text, color, bus.optBoolean("estimated"))
+      val interactive = marker.optBoolean("interactive")
       val previous = liveBusLabels[id]
-      if (previous != null && previous.text == text && previous.color == color) {
-        if (previous.position != position) {
-          if (animate) previous.label.moveTo(position, LIVE_BUS_MOVE_MS)
-          else previous.label.moveTo(position)
-          previous.position = position
+      if (previous == null) {
+        val press = if (interactive) OverlayPress("marker", id) else null
+        val options = LabelOptions.from(position).setStyles(liveBusStyles(appearance))
+          .setClickable(interactive).setTag(press).setTransform(TransformMethod.Default)
+        layer(10)?.addLabel(options)?.let {
+          liveBusLabels[id] = LiveBusLabel(it, appearance, interactive, position)
         }
-      } else {
-        liveBusLabels.remove(id)?.label?.remove()
-        label(position, chip(text, "plain", false, liveBus = true, busPaint = color), 10)?.let {
-          liveBusLabels[id] = LiveBusLabel(it, text, color, position)
-        }
+        continue
+      }
+
+      if (previous.appearance != appearance) {
+        previous.label.changeStyles(liveBusStyles(appearance), false)
+        previous.appearance = appearance
+      }
+      if (previous.interactive != interactive) {
+        previous.label.setClickable(interactive)
+        previous.label.setTag(if (interactive) OverlayPress("marker", id) else null)
+        previous.interactive = interactive
+      }
+      if (previous.position != position) {
+        val duration = if (appearance.estimated) ESTIMATED_BUS_MOVE_MS else LIVE_BUS_MOVE_MS
+        if (animate) previous.label.moveTo(position, duration)
+        else previous.label.moveTo(position)
+        previous.position = position
       }
     }
     for (id in liveBusLabels.keys - visible) liveBusLabels.remove(id)?.label?.remove()
@@ -243,7 +274,14 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     val (rank, icon) = when (kind) {
       "FAVORITE" -> 8 to favoriteIcon()
       "BUS" -> 10 to chip(text, "bus", press != null)
-      "POINT" -> 9 to if (press != null) searchIcon() else chip(text, if (marker.optBoolean("muted")) "muted" else "plain", false)
+      "POINT" -> {
+        val feature = marker.optString("routeFeature")
+        if (feature in setOf("GREEN", "SHADE") && style?.has("routeFeatureGlyphs") == true) {
+          5 to routeFeatureIcon(feature)
+        } else {
+          9 to if (press != null) searchIcon() else chip(text, if (marker.optBoolean("muted")) "muted" else "plain", false)
+        }
+      }
       else -> (if (kind == "END" && press != null) 10 else 9) to chip(text, "accent", press != null)
     }
     label(position, icon, rank, press)?.let(sceneLabels::add)
@@ -313,12 +351,12 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     }
   }
 
-  private fun chip(text: String, tone: String, interactive: Boolean, liveBus: Boolean = false, busPaint: Int? = null): LabelStyle =
-    icon("chip:$tone:$interactive:$liveBus:$busPaint:$text", anchor = if (liveBus) 0.5f else 1f) {
+  private fun chip(text: String, tone: String, interactive: Boolean, profileColor: Int? = null): LabelStyle =
+    icon("chip:$tone:$interactive:$profileColor:$text", anchor = 1f) {
       val colors = style?.optJSONObject("label")
       val ink = colors.color("ink", 0xff1a2230.toInt())
       val surface = colors.color("surface", Color.WHITE)
-      val accent = colors.color("accent", 0xff086950.toInt())
+      val accent = profileColor ?: colors.color("accent", 0xff086950.toInt())
       val accentInk = colors.color("accentInk", Color.WHITE)
       val fill = when (tone) {
         "accent" -> accent
@@ -328,9 +366,9 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
       val edge = when (tone) {
         "accent" -> accent
         "bus" -> surface
-        else -> colors.color("border", 0xff727884.toInt())
+        else -> profileColor ?: colors.color("border", 0xff727884.toInt())
       }
-      val foreground = if (tone == "accent" || tone == "bus") accentInk else ink
+      val foreground = if (tone == "accent" || tone == "bus") accentInk else profileColor ?: ink
       val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = foreground
         textSize = (colors?.optDouble("fontSize", 15.0) ?: 15.0).toFloat().coerceIn(10f, 34f)
@@ -338,10 +376,9 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
         textAlign = Paint.Align.CENTER
       }
       val display = TextUtils.ellipsize(text, textPaint, 220f, TextUtils.TruncateAt.END).toString()
-      val leading = if (liveBus) 22f else 0f
-      val width = maxOf(if (interactive) 44f else 24f, textPaint.measureText(display) + 24f + leading)
+      val width = maxOf(if (interactive) 44f else 24f, textPaint.measureText(display) + 24f)
       val height = maxOf(if (interactive) 44f else 30f, textPaint.textSize * 1.3f + 10f)
-      bitmap(width, height + if (liveBus) 0f else 6f) { canvas, paint ->
+      bitmap(width, height + 6f) { canvas, paint ->
         val rect = RectF(1f, 1f, width - 1, height - 1)
         val radius = height / 2
         paint.color = if (tone == "muted") withAlpha(fill, 204) else fill
@@ -351,31 +388,90 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
         paint.color = edge
         if (tone == "muted") paint.pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
         canvas.drawRoundRect(rect, radius, radius, paint)
-        if (liveBus) drawBusSilhouette(canvas, paint, 10f, (height - 18f) / 2, ink, surface, busPaint ?: ink)
-        canvas.drawText(display, (width + leading) / 2, textBaseline(textPaint, height / 2), textPaint)
+        canvas.drawText(display, width / 2, textBaseline(textPaint, height / 2), textPaint)
       }
     }
 
-  private fun drawBusSilhouette(canvas: Canvas, paint: Paint, x: Float, y: Float, ink: Int, surface: Int, fill: Int) {
-    val body = RectF(x + 0.75f, y + 0.75f, x + 15.25f, y + 15.25f)
-    paint.style = Paint.Style.FILL
-    paint.color = fill
-    canvas.drawRoundRect(body, 4f, 4f, paint)
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 1.5f
-    paint.color = ink
-    canvas.drawRoundRect(body, 4f, 4f, paint)
-    val glass = RectF(x + 2.5f, y + 2.5f, x + 13.5f, y + 8f)
-    paint.style = Paint.Style.FILL
-    paint.color = surface
-    canvas.drawRoundRect(glass, 1f, 1f, paint)
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 1f
-    paint.color = ink
-    canvas.drawRoundRect(glass, 1f, 1f, paint)
-    paint.style = Paint.Style.FILL
-    canvas.drawRoundRect(x + 2f, y + 14f, x + 6f, y + 18f, 1f, 1f, paint)
-    canvas.drawRoundRect(x + 10f, y + 14f, x + 14f, y + 18f, 1f, 1f, paint)
+  private fun liveBusStyles(appearance: LiveBusAppearance): LabelStyles {
+    liveBusIcons.get(appearance)?.let { return it }
+    val styles = LIVE_BUS_ZOOM_SCALES.map { (zoom, scale) ->
+      LabelStyle.from(liveBusBitmap(appearance, scale))
+        .setApplyDpScale(false).setAnchorPoint(0.5f, 0.5f).setZoomLevel(zoom)
+    }
+    return LabelStyles.from(styles).also { liveBusIcons.put(appearance, it) }
+  }
+
+  private fun liveBusBitmap(appearance: LiveBusAppearance, scale: Float): Bitmap {
+    val colors = style?.optJSONObject("label")
+    val ink = colors.color("ink", 0xff1a2230.toInt())
+    val surface = colors.color("surface", Color.WHITE)
+    val busColor = appearance.color ?: colors.color("accent", 0xff086950.toInt())
+    val numberPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = ink
+      val requestedSize = (colors?.optDouble("fontSize", 15.0) ?: 15.0).toFloat().coerceIn(13f, 28f)
+      textSize = maxOf(requestedSize, 8f / scale)
+      typeface = Typeface.create("sans-serif", Typeface.BOLD)
+      textAlign = Paint.Align.CENTER
+    }
+    val display = TextUtils.ellipsize(appearance.text, numberPaint, 120f, TextUtils.TruncateAt.END).toString()
+    val numberWidth = numberPaint.measureText(display) + 10f
+    val width = maxOf(68f, numberWidth + 26f)
+    val height = 34f + numberPaint.textSize
+    val bitmapWidth = maxOf(LIVE_BUS_TOUCH_DP, width * scale)
+    val bitmapHeight = maxOf(LIVE_BUS_TOUCH_DP, height * scale)
+    return BitmapRenderer.bitmap(bitmapWidth, bitmapHeight) { canvas, paint ->
+      // Keep the clickable label full-size while centering the smaller bus on its coordinate.
+      canvas.translate(
+        (bitmapWidth - width * scale) / 2f,
+        (bitmapHeight - height * scale) / 2f,
+      )
+      canvas.scale(scale, scale)
+      val left = 3f
+      val right = width - 3f
+      val roof = 4f
+      val base = height - 9f
+      val front = right - 10f
+      val body = Path().apply {
+        moveTo(left + 3f, roof)
+        lineTo(front, roof)
+        quadTo(right - 4f, roof, right, roof + 10f)
+        lineTo(right, base - 2f)
+        quadTo(right, base, right - 2f, base)
+        lineTo(left + 2f, base)
+        quadTo(left, base, left, base - 2f)
+        lineTo(left, roof + 3f)
+        quadTo(left, roof, left + 3f, roof)
+        close()
+      }
+      paint.color = if (appearance.estimated) withAlpha(busColor, 145) else busColor
+      canvas.drawPath(body, paint)
+      paint.style = Paint.Style.STROKE
+      paint.strokeWidth = 1.5f
+      paint.color = ink
+      if (appearance.estimated) paint.pathEffect = DashPathEffect(floatArrayOf(5f, 3f), 0f)
+      canvas.drawPath(body, paint)
+      paint.pathEffect = null
+      paint.style = Paint.Style.FILL
+      paint.color = surface
+
+      val windowPitch = (front - left - 5f) / 3f
+      for (window in 0..2) {
+        val start = left + 4f + window * windowPitch
+        canvas.drawRoundRect(start, roof + 4f, start + windowPitch - 2f, roof + 13f, 1.5f, 1.5f, paint)
+      }
+      canvas.drawRoundRect(front + 1f, roof + 7f, right - 2f, roof + 20f, 1.5f, 1.5f, paint)
+      val numberY = (roof + 15f + base - 4f) / 2f
+      val numberLeft = (width - numberWidth) / 2f
+      canvas.drawRoundRect(numberLeft, roof + 15f, numberLeft + numberWidth, base - 4f, 2f, 2f, paint)
+      canvas.drawText(display, width / 2, textBaseline(numberPaint, numberY), numberPaint)
+
+      for (wheel in listOf(left + 13f, right - 13f)) {
+        paint.color = ink
+        canvas.drawCircle(wheel, base, 5.5f, paint)
+        paint.color = surface
+        canvas.drawCircle(wheel, base, 2f, paint)
+      }
+    }
   }
 
   private fun searchIcon(): LabelStyle = icon("search") {
@@ -402,6 +498,36 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     }
   }
 
+  private fun routeFeatureIcon(kind: String): LabelStyle = icon("feature:$kind") {
+    val ink = style?.optJSONObject("label").color("surface", Color.WHITE)
+    val fill = style?.optJSONObject("routeConditions")?.optJSONObject(kind).color("color", Color.DKGRAY)
+    bitmap(26f, 26f) { canvas, paint ->
+      badgeShape(canvas, paint, 26f, 26f, fill, ink, 2f, 13f)
+      drawRouteGlyph(canvas, paint, kind, ink, 26f, 20f)
+    }
+  }
+
+  private fun drawRouteGlyph(canvas: Canvas, paint: Paint, kind: String, ink: Int, badge: Float, size: Float): Boolean {
+    val glyphs = style?.optJSONObject("routeFeatureGlyphs") ?: return false
+    val path = PathParser.createPathFromPathData(glyphs.optString(if (kind == "STAIRS") "stairs" else "tree")) ?: return false
+    canvas.save()
+    canvas.translate((badge - size) / 2, (badge - size) / 2)
+    canvas.scale(size / 24f, size / 24f)
+    paint.color = ink
+    if (kind == "SHADE") {
+      paint.style = Paint.Style.FILL
+      PathParser.createPathFromPathData(glyphs.optString("shadeGround"))?.let { canvas.drawPath(it, paint) }
+      canvas.translate(0f, -2f)
+    }
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2.6f
+    paint.strokeCap = Paint.Cap.ROUND
+    paint.strokeJoin = Paint.Join.ROUND
+    canvas.drawPath(path, paint)
+    canvas.restore()
+    return true
+  }
+
   private fun hazardIcon(hazard: Hazard): LabelStyle = icon("hazard:${hazard.kind}:${hazard.onRoute}") {
     val colors = style?.optJSONObject("label")
     val sizes = style?.optJSONObject("hazard")
@@ -413,6 +539,7 @@ internal class KakaoOverlays(private val map: KakaoMap, private var style: JSONO
     val foreground = if (hazard.onRoute) surface else danger
     bitmap(size, size) { canvas, paint ->
       badgeShape(canvas, paint, size, size, fill, foreground, 2f, size / 2)
+      if (hazard.kind == "STAIRS" && drawRouteGlyph(canvas, paint, "STAIRS", foreground, size, size * 0.77f)) return@bitmap
       paint.color = foreground
       canvas.translate(size * 0.225f, size * 0.225f)
       canvas.scale(size * 0.55f / 16, size * 0.55f / 16)

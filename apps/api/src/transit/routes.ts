@@ -18,6 +18,22 @@ import {
   TransitStationArrivalsQuery,
   TransitStationArrivalsResponse,
 } from '@modu/contracts';
+import {
+  createGbisArrivalSource,
+  createGbisNearbyStopSource,
+  createGbisRouteSource,
+  createMockArrivalSource,
+  GBIS_NEARBY_RADIUS_M,
+  isGbisStationId,
+  isJinjuBusArea,
+  isTagoRouteId,
+  isTagoStationId,
+  ROUTE_VEHICLES_UNAVAILABLE,
+  tagoRouteArrivals,
+  type ArrivalSource,
+  type NearbyStopSource,
+  type TagoTransitSource,
+} from '@modu/nav-core/transit';
 import type { ServerContext } from '../context.ts';
 import { ProblemError } from '../platform/problem.ts';
 import { LIMITS } from '../platform/rate-limit.ts';
@@ -27,29 +43,13 @@ import { rethrowPlanningError } from '../routing/route-errors.ts';
 import { createTransitPlanService } from './plans.ts';
 import { searchBusRoutes } from './route-search.ts';
 import { createArrivalsService, type OpsAlert, type TransitSettings } from './arrivals-cache.ts';
-import {
-  createGbisArrivalSource,
-  createMockArrivalSource,
-  type ArrivalSource,
-} from './gbis-client.ts';
-import {
-  createGbisNearbyStopSource,
-  GBIS_NEARBY_RADIUS_M,
-  isGbisStationId,
-  type NearbyStopSource,
-} from './gbis-stops.ts';
 import { createKakaoJourneySource, type TransitJourneySource } from './kakao-journeys.ts';
-import {
-  createTagoTransitSource,
-  isJinjuBusArea,
-  isTagoRouteId,
-  ROUTE_VEHICLES_UNAVAILABLE,
-  type TagoTransitSource,
-} from './tago.ts';
+import { createTagoTransitSource } from './tago.ts';
 
 export interface TransitDeps {
   source?: ArrivalSource | null;
   nearbyStopSource?: NearbyStopSource | null;
+  gbisRoutes?: ReturnType<typeof createGbisRouteSource> | null;
   tago?: TagoTransitSource | null;
   settings?: Partial<TransitSettings>;
   now?: () => Date;
@@ -85,9 +85,11 @@ export function transitDepsFrom(env: TransitEnv): TransitDeps {
     : env.GBIS_BASE_URL
       ? createMockArrivalSource({ baseUrl: env.GBIS_BASE_URL })
       : null;
+  const nearbyStopSource = gbis ? createGbisNearbyStopSource(gbis) : undefined;
   return {
     source,
-    nearbyStopSource: gbis ? createGbisNearbyStopSource(gbis) : null,
+    nearbyStopSource,
+    gbisRoutes: gbis ? createGbisRouteSource({ ...gbis, nearbyStops: nearbyStopSource }) : null,
     tago: env.TAGO_SERVICE_KEY
       ? createTagoTransitSource({ serviceKey: env.TAGO_SERVICE_KEY })
       : null,
@@ -104,7 +106,10 @@ export function transitDepsFrom(env: TransitEnv): TransitDeps {
   };
 }
 
-export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}): void {
+export function registerTransitRoutes(
+  ctx: Pick<ServerContext, 'app' | 'pool' | 'requireDevice' | 'rateLimit'>,
+  deps: TransitDeps = {},
+): void {
   const { app, pool, requireDevice, rateLimit } = ctx;
   const service = createArrivalsService({
     pool,
@@ -130,9 +135,12 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
     async (req) => {
       const b = req.body as NearbyStopsRequest;
       const localStops = () => plansService.nearby(b.lat, b.lng, b.radius_m);
-      const tago = isJinjuBusArea(b.lat, b.lng) ? deps.tago : null;
-      const nearby =
-        tago?.nearbyStops ?? (b.radius_m <= GBIS_NEARBY_RADIUS_M ? deps.nearbyStopSource : null);
+      const jinju = isJinjuBusArea(b.lat, b.lng);
+      const nearby = jinju
+        ? deps.tago?.nearbyStops
+        : b.radius_m <= GBIS_NEARBY_RADIUS_M
+          ? deps.nearbyStopSource
+          : null;
       if (!nearby) return { items: await localStops() };
 
       let items: NearbyStopsResponse['items'];
@@ -140,12 +148,12 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
         items = await nearby(b.lat, b.lng, b.radius_m);
       } catch {
         req.log.warn(
-          { event: tago ? 'tago_nearby_stops_unavailable' : 'gbis_nearby_stops_unavailable' },
+          { event: jinju ? 'tago_nearby_stops_unavailable' : 'gbis_nearby_stops_unavailable' },
           'using stored bus stops',
         );
         return { items: await localStops() };
       }
-      if (!items.length || tago) return { items };
+      if (!items.length || jinju) return { items };
 
       try {
         const { rows } = await pool.query<{ station_id: string; route_count: number }>(
@@ -175,12 +183,24 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
     },
     async (req) => {
       const body = req.body as BusRoutesSearchRequest;
-      if (!isJinjuBusArea(body.lat, body.lng)) return { items: await searchBusRoutes(pool, body) };
-      if (!deps.tago) throw new ProblemError('upstream-unavailable');
+      const jinju = isJinjuBusArea(body.lat, body.lng);
+      const routeSource = jinju ? deps.tago : deps.gbisRoutes;
+      if (!jinju) {
+        try {
+          const items = await searchBusRoutes(pool, body);
+          if (items.length || !routeSource) return { items };
+        } catch (error) {
+          if (!routeSource) throw error;
+          req.log.warn({ event: 'stored_bus_route_search_unavailable' }, 'trying GBIS');
+        }
+      }
+      if (!routeSource) throw new ProblemError('upstream-unavailable');
       try {
-        return { items: await deps.tago.searchRoutes(body) };
+        return { items: await routeSource.searchRoutes(body) };
       } catch {
-        req.log.warn({ event: 'tago_route_search_unavailable' });
+        req.log.warn({
+          event: jinju ? 'tago_route_search_unavailable' : 'gbis_route_search_unavailable',
+        });
         throw new ProblemError('upstream-unavailable');
       }
     },
@@ -228,17 +248,25 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
     },
     async (req) => {
       const { routeId } = req.params as { routeId: string };
-      if (!isTagoRouteId(routeId)) {
-        const out = await plansService.routeStops(routeId);
-        if (!out) throw new ProblemError('not-found');
-        return out;
+      const tagoRoute = isTagoRouteId(routeId);
+      const routeSource = tagoRoute ? deps.tago : isGbisStationId(routeId) ? deps.gbisRoutes : null;
+      if (!tagoRoute) {
+        try {
+          const out = await plansService.routeStops(routeId);
+          if (out) return out;
+        } catch (error) {
+          if (!routeSource) throw error;
+          req.log.warn({ event: 'stored_bus_route_stops_unavailable' }, 'trying GBIS');
+        }
       }
-      if (!deps.tago) throw new ProblemError('upstream-unavailable');
+      if (!routeSource) throw new ProblemError(tagoRoute ? 'upstream-unavailable' : 'not-found');
       let out: RouteStopsResponse | null;
       try {
-        out = await deps.tago.fetchRouteStops(routeId);
+        out = await routeSource.fetchRouteStops(routeId);
       } catch {
-        req.log.warn({ event: 'tago_route_stops_unavailable' });
+        req.log.warn({
+          event: tagoRoute ? 'tago_route_stops_unavailable' : 'gbis_route_stops_unavailable',
+        });
         throw new ProblemError('upstream-unavailable');
       }
       if (!out) throw new ProblemError('not-found');
@@ -272,6 +300,9 @@ export function registerTransitRoutes(ctx: ServerContext, deps: TransitDeps = {}
     },
     async (req) => {
       const q = req.query as TransitArrivalsQuery;
+      if (isTagoStationId(q.station_id)) {
+        return tagoRouteArrivals(await service.getStation(q.station_id), q.route_id);
+      }
       const out = await service.get({
         stationId: q.station_id,
         routeId: q.route_id,

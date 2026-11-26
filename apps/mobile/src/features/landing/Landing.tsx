@@ -22,6 +22,7 @@ import { BrandTile } from '../../ui/BrandTile.tsx';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { IconCell, IconLine } from '../../ui/Tile.tsx';
 import { ErrorLine } from '../onboarding/Scaffold.tsx';
+import { hasTripCoordinates, tripStore } from '../search/stores.ts';
 import { settingsStore } from '../settings/index.ts';
 import { LANDING_WIDE_MIN } from './layout.ts';
 
@@ -540,7 +541,7 @@ export function Landing({ mode = 'start' }: { mode?: 'start' | 'about' }) {
       await settingsStore.persist(next);
       setSaveError(false);
       announce(t('onb.saved'));
-      router.replace('/map');
+      router.replace(hasTripCoordinates(tripStore.getState().destination) ? '/routes' : '/map');
     } catch {
       setSaveError(true);
     }

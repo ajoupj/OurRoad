@@ -27,6 +27,10 @@ export const facilities = {
   'fac.type.BUS_STOP': '버스정류장',
   'fac.type.OTHER': '편의시설',
   'fac.type.bf_certified': '무장애 인증시설',
+  'fac.type.overpass': '육교',
+  'fac.overpass.recorded_ramp': '경사로 설치 기록 있음',
+  'fac.overpass.entrance_unknown': '육교 출입구 위치는 확인되지 않았어요.',
+  'fac.overpass.removal_announced': '철거 공사 공고 · 통행 여부 미확인',
 
   'fac.side.LEFT': '왼쪽',
   'fac.side.RIGHT': '오른쪽',
@@ -70,6 +74,7 @@ export const facilities = {
   'fac.source.satellite_derived': '위성 자료',
   'fac.source.gbis': '경기도 버스정보',
   'fac.source.jinju_bf': '진주시 무장애도시 시설정보 · 2026년 9월 기준',
+  'fac.source.jinju_overpass': '진주시청 육교 자료 · 2026년 9월 1일 기준',
   'fac.source.jinju_public_toilet': '공중화장실 표준데이터 · 2018년 8월 기준',
   'fac.source.gyeongnam_accessible_toilet': '경상남도 장애인 화장실 현황 · 2023년 10월 기준',
   'fac.source.jinju_charger': '전동휠체어 급속충전기 표준데이터 · 2026년 7월 기준',

@@ -1,5 +1,6 @@
 import type { BusRouteHit, RouteStopsResponse } from '@modu/contracts';
 import { t } from '@modu/copy';
+import { isTagoRouteId } from '@modu/nav-core/transit';
 import { colorAt, radius, space } from '@modu/ui';
 import type { LatLng } from '@modu/ui/map';
 import { AppText, Button } from '@modu/ui/native';
@@ -13,6 +14,7 @@ import { isJinjuTransitArea } from '../region/transit-area.ts';
 import { SEARCH_DEBOUNCE_MS, searchPlaces } from '../search/places.ts';
 import { fetchRouteStops, searchNearbyBusRoutes } from './api.ts';
 import { RouteVehicleMap } from './RouteVehicleMap.tsx';
+import { busRouteNumberQuery } from './serving-routes.ts';
 
 const STOPS_PAGE_SIZE = 12;
 
@@ -25,12 +27,9 @@ type SearchResult =
 async function lookup(query: string, center: LatLng, signal: AbortSignal): Promise<SearchResult> {
   if (await isOffline()) return { kind: 'offline' };
   try {
-    const routeNo = query
-      .replace(/^버스\s*/, '')
-      .replace(/\s*번(?:\s*버스)?$/, '')
-      .trim();
-    if (!query || /^[A-Za-z]*\d[A-Za-z0-9-]*$/.test(routeNo)) {
-      const { items } = await searchNearbyBusRoutes(center, routeNo, signal);
+    const routeNo = busRouteNumberQuery(query);
+    if (!query || routeNo) {
+      const { items } = await searchNearbyBusRoutes(center, routeNo ?? '', signal);
       return { kind: 'ready', items };
     }
 
@@ -104,7 +103,7 @@ function RouteStops({ route }: { route: BusRouteHit }) {
           </AppText>
         </View>
       ) : null}
-      {routeId.startsWith('JJB') ? <RouteVehicleMap route={route} routeStops={data} /> : null}
+      {isTagoRouteId(routeId) ? <RouteVehicleMap route={route} routeStops={data} /> : null}
       <AppText variant="label" weight={700} accessibilityRole="header">
         {t('bus.stops_title')}
       </AppText>

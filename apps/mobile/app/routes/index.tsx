@@ -1,28 +1,36 @@
-import type { WalkRoute, WalkRouteRequestInput, WalkRouteResponse } from '@modu/contracts';
+import type { WalkRoute, WalkRouteResponse } from '@modu/contracts';
 import { t, tSpeech } from '@modu/copy';
+import { isJinjuPoint } from '@modu/nav-core';
 import { colorAt, radius, size, space } from '@modu/ui';
 import { EMPTY_SCENE } from '@modu/ui/map';
-import { AppText, Button, useIsLargeLayout, useTextScale } from '@modu/ui/native';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { AppText, Button, ButtonRow, useIsLargeLayout, useTextScale } from '@modu/ui/native';
+import { router, useIsFocused } from 'expo-router';
 import {
-  AccessibilityInfo,
-  Platform,
-  Pressable,
-  Share,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
+import { AccessibilityInfo, Pressable, Share, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../../src/api/client.ts';
 import { withFavorites } from '../../src/features/map/favorites-scene.ts';
-import { MapView } from '../../src/features/map/MapView.tsx';
-import { useHere } from '../../src/features/map/here.ts';
+import { MapView, type MapFit } from '../../src/features/map/MapView.tsx';
+import {
+  locationProblemMessageKey,
+  useHere,
+  useLocationSettingsRetry,
+} from '../../src/features/map/here.ts';
 import { facilityFocus, useFacilityFocus } from '../../src/features/facilities/focus.ts';
 import { facilityMapLayer } from '../../src/features/facilities/present.ts';
 import {
+  ActiveRouteProfile,
   NoRouteView,
   RouteCard,
+  RouteConditionLegend,
   RouteTabs,
   SlopeStrip,
   ToolTile,
@@ -30,12 +38,13 @@ import {
 } from '../../src/features/routes/components.tsx';
 import {
   appliedConditions,
+  candidateName,
   countText,
   fallbackPhrase,
   isRelaxed,
   needsNotice,
   NO_ROUTE_REASON_KEY,
-  rankLabel,
+  routeAtMapPress,
   routeScene,
   statusPhrase,
   summaryPhrase,
@@ -44,12 +53,14 @@ import {
 } from '../../src/features/routes/present.ts';
 import { requestHeadingPermission } from '../../src/features/navigate/heading.ts';
 import { RouteCarousel } from '../../src/features/routes/RouteCarousel.tsx';
+import { routePreviewViewport } from '../../src/features/routes/preview-viewport.ts';
 import { guidanceOutput } from '../../src/guidance-output/index.ts';
 import {
   buildWalkRequest,
   calculateWalkRoutes,
   resolveOrigin,
   type Coord,
+  type OriginFailureReason,
 } from '../../src/features/routes/request.ts';
 import { FacilitiesPanel } from '../../src/features/facilities/FacilitiesPanel.tsx';
 import { facilitySession } from '../../src/features/facilities/session.ts';
@@ -64,6 +75,7 @@ import {
 import { openTripPlanner, useTripSwap } from '../../src/features/search/trip-navigation.ts';
 import {
   localDay,
+  routeProfileOf,
   tiredActive,
   useRoutingSettings,
   withExtraConstraints,
@@ -71,15 +83,17 @@ import {
 import { announce, useScreenReaderEnabled } from '../../src/platform/a11y.ts';
 import { DemoNetworkNote } from '../../src/ui/DemoNetworkNote.tsx';
 import { OFFLINE_POLICY_VERSION } from '../../src/features/offline/solver.ts';
+import { backOrReplace } from '../../src/ui/BackButton.tsx';
 import { floatSurface } from '../../src/ui/float.ts';
 import { GuidanceModal, MAP_FILL } from '../../src/ui/Guidance.tsx';
 import { Icon, type IconName } from '../../src/ui/Icon.tsx';
 import { Sheet } from '../../src/ui/Sheet.tsx';
-import { radioGroupKeys } from '../../src/ui/web-choice-keys.ts';
+import { choiceTabIndex, radioGroupKeys, tablistKeys } from '../../src/ui/web-choice-keys.ts';
 
 const FACILITY_SHEET_RATIO = 0.55;
-const ANDROID_INITIAL_SHEET_HEIGHT = 320;
-const MAP_TOP_CLEARANCE = 200;
+const INITIAL_SHEET_HEIGHT = 320;
+const INITIAL_OVERVIEW_HEIGHT = 176;
+const MAP_FIT_SETTLE_MS = 120;
 const FOCUS_BOX_DEG = 0.0013;
 const FAILS_BEFORE_WAIT = 3;
 const LOADING_ANNOUNCE_MS = 3_000;
@@ -95,9 +109,10 @@ type Load =
     }
   | { kind: 'error'; reason: 'offline' | 'timeout' | 'failed'; fails: number }
   | { kind: 'need_destination' }
-  | { kind: 'location_unavailable' };
+  | { kind: 'location_unavailable'; reason: OriginFailureReason };
 
 export default function RouteResult() {
+  const focused = useIsFocused();
   const { origin, destination, companion } = useTrip();
   const { swap, swapping } = useTripSwap();
   const settings = useRoutingSettings();
@@ -105,28 +120,32 @@ export default function RouteResult() {
   const { selectedRank } = useRouteSession();
   const largeLayout = useIsLargeLayout();
   const large = useTextScale() === 'XLARGE' || largeLayout;
+  const [basicOverride, setBasicOverride] = useState<string | null>(null);
+  const savedProfile = routeProfileOf(settings);
   const [result, setResult] = useState<{ key: string; load: Load } | null>(null);
-  const [tabSelection, setTabSelection] = useState<{
-    value: RouteTab;
-    destination: typeof destination;
-  }>({
-    value: 'info',
-    destination,
-  });
-  const [attempt, setAttempt] = useState(0);
+  const [tabSelection, setTabSelection] = useState<{ value: RouteTab; requestKey: string } | null>(
+    null,
+  );
+  const [retryState, setRetryState] = useState<{
+    request: string;
+    attempt: number;
+    refreshOrigin: boolean;
+  } | null>(null);
   const [notice, setNotice] = useState(false);
   const [noticed, setNoticed] = useState<readonly string[]>([]);
   const fails = useRef(0);
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   const listRef = useRef<ComponentRef<typeof View>>(null);
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
-  const initialSheetHeight = Platform.OS === 'android' ? ANDROID_INITIAL_SHEET_HEIGHT : undefined;
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const twoColumns = !large && windowWidth >= 360;
   const [expandedState, setExpanded] = useState<boolean | null>(null);
   const [measuredScreenH, setScreenH] = useState(0);
   const screenH = measuredScreenH || windowHeight;
   const [topH, setTopH] = useState(0);
-  const [sheetH, setSheetH] = useState(initialSheetHeight ?? 260);
+  const [sheetH, setSheetH] = useState(INITIAL_SHEET_HEIGHT);
+  const [overviewH, setOverviewH] = useState(INITIAL_OVERVIEW_HEIGHT);
+  const measureSheet = useCallback((height: number) => setSheetH(Math.round(height)), []);
 
   const asked = useMemo(
     () => (settings ? withExtraConstraints(settings, companion) : null),
@@ -136,6 +155,7 @@ export default function RouteResult() {
   const baseKey = JSON.stringify([
     origin,
     destination,
+    savedProfile,
     asked?.constraints,
     settings?.preferences,
     settings?.accessibility.voice,
@@ -144,14 +164,20 @@ export default function RouteResult() {
     settings?.route_level,
     screenReader,
   ]);
-  const requestKey = JSON.stringify([baseKey, attempt]);
-
-  useEffect(() => {
-    if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
-  }, []);
+  const profile = basicOverride === baseKey ? 'DEFAULT' : savedProfile;
+  const requestBase = JSON.stringify([baseKey, profile]);
+  const retryForRequest = retryState?.request === requestBase ? retryState : null;
+  const attempt = retryForRequest?.attempt ?? 0;
+  const requestKey = JSON.stringify([baseKey, profile, attempt]);
 
   const hasDestination = hasTripCoordinates(destination);
-  const here = useHere(0, !hasDestination);
+  useEffect(() => {
+    if (titleRef.current) {
+      AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
+    }
+  }, []);
+
+  const here = useHere(0, focused && !hasDestination);
   const load = useMemo<Load>(
     () =>
       !hasDestination
@@ -161,9 +187,19 @@ export default function RouteResult() {
           : { kind: 'loading' },
     [hasDestination, result, requestKey],
   );
+  const retry = () =>
+    setRetryState((previous) => ({
+      request: requestBase,
+      attempt: previous?.request === requestBase ? previous.attempt + 1 : 1,
+      refreshOrigin: load.kind === 'location_unavailable',
+    }));
+  const locationStatus = load.kind === 'location_unavailable' ? load.reason : 'idle';
+  const locationProblem = locationProblemMessageKey(locationStatus);
+  const openLocationSettings = useLocationSettingsRetry(locationStatus, retry);
 
   useEffect(() => {
-    if (!settings || screenReader === null) return undefined;
+    if (!focused || !settings || screenReader === null) return undefined;
+    if (result?.key === requestKey && result.load.kind === 'ready') return undefined;
     if (destination?.lat === undefined || destination.lng === undefined) return undefined;
     let alive = true;
     const controller = new AbortController();
@@ -172,21 +208,19 @@ export default function RouteResult() {
     const dest: Coord = { lat: destination.lat, lng: destination.lng };
     const slow = setTimeout(() => announce(t('route.loading_long')), LOADING_ANNOUNCE_MS);
     void (async () => {
-      const o = await resolveOrigin(origin);
+      const o = await resolveOrigin(origin, {
+        refresh: retryForRequest?.refreshOrigin === true,
+        signal: controller.signal,
+      });
       if (!alive) return;
       if (o.status !== 'ok') {
         clearTimeout(slow);
-        setLoad({ kind: 'location_unavailable' });
-        announce(t('route.location_unavailable'));
+        setLoad({ kind: 'location_unavailable', reason: o.reason });
+        announce(t(locationProblemMessageKey(o.reason) ?? 'route.location_unavailable'));
         return;
       }
       const tripSettings = withExtraConstraints(settings, tripStore.getState().companion);
-      const body: WalkRouteRequestInput = buildWalkRequest(
-        o.origin,
-        dest,
-        tripSettings,
-        screenReader,
-      );
+      const body = buildWalkRequest(o.origin, dest, tripSettings, screenReader, { profile });
       try {
         const res = await calculateWalkRoutes(body, controller.signal);
         if (!alive) return;
@@ -201,7 +235,11 @@ export default function RouteResult() {
         } else {
           const first = fallbackPhrase(res);
           announce(
-            [offline ? t('route.offline.source') : null, first?.speech, summaryPhrase(res)?.speech]
+            [
+              offline ? t('route.offline.source') : null,
+              first?.speech,
+              summaryPhrase(res, profile)?.speech,
+            ]
               .filter(Boolean)
               .join(' '),
           );
@@ -227,14 +265,15 @@ export default function RouteResult() {
       clearTimeout(slow);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey]);
+  }, [requestKey, focused]);
 
   const res = load.kind === 'ready' ? load.res : null;
   const routes = res?.routes ?? [];
   const selected = routes.find((r) => r.rank === selectedRank) ?? routes[0] ?? null;
+  const selectedProfile = selected?.profiles?.[0] ?? profile;
   const facilitiesAvailable = !!selected && !res?.no_route_reason;
   const tab =
-    facilitiesAvailable && tabSelection.destination === destination ? tabSelection.value : 'info';
+    facilitiesAvailable && tabSelection?.requestKey === requestKey ? tabSelection.value : 'info';
   const selectedRelaxed = selected !== null && isRelaxed(selected);
   const fallbackLine = res ? fallbackPhrase(res) : null;
   const relaxedList = selected ? violationsPhrase(selected) : null;
@@ -275,35 +314,51 @@ export default function RouteResult() {
     };
   }, [load, selected?.rank, favorites, facilityLayer]);
 
-  const facilitySheetH = Math.round(screenH * FACILITY_SHEET_RATIO);
-  const mapTop = topH || MAP_TOP_CLEARANCE;
-  const mapBottom = onFacilities ? facilitySheetH : sheetH;
+  const availableSheetH = Math.max(0, screenH - topH);
+  const facilitySheetH = Math.min(Math.round(screenH * FACILITY_SHEET_RATIO), availableSheetH);
+  const { collapsedLimit, padding } = routePreviewViewport(screenH, topH, sheetH);
   const picked = onFacilities ? focus.items.find((i) => i.facility_id === focus.selectedId) : null;
-  const fit = useMemo(
-    () =>
-      picked
-        ? {
-            points: [
-              { lat: picked.lat - FOCUS_BOX_DEG, lng: picked.lng - FOCUS_BOX_DEG },
-              { lat: picked.lat + FOCUS_BOX_DEG, lng: picked.lng + FOCUS_BOX_DEG },
-            ],
-            padding: { top: mapTop + 16, right: 40, bottom: mapBottom + 16, left: 40 },
-          }
-        : (onFacilities || !expanded) && selected && load.kind === 'ready'
-          ? {
-              points: [
-                load.origin,
-                ...selected.geometry.coordinates.map(([lng, lat]) => ({ lat, lng })),
-                load.destination,
-              ],
-              padding: { top: mapTop + 16, right: 40, bottom: mapBottom + 16, left: 40 },
-            }
-          : undefined,
-    [picked, selected, load, mapTop, mapBottom, onFacilities, expanded],
-  );
+  const facilityRoute = onFacilities ? selected : null;
+  const fitPoints = useMemo(() => {
+    if (picked) {
+      return [
+        { lat: picked.lat - FOCUS_BOX_DEG, lng: picked.lng - FOCUS_BOX_DEG },
+        { lat: picked.lat + FOCUS_BOX_DEG, lng: picked.lng + FOCUS_BOX_DEG },
+      ];
+    }
+    if (!facilitiesAvailable || load.kind !== 'ready') return undefined;
+    return routeBounds(
+      load.origin,
+      load.destination,
+      facilityRoute ? [facilityRoute] : load.res.routes,
+    );
+  }, [picked, facilitiesAvailable, load, facilityRoute]);
+  const fitToVisibleMap = !!fitPoints && (onFacilities || !expanded) && padding !== undefined;
+  const fitTop = padding?.top;
+  const fitBottom = padding?.bottom;
+  const [fit, setFit] = useState<MapFit>();
+  useEffect(() => {
+    if (!fitPoints || !fitToVisibleMap || fitTop === undefined || fitBottom === undefined) {
+      return undefined;
+    }
+    // The header and sheet can finish measuring in separate frames. Fit their final bounds once.
+    const timer = setTimeout(() => {
+      setFit((previous) =>
+        previous?.points === fitPoints &&
+        previous.padding?.top === fitTop &&
+        previous.padding.bottom === fitBottom
+          ? previous
+          : {
+              points: fitPoints,
+              padding: { top: fitTop, right: space['5'], bottom: fitBottom, left: space['5'] },
+            },
+      );
+    }, MAP_FIT_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [fitPoints, fitToVisibleMap, fitTop, fitBottom]);
 
   const changeTab = (next: RouteTab) => {
-    setTabSelection({ value: next, destination });
+    setTabSelection({ value: next, requestKey });
     if (next === 'facilities') setExpanded(true);
     else facilityFocus.reset();
     announce(
@@ -319,39 +374,59 @@ export default function RouteResult() {
   const applied = [appliedConditions(constraints), tired ? t('tired.badge') : null]
     .filter(Boolean)
     .join(', ');
-  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/map'));
+  const goBack = () => backOrReplace('/map');
+
+  const chooseProfile = () => router.push('/onboarding/route-type?mode=edit');
+  const tryBasic = () => {
+    fails.current = 0;
+    setBasicOverride(baseKey);
+    setNotice(false);
+    setExpanded(null);
+    setTabSelection(null);
+    facilityFocus.reset();
+  };
 
   const selectedSummary =
     res && selected
       ? {
           screen: timeDistance(selected).screen,
           speech: `${countText(res)}. ${[
-            rankLabel(selected.rank),
+            tSpeech(`route.profile.${selectedProfile}`),
+            candidateName(selected).speech,
             statusPhrase(selected).speech,
             timeDistance(selected).speech,
           ].join(', ')}`,
         }
       : null;
+  // A scaled or short viewport cannot show a complete card between the tabs and pinned actions.
+  const headerSummary =
+    !expanded && !onFacilities && (large || collapsedLimit < INITIAL_SHEET_HEIGHT)
+      ? selectedSummary
+      : null;
 
   const pickRoute = (rank: number) => {
     if (!selected || rank === selected.rank) return;
+    const next = routes.find((route) => route.rank === rank);
+    if (!next) return;
     routeSession.select(rank);
     announce(
-      t('route.selected', {
-        name:
-          rank === 1 ? t('route.badge.recommended') : t('route.badge.alternative', { n: rank - 1 }),
-      }),
+      t('route.selected', { name: `${candidateName(next).speech}, ${timeDistance(next).speech}` }),
     );
+  };
+  const pickMapRoute = (id?: string) => {
+    const route = id ? routes.find((r) => r.route_id === id) : undefined;
+    if (route) pickRoute(route.rank);
   };
   const routeCard = (r: WalkRoute, onFocus?: () => void) => (
     <RouteCard
       route={r}
+      routeProfile={r.profiles?.[0] ?? profile}
       total={routes.length}
       selected={r.rank === selected?.rank}
       constraints={constraints}
       preferences={settings?.preferences ?? []}
       today={load.kind === 'ready' ? load.today : undefined}
-      compact={large && !expanded}
+      compact={!expanded}
       onSelect={() => pickRoute(r.rank)}
       {...(onFocus ? { onFocus } : {})}
     />
@@ -380,8 +455,19 @@ export default function RouteResult() {
   } else if (load.kind === 'location_unavailable') {
     peek = (
       <View testID="route-location-unavailable" style={{ gap: space['3'] }}>
-        <AppText accessibilityRole="alert">{t('route.location_unavailable')}</AppText>
+        <AppText accessibilityRole="alert">
+          {t(locationProblem ?? 'route.location_unavailable')}
+        </AppText>
+        {openLocationSettings ? (
+          <Button
+            label={t('map.location.open_settings')}
+            onPress={() => void openLocationSettings().catch(retry)}
+          />
+        ) : (
+          <Button testID="route-location-retry" label={t('route.retry')} onPress={retry} />
+        )}
         <Button
+          variant="secondary"
           label={t('route.change_origin')}
           onPress={() => router.navigate('/search?field=origin')}
         />
@@ -393,11 +479,7 @@ export default function RouteResult() {
         <AppText accessibilityRole="alert" accessibilityLiveRegion="assertive">
           {errorText(load.reason, load.fails)}
         </AppText>
-        <Button
-          testID="route-retry"
-          label={t('route.retry')}
-          onPress={() => setAttempt((n) => n + 1)}
-        />
+        <Button testID="route-retry" label={t('route.retry')} onPress={retry} />
       </View>
     );
   } else if (res?.no_route_reason) {
@@ -406,7 +488,9 @@ export default function RouteResult() {
         reason={res.no_route_reason}
         origin={load.kind === 'ready' ? load.origin : undefined}
         onFindBus={() => openTripPlanner('transit')}
-        onChangeConditions={() => router.push('/onboarding/conditions?mode=edit')}
+        onChangeConditions={chooseProfile}
+        onChangeProfile={chooseProfile}
+        onTryBasic={tryBasic}
       />
     );
   } else if (selected && selectedSummary) {
@@ -420,7 +504,21 @@ export default function RouteResult() {
           accessibilityLiveRegion="polite"
           {...radioGroupKeys}
         >
-          {large ? (
+          {expanded ? (
+            <View
+              testID="route-cards"
+              style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}
+            >
+              {routes.map((route) => (
+                <View
+                  key={route.route_id}
+                  style={{ width: !twoColumns || route.rank === 1 ? '100%' : '48%' }}
+                >
+                  {routeCard(route)}
+                </View>
+              ))}
+            </View>
+          ) : large ? (
             routeCard(selected)
           ) : (
             <RouteCarousel
@@ -467,26 +565,22 @@ export default function RouteResult() {
   );
   const footer =
     tab === 'info' && selected ? (
-      <View
-        style={{
-          flexDirection: large ? 'column' : 'row-reverse',
-          gap: space['2'],
-          paddingBottom: insets.bottom,
-        }}
-      >
-        <View style={large ? undefined : { flex: 3 }}>
+      <View style={{ gap: space['2'], paddingBottom: insets.bottom }}>
+        <RouteConditionLegend conditions={scene.routeConditions} blocked={scene.blocked} />
+        <ButtonRow>
+          {previewAction}
           <Button
             testID="route-start"
             label={t('route.start')}
             leadingIcon={(tone) => <Icon name="directions" size={20} tone={tone} />}
             onPress={startGuidance}
           />
-        </View>
-        {large ? null : <View style={{ flex: 2 }}>{previewAction}</View>}
+        </ButtonRow>
       </View>
     ) : undefined;
 
   const offline = res?.policy_version === OFFLINE_POLICY_VERSION;
+  const jinjuRoute = load.kind === 'ready' && isJinjuPoint(load.origin);
   const overview =
     !onFacilities || res?.demo_network || offline ? (
       <View style={{ gap: space['3'] }}>
@@ -494,7 +588,7 @@ export default function RouteResult() {
         {res?.demo_network ? <DemoNetworkNote testID="route-demo-network" /> : null}
         {offline ? (
           <AppText testID="route-offline-source" tone="ink.600" variant="label">
-            {t('route.offline.source')}
+            {t(jinjuRoute ? 'route.offline.jinju_source' : 'route.offline.source')}
           </AppText>
         ) : null}
       </View>
@@ -503,7 +597,7 @@ export default function RouteResult() {
   return (
     <View
       style={{ flex: 1, backgroundColor: colorAt('surface.map-base') }}
-      onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}
+      onLayout={(e) => setScreenH(Math.round(e.nativeEvent.layout.height))}
     >
       <View
         ref={titleRef}
@@ -514,7 +608,15 @@ export default function RouteResult() {
       />
       <MapView
         scene={scene}
-        fit={fit}
+        fit={
+          fitToVisibleMap &&
+          fit?.points === fitPoints &&
+          fit?.padding?.top === fitTop &&
+          fit?.padding?.bottom === fitBottom
+            ? fit
+            : undefined
+        }
+        preserveCamera={!!fitPoints}
         center={
           load.kind === 'ready'
             ? load.origin
@@ -528,18 +630,16 @@ export default function RouteResult() {
         }}
         style={MAP_FILL}
         overlayInsetTop={topH}
-        onRoutePress={(id) => {
-          const r = routes.find((x) => x.route_id === id);
-          if (r) pickRoute(r.rank);
-        }}
-        overlayInsetBottom={mapBottom}
+        onRoutePress={pickMapRoute}
+        onMapPress={(press) => pickMapRoute(routeAtMapPress(scene.routes, press))}
+        overlayInsetBottom={sheetH}
         hideZoomControls
       />
 
       <SafeAreaView
         edges={['top']}
         pointerEvents="box-none"
-        onLayout={(e) => setTopH(e.nativeEvent.layout.height)}
+        onLayout={(e) => setTopH(Math.round(e.nativeEvent.layout.height))}
         style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3 }}
       >
         <View
@@ -614,6 +714,7 @@ export default function RouteResult() {
           >
             <View
               accessibilityRole="tablist"
+              {...tablistKeys}
               style={{
                 flexDirection: 'row',
                 padding: 2,
@@ -622,13 +723,7 @@ export default function RouteResult() {
                 backgroundColor: colorAt('surface.chip'),
               }}
             >
-              <ModeTab
-                testID="route-mode-walk"
-                icon="walk"
-                label={t('trip.mode.walk')}
-                selected
-                onPress={() => undefined}
-              />
+              <ModeTab testID="route-mode-walk" icon="walk" label={t('trip.mode.walk')} selected />
               <ModeTab
                 testID="route-mode-bus"
                 icon="bus"
@@ -637,13 +732,22 @@ export default function RouteResult() {
                 onPress={() => openTripPlanner('transit')}
               />
             </View>
-            <View style={{ flexDirection: 'row', gap: space['2'], marginLeft: 'auto' }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
+                gap: space['2'],
+                marginLeft: 'auto',
+              }}
+            >
               <IconAction
                 testID="route-applied"
                 icon="tune-variant"
-                label={`${applied}, ${t('route.applied.change')}`}
+                label={`${t('route.applied.change')}, ${applied}`}
+                visibleLabel={large || windowWidth >= 440 ? t('route.applied.label') : undefined}
                 count={constraints.length}
-                onPress={() => router.push('/onboarding/conditions?mode=edit')}
+                onPress={chooseProfile}
               />
               <IconAction
                 testID="route-companion"
@@ -667,24 +771,46 @@ export default function RouteResult() {
           onFacilities
             ? t('route.tab.facilities')
             : res && routes.length
-              ? countText(res)
-              : t('route.title')
+              ? headerSummary
+                ? `${countText(res)} · ${headerSummary.screen}`
+                : countText(res)
+              : hasDestination
+                ? t(`route.profile.${profile}`)
+                : t('route.title')
         }
         expanded={expanded}
         onExpandedChange={setExpanded}
-        onTargetHeightChange={setSheetH}
-        initialCollapsedHeight={initialSheetHeight}
-        maxHeight={Math.max(0, onFacilities ? facilitySheetH : screenH - topH)}
+        bodyKey={`${tab}:${expanded}`}
+        onTargetHeightChange={measureSheet}
+        initialCollapsedHeight={INITIAL_SHEET_HEIGHT}
+        maxHeight={onFacilities ? facilitySheetH : availableSheetH}
+        {...(selected && !onFacilities
+          ? { maxCollapsedHeight: collapsedLimit, expandedBodyMinHeight: availableSheetH }
+          : {})}
+        collapsedBodyHeight={onFacilities || headerSummary ? 0 : overviewH + space['1']}
         peek={
           <>
             <RouteTabs value={tab} onChange={changeTab} facilitiesDisabled={!facilitiesAvailable} />
-            {expanded ? null : overview}
+            {selected && !onFacilities && expanded ? (
+              <ActiveRouteProfile profile={selectedProfile} onChange={chooseProfile} />
+            ) : null}
+            {onFacilities ? (
+              <RouteConditionLegend conditions={scene.routeConditions} blocked={scene.blocked} />
+            ) : null}
           </>
         }
         footer={footer}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 4 }}
       >
-        {expanded ? overview : null}
+        {overview && !headerSummary ? (
+          <View
+            onLayout={
+              expanded ? undefined : (e) => setOverviewH(Math.ceil(e.nativeEvent.layout.height))
+            }
+          >
+            {overview}
+          </View>
+        ) : null}
         {tab === 'facilities' && res && selected ? (
           <FacilitiesPanel
             route={selected}
@@ -694,18 +820,8 @@ export default function RouteResult() {
           />
         ) : null}
 
-        {tab === 'info' && res && selected ? (
+        {expanded && tab === 'info' && res && selected ? (
           <>
-            {large ? previewAction : null}
-            {large && routes.length > 1 ? (
-              <View style={{ gap: space['3'] }}>
-                {routes
-                  .filter((r) => r.rank !== selected.rank)
-                  .map((r) => (
-                    <View key={r.route_id}>{routeCard(r)}</View>
-                  ))}
-              </View>
-            ) : null}
             <SlopeStrip route={selected} />
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space['2'] }}>
               <ToolTile
@@ -818,6 +934,28 @@ export default function RouteResult() {
   );
 }
 
+function routeBounds(origin: Coord, destination: Coord, routes: readonly WalkRoute[]): Coord[] {
+  const southwest = {
+    lat: Math.min(origin.lat, destination.lat),
+    lng: Math.min(origin.lng, destination.lng),
+  };
+  const northeast = {
+    lat: Math.max(origin.lat, destination.lat),
+    lng: Math.max(origin.lng, destination.lng),
+  };
+  for (const route of routes) {
+    for (const [lng, lat] of route.geometry.coordinates) {
+      southwest.lat = Math.min(southwest.lat, lat);
+      southwest.lng = Math.min(southwest.lng, lng);
+      northeast.lat = Math.max(northeast.lat, lat);
+      northeast.lng = Math.max(northeast.lng, lng);
+    }
+  }
+  return southwest.lat === northeast.lat && southwest.lng === northeast.lng
+    ? [southwest]
+    : [southwest, northeast];
+}
+
 function errorText(reason: 'offline' | 'timeout' | 'failed', fails: number): string {
   if (fails >= FAILS_BEFORE_WAIT) return t('route.failed_repeated');
   return t(reason === 'timeout' ? 'route.timeout' : 'route.failed');
@@ -876,7 +1014,7 @@ function ModeTab(props: {
   icon: IconName;
   label: string;
   selected: boolean;
-  onPress: () => void;
+  onPress?: () => void;
 }) {
   return (
     <Pressable
@@ -885,6 +1023,7 @@ function ModeTab(props: {
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
       aria-selected={props.selected}
+      {...choiceTabIndex(props.selected)}
       onPress={props.onPress}
       style={{
         minHeight: 44,
@@ -914,6 +1053,7 @@ function IconAction(props: {
   testID: string;
   icon: IconName;
   label: string;
+  visibleLabel?: string;
   count: number;
   onPress: () => void;
 }) {
@@ -924,9 +1064,12 @@ function IconAction(props: {
       accessibilityLabel={props.label}
       onPress={props.onPress}
       style={({ pressed }) => ({
-        width: 48,
-        height: 48,
-        borderRadius: 24,
+        minHeight: 48,
+        minWidth: 48,
+        ...(props.visibleLabel
+          ? { flexDirection: 'row', flexShrink: 1, gap: space['2'], paddingHorizontal: space['3'] }
+          : { width: 48, height: 48 }),
+        borderRadius: radius.pill,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: colorAt(
@@ -935,12 +1078,15 @@ function IconAction(props: {
       })}
     >
       <Icon name={props.icon} size={22} tone={props.count ? 'brand.route' : 'ink.600'} />
+      {props.visibleLabel ? (
+        <AppText variant="label" weight={600} style={{ flexShrink: 1 }}>
+          {props.visibleLabel}
+        </AppText>
+      ) : null}
       {props.count ? (
         <View
           style={{
-            position: 'absolute',
-            top: 4,
-            right: 4,
+            ...(props.visibleLabel ? {} : { position: 'absolute', top: 4, right: 4 }),
             minWidth: 18,
             height: 18,
             borderRadius: 9,

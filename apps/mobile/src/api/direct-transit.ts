@@ -1,5 +1,6 @@
 import {
   STATION_ARRIVAL_LIMIT,
+  type RouteVehiclePositionsResponse,
   type SubwayArrivalsRequest,
   type TransitArrivalsResponse,
   type TransitStationArrivalsResponse,
@@ -19,7 +20,8 @@ import {
   isStable,
   isTagoRouteId,
   isTagoStationId,
-  nearbyJinjuStops,
+  ROUTE_VEHICLES_UNAVAILABLE,
+  tagoRouteArrivals,
   updateHistory,
   type PlateHistory,
 } from '@modu/nav-core/transit';
@@ -102,10 +104,12 @@ export async function fetchDirectNearbyStops(
   signal?: AbortSignal,
 ) {
   return observe(async () => {
-    const items = isJinjuBusArea(lat, lng)
-      ? ((await tago?.nearbyStops(lat, lng, radiusM)) ?? nearbyJinjuStops(lat, lng, radiusM))
-      : ((await gbisStops?.(lat, lng, Math.min(radiusM, GBIS_NEARBY_RADIUS_M))) ?? []);
-    return { items };
+    if (isJinjuBusArea(lat, lng)) {
+      if (!tago) throw missingProvider();
+      return { items: await tago.nearbyStops(lat, lng, radiusM) };
+    }
+    if (!gbisStops) throw missingProvider();
+    return { items: await gbisStops(lat, lng, Math.min(radiusM, GBIS_NEARBY_RADIUS_M)) };
   }, signal);
 }
 
@@ -134,30 +138,7 @@ export function fetchDirectRouteArrivals(
 ): Promise<TransitArrivalsResponse> {
   return observe(async () => {
     if (isTagoStationId(stationId)) {
-      if (routeId.startsWith('JJB-local-'))
-        throw new ApiError(404, 'direct-tago-route-arrivals-unavailable');
-      const board = await fetchDirectStationArrivals(stationId);
-      const match = board.items.find((item) => item.route_id === routeId);
-      return {
-        status: match ? 'OK' : 'NO_SERVICE',
-        source_mode: 'live',
-        fetched_at: board.fetched_at,
-        source_time: null,
-        source_age_s: 0,
-        poll_after_s: board.poll_after_s,
-        arrivals: match
-          ? [
-              {
-                order: 1,
-                predict_min: Math.ceil(match.eta_seconds / 60),
-                remaining_stops: null,
-                plate_no: null,
-                low_floor: match.low_floor ?? null,
-                stable: false,
-              },
-            ]
-          : [],
-      };
+      return tagoRouteArrivals(await fetchDirectStationArrivals(stationId), routeId);
     }
     if (!gbis || !isGbisStationId(stationId)) throw missingProvider();
     const { arrivals, sourceTime, noService } = await gbis.fetch(
@@ -228,6 +209,22 @@ export const fetchDirectRouteVehiclePositions = (
   routeNumber?: string,
 ) =>
   observe(async () => {
-    if (!tago || !isTagoRouteId(routeId)) throw missingProvider();
+    if (!tago || !isTagoRouteId(routeId)) return ROUTE_VEHICLES_UNAVAILABLE;
     return tago.fetchRouteVehiclePositions(routeId, routeNumber);
+  }, signal);
+
+type VehicleObservation = RouteVehiclePositionsResponse['vehicles'][number];
+
+export const directRouteVehicleHint = (observation: VehicleObservation) =>
+  tago?.routeVehicleHint(observation);
+
+export const fetchDirectRouteVehicleShapes = (
+  routeId: string,
+  signal?: AbortSignal,
+  routeNumber?: string,
+  observations?: readonly VehicleObservation[],
+) =>
+  observe(async () => {
+    if (!tago || !isTagoRouteId(routeId)) return [];
+    return tago.fetchVehicleRouteShapes(routeId, routeNumber, observations);
   }, signal);

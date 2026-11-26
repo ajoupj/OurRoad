@@ -1,17 +1,28 @@
-import type { RouteStopsResponse, TransitPlan } from '@modu/contracts';
+import {
+  WalkRoute,
+  type ConstraintKey,
+  type RouteStopsResponse,
+  type TransitPlan,
+} from '@modu/contracts';
 import { tSpeech } from '@modu/copy';
-import { ALIGHT } from '@modu/nav-core';
-import { act, render } from '@testing-library/react-native';
+import { ALIGHT, buildManeuvers, DEFAULT_NAV_POLICY } from '@modu/nav-core';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import type { ReactNode } from 'react';
 import BusRide from '../app/bus/ride.tsx';
 import type { RideView, startRideSession } from '../src/features/bus/ride.ts';
 import { guidanceOutput } from '../src/guidance-output/index.ts';
 import type { createGuidanceOutput } from '../src/guidance-output/output.ts';
 import type { NavFix } from '../src/platform/location.ts';
+import { routeSession } from '../src/features/routes/session.ts';
 
 const mockSpeak = jest.fn();
 const mockStopSpeech = jest.fn();
 const mockFetchStops = jest.fn<Promise<RouteStopsResponse>, [string]>();
 const mockStartRide = jest.fn(() => ({ stop: jest.fn(), end: jest.fn(), notYet: jest.fn() }));
+const mockReplace = jest.fn();
+const mockSetOrigin = jest.fn();
+let mockCompanion: ConstraintKey[] = [];
+const mockDestination = { name: '도서관', lat: 37.212, lng: 127 };
 let mockReplay: (() => void) | undefined;
 
 const board = { station_id: 'board', name: 'Board', seq: 1, lat: 37.2, lng: 127, distance_m: 0 };
@@ -57,15 +68,25 @@ const stops: RouteStopsResponse = {
 
 jest.mock('expo-router', () => {
   const navigation = { addListener: () => () => {} };
-  return { useNavigation: () => navigation };
+  return {
+    useNavigation: () => navigation,
+    router: { replace: (...args: unknown[]) => mockReplace(...args) },
+  };
 });
 jest.mock('../src/features/bus/api.ts', () => ({
   fetchRouteStops: (routeId: string) => mockFetchStops(routeId),
 }));
 jest.mock('../src/features/bus/session.ts', () => ({
-  useBusSession: () => ({ selected: mockPlan, full: mockPlan, leg: 0, riding: true, stops: null }),
+  useBusSession: () => ({
+    selected: mockPlan,
+    full: mockPlan,
+    leg: 0,
+    riding: true,
+    stops: null,
+    response: { demo_network: false },
+  }),
   busSession: { getState: () => ({ selected: mockPlan }), setStops: jest.fn() },
-  hasNextLeg: () => false,
+  hasNextLeg: () => !!mockPlan.transfer,
 }));
 jest.mock('../src/features/bus/ride.ts', () => ({ startRideSession: () => mockStartRide() }));
 jest.mock('../src/features/bus/TripParts.tsx', () => ({
@@ -79,11 +100,14 @@ jest.mock('../src/features/device/useEarphoneReplay.ts', () => ({
 }));
 jest.mock('../src/features/map/MapView.tsx', () => ({ MapView: () => null }));
 jest.mock('../src/features/settings/index.ts', () => ({
-  useSettings: () => ({ settings: null }),
+  useRoutingSettings: () => ({ constraints: [] }),
+  withExtraConstraints: (_: unknown, constraints: ConstraintKey[]) => ({ constraints }),
+  routeRequestOptions: (s: { constraints: ConstraintKey[] }) => ({ ...s, level: 'BASIC' }),
   displayOf: () => ({ earphone_replay: true }),
 }));
 jest.mock('../src/features/search/stores.ts', () => ({
-  useTrip: () => ({ origin: null, destination: null }),
+  useTrip: () => ({ origin: null, destination: mockDestination, companion: mockCompanion }),
+  tripStore: { setField: (...args: unknown[]) => mockSetOrigin(...args) },
 }));
 jest.mock('../src/features/onboarding/Scaffold.tsx', () => ({ Scaffold: () => null }));
 jest.mock('../src/platform/a11y.ts', () => ({ announce: jest.fn() }));
@@ -96,7 +120,15 @@ jest.mock('../src/ui/Guidance.tsx', () => ({
   Tag: () => null,
 }));
 jest.mock('../src/ui/Icon.tsx', () => ({ Icon: () => null }));
-jest.mock('../src/ui/MapSheetScreen.tsx', () => ({ MapSheetScreen: () => null }));
+jest.mock('../src/ui/MapSheetScreen.tsx', () => ({
+  MapSheetScreen: ({ peek, footer }: { peek: ReactNode; footer: ReactNode }) => (
+    <>
+      {peek}
+      {footer}
+    </>
+  ),
+}));
+jest.mock('../src/features/navigate/heading.ts', () => ({ requestHeadingPermission: jest.fn() }));
 jest.mock('../src/ui/show-card.ts', () => ({ openCard: jest.fn() }));
 jest.mock('../src/guidance-output/index.ts', () => {
   const output = jest.requireActual<{ createGuidanceOutput: typeof createGuidanceOutput }>(
@@ -120,8 +152,80 @@ jest.mock('../src/guidance-output/index.ts', () => {
 
 beforeEach(() => {
   guidanceOutput.stopAll();
+  mockPlan.egress_walk = null;
+  mockPlan.transfer = null;
+  mockCompanion = [];
+  routeSession.reset();
   jest.clearAllMocks();
 });
+
+test.each(['walk', 'stairs required', 'transfer'] as const)(
+  'offers the next leg after alighting (%s)',
+  async (next) => {
+    mockFetchStops.mockReturnValueOnce(new Promise(() => {}));
+    const coords: [number, number][] = [
+      [alight.lng, alight.lat],
+      [mockDestination.lng, mockDestination.lat],
+    ];
+    const walk = WalkRoute.parse({
+      route_id: `rt_${'0'.repeat(26)}`,
+      rank: 1,
+      status: 'NOT_EVALUATED',
+      geometry: { type: 'LineString', coordinates: coords },
+      distance_m: 220,
+      duration_s: 240,
+      constraint_checks: [],
+      unknown_segments: [],
+      verified_ratio: 1,
+      unverified_spans: [],
+      condition_violations: [],
+      connectors: [],
+      report_flags: [],
+      segment_attributes: [],
+      rest_facilities: [],
+      environment: null,
+      maneuvers: buildManeuvers(
+        [{ coords, lengthM: 220, isCrossing: false, isElevator: false }],
+        DEFAULT_NAV_POLICY.lead_distances.voice,
+      ),
+    });
+    mockPlan.egress_walk = walk;
+    mockCompanion = next === 'stairs required' ? ['AVOID_STAIRS'] : [];
+    if (next === 'transfer') {
+      mockPlan.transfer = { ...mockPlan, route_no: '20', walk: null, walk_m: 0 };
+    }
+    await render(<BusRide />);
+    await fireEvent.press(screen.getByTestId('ride-end'));
+    if (next === 'transfer') {
+      expect(screen.getByTestId('ride-next-leg')).toBeTruthy();
+      expect(screen.queryByTestId('ride-walk-to-destination')).toBeNull();
+      expect(screen.queryByTestId('ride-egress-summary')).toBeNull();
+    } else if (next === 'stairs required') {
+      expect(screen.queryByTestId('ride-walk-to-destination')).toBeNull();
+      await fireEvent.press(screen.getByTestId('ride-find-walk'));
+      expect(mockSetOrigin).toHaveBeenCalledWith(
+        'origin',
+        expect.objectContaining({ kind: 'current' }),
+      );
+      expect(mockReplace).toHaveBeenCalledWith('/routes');
+      expect(routeSession.getState().transitWalk).toBeUndefined();
+    } else {
+      expect(screen.getByText('도서관까지 도보 약 4분')).toBeTruthy();
+      await fireEvent.press(screen.getByTestId('ride-walk-to-destination'));
+      expect(mockReplace).toHaveBeenCalledWith({
+        pathname: '/navigate',
+        params: { transitRoute: walk.route_id },
+      });
+      expect(routeSession.getState().transitWalk).toEqual({
+        leg: 'egress',
+        route: walk,
+        destination: mockDestination,
+        level: 'BASIC',
+      });
+      expect(mockSetOrigin).not.toHaveBeenCalled();
+    }
+  },
+);
 
 test('earphone replay waits for guidance from the current ride', async () => {
   let resolveStops: (value: RouteStopsResponse) => void = () => {};

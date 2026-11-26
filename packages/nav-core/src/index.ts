@@ -11,6 +11,7 @@ export * from './bus-stop-positions.ts';
 export * from './alighting.ts';
 export * from './shortest-path.ts';
 export * from './walking-maneuvers.ts';
+export * from './walking-spans.ts';
 export * from './seoul-subway.ts';
 export * from './jinju-facilities.ts';
 export * from './unverified-facilities.ts';

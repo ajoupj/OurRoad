@@ -17,10 +17,20 @@
     "brand.teal": "#065A4E",
     "brand.coral": "#B13A16",
     "brand.coral-deep": "#93300B",
+    "brand.violet": "#4A2E9E",
+    "brand.green": "#1B5A30",
+    "brand.amber": "#8F4A00",
     "status.danger": "#8C1A11",
     "status.info-ink": "#0F1A2B",
     "route.verified": "#0A44A8",
     "route.alt": "#4E5968",
+    "route.profile-default": "#29486F",
+    "route.profile-safety": "#51299A",
+    "route.profile-comfort": "#155B30",
+    "route.profile-rest": "#88410C",
+    "route.condition-green": "#54C75A",
+    "route.condition-shade": "#F3F5F7",
+    "route.condition-crossing": "#171F29",
     "focus.ring": "#05080C"
   }
 }

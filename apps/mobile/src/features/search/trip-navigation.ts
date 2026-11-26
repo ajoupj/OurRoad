@@ -22,13 +22,14 @@ export function openTripPlanner(mode: TripMode): void {
 }
 
 export function useTripSwap() {
-  const request = useRef<symbol | null>(null);
+  const request = useRef<AbortController | null>(null);
   const [swapping, setSwapping] = useState(false);
 
   useFocusEffect(
     useCallback(
       () => () => {
         if (request.current) {
+          request.current.abort();
           request.current = null;
           setSwapping(false);
         }
@@ -46,10 +47,10 @@ export function useTripSwap() {
       return;
     }
 
-    const token = Symbol();
+    const token = new AbortController();
     request.current = token;
     setSwapping(true);
-    const resolved = await resolveOrigin(origin);
+    const resolved = await resolveOrigin(origin, { signal: token.signal });
     if (request.current !== token) return;
     request.current = null;
     setSwapping(false);

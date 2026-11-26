@@ -8,16 +8,27 @@ export const MAP_LOCATE_CLEARANCE = size['touch-min-android-dp'] + space['5'];
 
 export function MapLocateButton({
   sheetHeight,
+  sheetHiddenProgress,
   testID,
   busy,
   onPress,
 }: {
-  sheetHeight: Animated.Value;
+  sheetHeight: number | Animated.Value;
+  sheetHiddenProgress?: Animated.Value;
   testID: string;
   busy: boolean;
   onPress: () => void;
 }) {
-  const offset = useMemo(() => Animated.multiply(sheetHeight, -1), [sheetHeight]);
+  const offset = useMemo(
+    () =>
+      typeof sheetHeight === 'number'
+        ? -sheetHeight
+        : Animated.multiply(
+            sheetHeight,
+            sheetHiddenProgress ? Animated.subtract(sheetHiddenProgress, 1) : -1,
+          ),
+    [sheetHeight, sheetHiddenProgress],
+  );
 
   return (
     <Animated.View

@@ -1,5 +1,6 @@
 import type { RouteStopsResponse, TransitArrivalsResponse, TransitPlan } from '@modu/contracts';
 import { t } from '@modu/copy';
+import { isTagoRouteId } from '@modu/nav-core/transit';
 import type { LatLng, MapMarker, MapRouteLine, MapScene } from '@modu/ui/map';
 
 type Stop = RouteStopsResponse['stops'][number];
@@ -83,7 +84,7 @@ export function approachScene(q: {
   dest?: LatLng | null;
 }): SceneWithFit {
   const ride = routePath(q.stops, q.boardSeq, q.alightSeq);
-  const buses = busesOnMap(q.stops, q.boardSeq, q.arrivals);
+  const buses = isTagoRouteId(q.stops.route_id) ? busesOnMap(q.stops, q.boardSeq, q.arrivals) : [];
   const first = buses.find((b) => b.order === Math.min(...buses.map((x) => x.order)));
   const routes: MapRouteLine[] = [];
   routes.push(...walkLines(q.walks));
@@ -219,6 +220,14 @@ export function planScene(q: {
   const markers: MapMarker[] = [
     { id: 'board', kind: 'START', position: station(p.board_station), label: t('bus.map.board') },
   ];
+  if (tr?.walk) {
+    markers.push({
+      id: 'transfer-alight',
+      kind: 'END',
+      position: station(p.alight_station),
+      label: t('bus.map.alight'),
+    });
+  }
   if (tr)
     markers.push({
       id: 'transfer',

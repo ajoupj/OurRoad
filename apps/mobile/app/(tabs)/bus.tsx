@@ -3,7 +3,16 @@ import { colorAt, radius, size, space } from '@modu/ui';
 import { DEFAULT_MAP_CENTER, type LatLng, type MapPress, type MapScene } from '@modu/ui/map';
 import { AppText, Button, useIsLargeLayout, useTextScale } from '@modu/ui/native';
 import { router, useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { arrivalEta, lowFloorEta } from '../../src/features/bus/arrival-estimate.ts';
@@ -11,20 +20,25 @@ import { busStopsAtTap } from '../../src/features/bus/bus-stop-tap.ts';
 import { useArrivalClock } from '../../src/features/bus/useArrivalClock.ts';
 import { useNearbyArrivals } from '../../src/features/bus/useNearbyArrivals.ts';
 import { useStationVehicleMarkers } from '../../src/features/bus/useStationVehicleMarkers.ts';
+import { VehicleInfoCard } from '../../src/features/bus/VehicleInfoCard.tsx';
 import { MAX_FACILITY_LOCATION_ERROR_M } from '../../src/features/map/api.ts';
+import { LocationFailureDetails } from '../../src/features/map/LocationFailureDetails.tsx';
 import { homeScene } from '../../src/features/map/favorites-scene.ts';
-import { distanceText, mapCenterParams } from '../../src/features/map/geo.ts';
+import { useLastMapArea } from '../../src/features/map/last-map-area.ts';
+import { distanceM, distanceText, mapCenterParams } from '../../src/features/map/geo.ts';
 import {
-  locateOnce,
+  locationProblemMessageKey,
+  locationRequestStatus,
+  locationSettingsLabelKey,
   useHere,
   useLocationSettingsRetry,
-  type Here,
   type HereFix,
 } from '../../src/features/map/here.ts';
 import { MAP_LOCATE_CLEARANCE, MapLocateButton } from '../../src/features/map/MapLocateButton.tsx';
 import { MapView, type MapAvailability } from '../../src/features/map/MapView.tsx';
 import { useMapDragSheet } from '../../src/features/map/useMapDragSheet.ts';
 import {
+  clearTransitViewport,
   setTransitViewport,
   useSelectedMapPlace,
   useTransitViewport,
@@ -33,7 +47,11 @@ import { isJinjuTransitArea } from '../../src/features/region/transit-area.ts';
 import { rememberRouteOrigin } from '../../src/features/routes/request.ts';
 import { tripStore, useTrip } from '../../src/features/search/stores.ts';
 import { openTripPlanner } from '../../src/features/search/trip-navigation.ts';
-import { useSettings, wheelchairMode } from '../../src/features/settings/index.ts';
+import {
+  setBusLowFloorPreference,
+  useSettings,
+  wheelchairMode,
+} from '../../src/features/settings/index.ts';
 import { stationSession } from '../../src/features/stations/stations.ts';
 import { SubwayArrivals } from '../../src/features/stations/SubwayArrivals.tsx';
 import { SubwayLineLabels } from '../../src/features/stations/SubwayLineLabels.tsx';
@@ -44,21 +62,30 @@ import {
 } from '../../src/features/stations/subway.ts';
 import { useSubwayArrivals } from '../../src/features/stations/useSubwayArrivals.ts';
 import { announce } from '../../src/platform/a11y.ts';
+import { preferLocationFix } from '../../src/platform/location-quality.ts';
+import {
+  locationAccuracy,
+  useLocationAnnouncement,
+} from '../../src/features/map/location-accuracy.ts';
 import { Icon, type IconName } from '../../src/ui/Icon.tsx';
 import { IconTile, LinkRow } from '../../src/ui/ListRow.tsx';
 import { mapSearchRowStyle, RoundAction, SearchPill } from '../../src/ui/SearchPill.tsx';
 import { Sheet } from '../../src/ui/Sheet.tsx';
+import { spaceActivationKeys } from '../../src/ui/web-choice-keys.ts';
 
 type Board = ReturnType<typeof useNearbyArrivals>;
 type Arrival = Board['arrivals'][number];
 type TransitStop = Board['stops'][number] & { lines?: readonly string[] };
 type TransitMode = 'bus' | 'subway';
+type TransitMapDrag = 'idle' | 'browse' | 'cancelled';
 type StopSelection = { returnExpanded: boolean; candidateIds?: string[] };
+type VehicleSelection = { id: string; returnExpanded: boolean; returnLowered: boolean };
 const MODES = [
   { value: 'bus', label: 'transit.compare.bus', icon: 'bus' },
   { value: 'subway', label: 'transit.compare.subway', icon: 'subway-variant' },
 ] as const;
 const ARRIVALS_IN_PEEK = 2;
+const ARRIVAL_CARD_MIN_HEIGHT = size['primary-action'];
 const MAP_TOP_CLEARANCE = 122;
 const SHEET_DEFAULT_HEIGHT = 260;
 const RAIL_STATION_REUSE_MS = 30_000;
@@ -75,19 +102,29 @@ export default function BusHome() {
   const { destination } = useTrip();
   const [active, setActive] = useState(false);
   const [selectedMode, setMode] = useState<TransitMode>('bus');
-  const [locationRequest, setLocationRequest] = useState<Here>();
+  const mapDrag = useRef<TransitMapDrag>('idle');
+  const [browsingMap, setBrowsingMap] = useState(false);
+  const changeMapDrag = useCallback((next: TransitMapDrag) => {
+    mapDrag.current = next;
+    setBrowsingMap(next === 'browse');
+  }, []);
+  const [locateAttempt, setLocateAttempt] = useState(0);
   const [fix, setFix] = useState<HereFix>();
+  const [recenteredOnLocation, setRecenteredOnLocation] = useState(false);
   const [recenterKey, setRecenterKey] = useState(0);
   const viewport = useTransitViewport();
+  const locateViewport = useRef<typeof viewport | undefined>(undefined);
   const { center: mapSearchCenter, stationId } = viewport;
   const placeRevision = useSelectedMapPlace()?.revision;
   const [seenPlaceRevision, setSeenPlaceRevision] = useState(placeRevision);
   const [stopSelection, setStopSelection] = useState<StopSelection>();
+  const [vehicleSelection, setVehicleSelection] = useState<VehicleSelection>();
   const [subwayStationId, setSubwayStationId] = useState<string>();
   if (seenPlaceRevision !== placeRevision) {
     setSeenPlaceRevision(placeRevision);
     if (placeRevision !== undefined) {
       setStopSelection(undefined);
+      setVehicleSelection(undefined);
       setSubwayStationId(undefined);
       setRecenterKey((value) => value + 1);
     }
@@ -99,15 +136,13 @@ export default function BusHome() {
     setExpandedState(next);
     if (next) setLowered(false);
   }, []);
-  const [lowFloorFilter, setLowFloorFilter] = useState(false);
   const wheelchair = wheelchairMode(settings);
-  const lowFloorOnly = wheelchair || lowFloorFilter;
+  const lowFloorOnly = wheelchair || Boolean(settings?.low_floor_only);
   const [screenHeight, setScreenHeight] = useState(640);
   const [topHeight, setTopHeight] = useState(0);
   const [sheetHeight, setSheetHeight] = useState(SHEET_DEFAULT_HEIGHT);
   const [sheetTargetHeight, setSheetTargetHeight] = useState(0);
-  const initialSheetHeight = Platform.OS === 'android' ? SHEET_DEFAULT_HEIGHT : undefined;
-  const [sheetMotion] = useState(() => new Animated.Value(initialSheetHeight ?? 0));
+  const [sheetMotion] = useState(() => new Animated.Value(SHEET_DEFAULT_HEIGHT));
   const [belowCollapsed, setBelowCollapsed] = useState(false);
   const wasBelowCollapsed = useRef(false);
   const [arrivalPreviewHeight, setArrivalPreviewHeight] = useState(0);
@@ -119,10 +154,14 @@ export default function BusHome() {
   }, []);
   useFocusEffect(
     useCallback(() => {
-      setLocationRequest((current) => (current?.kind === 'locating' ? current : undefined));
+      setLocateAttempt(0);
       setActive(true);
-      return () => setActive(false);
-    }, []),
+      return () => {
+        locateViewport.current = undefined;
+        changeMapDrag('idle');
+        setActive(false);
+      };
+    }, [changeMapDrag]),
   );
 
   useEffect(() => {
@@ -136,22 +175,46 @@ export default function BusHome() {
     return () => sheetMotion.removeListener(subscription);
   }, [sheetHeight, sheetMotion]);
 
-  const automaticHere = useHere(0, active);
-  const here = locationRequest ?? automaticHere;
-  if (here.kind === 'ok' && here !== fix && (!inaccurateFix(here) || !fix || inaccurateFix(fix))) {
-    setFix(here);
-  }
-  const lat = fix?.lat;
-  const lng = fix?.lng;
+  const here = useHere(locateAttempt, active, true);
+  const observedFix =
+    here.kind === 'ok' ? here : here.kind === 'locating' ? here.previous : undefined;
+  if (
+    observedFix &&
+    observedFix !== fix &&
+    (preferLocationFix(fix, observedFix) ||
+      (observedFix.at === fix?.at &&
+        observedFix.accuracyM === fix.accuracyM &&
+        ((fix.cached && !observedFix.cached) ||
+          fix.approximatePermission !== observedFix.approximatePermission)))
+  )
+    setFix(observedFix);
+  const lastArea = useLastMapArea(fix?.mapDisplayOnly ? fix.at : undefined);
+  const precision = lastArea.expired ? undefined : locationAccuracy(fix);
+  const markerState = fix?.mapDisplayOnly ? 'historical' : precision ? 'approximate' : 'current';
+  const lat = lastArea.expired ? undefined : fix?.lat;
+  const lng = lastArea.expired ? undefined : fix?.lng;
   const locationPoint = useMemo(
     () => (lat !== undefined && lng !== undefined ? { lat, lng } : undefined),
     [lat, lng],
   );
-  const mapLocation = inaccurateFix(fix) ? undefined : locationPoint;
+  const locationForLookup = fix?.mapDisplayOnly || inaccurateFix(fix) ? undefined : locationPoint;
+  // A walking user's marker moves every fix; refresh the nearby board only after meaningful travel.
+  const [boardLocation, setBoardLocation] = useState<LatLng>();
+  if (
+    locationForLookup
+      ? !boardLocation || distanceM(locationForLookup, boardLocation) >= 50
+      : boardLocation
+  )
+    setBoardLocation(locationForLookup);
   const knownCenter = mapSearchCenter ?? locationPoint;
   const nearbyCenter = knownCenter ?? DEFAULT_MAP_CENTER;
-  // The default can frame the map immediately. Nearby data waits for the initial location result.
-  const lookupCenter = knownCenter ?? (here.kind === 'locating' ? undefined : DEFAULT_MAP_CENTER);
+  // A coarse fix can center the map. Nearby lookups need a precise fix or a browsed center.
+  const needsAccurateLocation =
+    !mapSearchCenter && Boolean(fix?.mapDisplayOnly || inaccurateFix(fix));
+  const lookupCenter =
+    mapSearchCenter ??
+    (locationForLookup && boardLocation) ??
+    (needsAccurateLocation || here.kind === 'locating' ? undefined : DEFAULT_MAP_CENTER);
   const inJinju = isJinjuTransitArea(nearbyCenter);
   const subwayAvailable = !inJinju;
   const mode = subwayAvailable ? selectedMode : 'bus';
@@ -161,7 +224,7 @@ export default function BusHome() {
     setStopSelection(undefined);
   }
   const subway = mode === 'subway';
-  const stopDistanceBasis = mapSearchCenter || !mapLocation ? t('bus.home.map_center') : '';
+  const stopDistanceBasis = mapSearchCenter || !locationForLookup ? t('bus.home.map_center') : '';
   const board = useNearbyArrivals({
     center: lookupCenter,
     stationId,
@@ -172,11 +235,19 @@ export default function BusHome() {
     !subway && (board.stopsStatus === 'loading' || board.arrivalsStatus === 'loading');
 
   const { presentation, mapUncovered, onDragStart, onDragEnd } = useMapDragSheet(loadingBoard);
+  const handleDragStart = useCallback(() => {
+    locateViewport.current = undefined;
+    changeMapDrag('browse');
+    onDragStart();
+  }, [changeMapDrag, onDragStart]);
   const handleMapAvailability = useCallback(
     (availability: MapAvailability) => {
-      if (availability !== 'online') onDragEnd();
+      if (availability !== 'online') {
+        changeMapDrag('idle');
+        onDragEnd();
+      }
     },
-    [onDragEnd],
+    [changeMapDrag, onDragEnd],
   );
   const visibleSheetHeight = lowered && loweredHeight > 0 ? loweredHeight : sheetHeight;
   const onlineSheetHeight =
@@ -203,15 +274,44 @@ export default function BusHome() {
       })
       .sort((a, b) => a.eta_seconds - b.eta_seconds);
   }, [board.arrivals, lowFloorOnly]);
-  const vehicleMarkers = useStationVehicleMarkers({
-    stationId: board.station?.id,
-    active: active && inJinju && !stopSelection && board.arrivalsStatus === 'live',
-    arrivals,
+  const [lastVehicleStation, setLastVehicleStation] = useState<string>();
+  const tracksVehicles = active && inJinju && !subway;
+  const awaitingStops = board.stopsStatus === 'loading' || board.stopsStatus === 'error';
+  const vehicleStation = tracksVehicles
+    ? (board.station?.id ?? (awaitingStops ? lastVehicleStation : undefined))
+    : undefined;
+  if (lastVehicleStation !== vehicleStation) setLastVehicleStation(vehicleStation);
+  const mapVehicles = useStationVehicleMarkers({
+    stationId: vehicleStation,
+    stationPoint: board.station,
+    active: tracksVehicles,
+    boardReady:
+      board.station?.id === vehicleStation &&
+      (board.arrivalsStatus === 'live' ||
+        board.arrivalsStatus === 'none' ||
+        board.arrivalsStatus === 'unavailable' ||
+        board.arrivalsStatus === 'error'),
+    arrivals: board.vehicleRouteArrivals,
+    currentArrivals: board.arrivals,
+    arrivalFetchedAt: board.arrivalFetchedAt,
     lowFloorOnly,
   });
+  const vehicleMarkers = useMemo(() => mapVehicles.map(({ marker }) => marker), [mapVehicles]);
+  const selectedVehicle = mapVehicles.find(({ marker }) => marker.id === vehicleSelection?.id);
+  const vehiclePanel = !subway && !stopSelection ? selectedVehicle : undefined;
+  const closeVehicleSelection = useCallback(() => {
+    if (!vehicleSelection) return;
+    setVehicleSelection(undefined);
+    setExpanded(vehicleSelection.returnExpanded);
+    setLowered(vehicleSelection.returnLowered);
+  }, [setExpanded, vehicleSelection]);
+  if (vehicleSelection && !selectedVehicle) closeVehicleSelection();
+  // Keep the first sheet frame independent of rendering the remaining cards.
+  const deferredExpanded = useDeferredValue(expanded);
+  const showAllArrivals = expanded && deferredExpanded;
   const visibleArrivals = useMemo(
-    () => (expanded ? arrivals : arrivals.slice(0, arrivalPreviewLimit)),
-    [arrivalPreviewLimit, arrivals, expanded],
+    () => (showAllArrivals ? arrivals : arrivals.slice(0, arrivalPreviewLimit)),
+    [arrivalPreviewLimit, arrivals, showAllArrivals],
   );
   const [railResult, setRailResult] = useState<{
     center: LatLng;
@@ -264,7 +364,7 @@ export default function BusHome() {
   const stationCenter =
     station && station.id === selectedId ? { lat: station.lat, lng: station.lng } : undefined;
   const scene = useMemo<MapScene>(() => {
-    const base = homeScene([], mapLocation);
+    const base = homeScene([], locationPoint, markerState);
     const markers = [...base.markers];
     if (mapSearchCenter?.name) {
       markers.push({
@@ -288,7 +388,15 @@ export default function BusHome() {
         })),
       ],
     };
-  }, [mapLocation, mapSearchCenter, railStation?.id, railStops, subway, vehicleMarkers]);
+  }, [
+    locationPoint,
+    markerState,
+    mapSearchCenter,
+    railStation?.id,
+    railStops,
+    subway,
+    vehicleMarkers,
+  ]);
 
   const selectStation = useCallback(
     (id: string) => {
@@ -302,6 +410,7 @@ export default function BusHome() {
         }));
       setRecenterKey((value) => value + 1);
       setStopSelection(undefined);
+      setVehicleSelection(undefined);
       setExpanded(true);
       announce(stop.name);
     },
@@ -310,7 +419,10 @@ export default function BusHome() {
   const changeExpanded = useCallback(
     (next: boolean) => {
       setExpanded(next);
-      if (!next) setStopSelection(undefined);
+      if (!next) {
+        setStopSelection(undefined);
+        setVehicleSelection(undefined);
+      }
     },
     [setExpanded],
   );
@@ -323,12 +435,27 @@ export default function BusHome() {
     if (stopSelection) {
       closeStopSelection();
     } else {
-      setStopSelection({ returnExpanded: expanded });
+      setStopSelection({ returnExpanded: vehicleSelection?.returnExpanded ?? expanded });
+      setVehicleSelection(undefined);
       setExpanded(true);
     }
   };
+  const selectVehicle = useCallback(
+    (id: string) => {
+      if (!active || mapUncovered) return;
+      setVehicleSelection((previous) => ({
+        id,
+        returnExpanded: previous?.returnExpanded ?? stopSelection?.returnExpanded ?? expanded,
+        returnLowered: previous?.returnLowered ?? lowered,
+      }));
+      setStopSelection(undefined);
+      setExpanded(true);
+    },
+    [active, expanded, lowered, mapUncovered, setExpanded, stopSelection],
+  );
   const handleMapPress = (press: MapPress) => {
     if (!active || mapUncovered) return;
+    closeVehicleSelection();
     if (subway) {
       searchAround({ lat: press.lat, lng: press.lng });
       setStopSelection(undefined);
@@ -351,6 +478,7 @@ export default function BusHome() {
   const selectMode = (next: TransitMode) => {
     if (mode === next) return;
     setMode(next);
+    setVehicleSelection(undefined);
     setRecenterKey((value) => value + 1);
     setStopSelection(undefined);
     setExpanded(next === 'subway');
@@ -361,7 +489,7 @@ export default function BusHome() {
       params: {
         field: 'destination',
         source: 'transit-map',
-        ...mapCenterParams(mapSearchCenter ?? locationPoint),
+        ...mapCenterParams(mapSearchCenter ?? (fix?.mapDisplayOnly ? undefined : locationPoint)),
         ...(subway ? { mode: 'subway' } : {}),
       },
     });
@@ -370,12 +498,15 @@ export default function BusHome() {
       pathname: '/search-map',
       params: {
         tab: 'subway',
-        ...mapCenterParams(stationCenter ?? mapSearchCenter ?? locationPoint),
+        source: 'transit-map',
+        ...mapCenterParams(
+          stationCenter ?? mapSearchCenter ?? (fix?.mapDisplayOnly ? undefined : locationPoint),
+        ),
       },
     });
   const walkToStation = () => {
     if (!railStation) return;
-    if (fix && mapLocation) rememberRouteOrigin(fix);
+    if (fix && locationForLookup) rememberRouteOrigin(fix);
     const { name, lat, lng } = railStation;
     tripStore.setField('destination', { kind: 'place', name, lat, lng });
     openTripPlanner('routes');
@@ -389,52 +520,76 @@ export default function BusHome() {
   const handleDragEnd = useCallback(
     (center: LatLng) => {
       onDragEnd();
+      const drag = mapDrag.current;
+      changeMapDrag('idle');
+      if (drag === 'cancelled') setRecenterKey((value) => value + 1);
+      if (drag !== 'browse') return;
+      closeVehicleSelection();
       closeStopSelection();
       searchAround(center);
     },
-    [closeStopSelection, onDragEnd, searchAround],
+    [changeMapDrag, closeStopSelection, closeVehicleSelection, onDragEnd, searchAround],
   );
-  const locate = async () => {
-    if (locationRequest?.kind === 'locating') return;
-    setLocationRequest({ kind: 'locating' });
-    const result = await locateOnce(true);
-    setLocationRequest(result);
-    if (result.kind !== 'ok' || inaccurateFix(result)) return;
-    setTransitViewport((current) => (current === viewport ? {} : current));
-    closeStopSelection();
-    setSubwayStationId(undefined);
-    setRecenterKey((value) => value + 1);
+  const locate = () => {
+    if (mapDrag.current === 'browse') changeMapDrag('cancelled');
+    onDragEnd();
+    closeVehicleSelection();
+    locateViewport.current = viewport;
+    setLocateAttempt((attempt) => attempt + 1);
   };
-  const servicesDisabled = here.kind === 'unavailable' && here.reason === 'services-disabled';
-  const locateProblem = Boolean(
-    locationRequest &&
-    (here.kind === 'denied' ||
-      here.kind === 'unavailable' ||
-      (here.kind === 'ok' && inaccurateFix(here))),
+  const recenterOnFix = useEffectEvent((cached: boolean) => {
+    if (!locateViewport.current || mapDrag.current === 'browse') return;
+    const cleared = clearTransitViewport(locateViewport.current);
+    locateViewport.current = cached ? cleared : undefined;
+    if (!cleared) return;
+    closeStopSelection();
+    closeVehicleSelection();
+    setSubwayStationId(undefined);
+    setRecenteredOnLocation(true);
+    setRecenterKey((value) => value + 1);
+  });
+  useEffect(() => {
+    if (!active || !locateAttempt) return;
+    if (here.kind === 'ok') recenterOnFix(Boolean(here.cached));
+    else if (
+      here.kind === 'locating' &&
+      here.previous?.cached &&
+      here.previousAttempt === locateAttempt
+    )
+      recenterOnFix(true);
+  }, [active, here, locateAttempt]);
+  const reportStartupFailure = !mapSearchCenter && !fix && here.kind === 'unavailable';
+  const status =
+    active && (locateAttempt > 0 || reportStartupFailure) ? locationRequestStatus(here) : 'idle';
+  const locationProblemKey = locationProblemMessageKey(status);
+  const coarseGrant = Boolean(precision && fix?.approximatePermission && observedFix);
+  const openLocationSettings = useLocationSettingsRetry(status, locate, coarseGrant);
+  let locationText = locationProblemKey ? t(locationProblemKey) : undefined;
+  if (observedFix?.mapDisplayOnly)
+    locationText = [lastArea.text, precision?.screen].filter(Boolean).join(' ');
+  else if (status === 'locating' && here.kind === 'locating') {
+    locationText = t(here.previous?.cached ? 'map.location.recent' : 'map.location.locating');
+  } else if (here.kind === 'ok') {
+    if (precision) {
+      locationText = [here.cached && t('map.location.recent'), precision.screen]
+        .filter(Boolean)
+        .join(' ');
+    } else if (here.cached && locateAttempt > 0) {
+      locationText = t('map.location.recent');
+    }
+  }
+  const locationSpeech = precision
+    ? locationText?.replace(precision.screen, precision.speech)
+    : locationText;
+  useLocationAnnouncement(
+    active,
+    locateAttempt,
+    here.kind,
+    locationSpeech,
+    observedFix && precision && `${markerState}-${precision.group}`,
   );
-  const openLocationSettings = useLocationSettingsRetry(
-    active && locateProblem
-      ? here.kind === 'denied'
-        ? 'denied'
-        : servicesDisabled
-          ? 'services-disabled'
-          : 'failed'
-      : 'idle',
-    locate,
-  );
-  const locationText =
-    here.kind === 'ok' && typeof here.accuracyM === 'number' && inaccurateFix(here)
-      ? t('map.location.low_accuracy', { m: here.accuracyM })
-      : t(
-          here.kind === 'denied'
-            ? Platform.OS === 'web'
-              ? 'map.location.web_denied'
-              : 'map.location.denied'
-            : servicesDisabled
-              ? 'map.location.services_disabled'
-              : 'search.current_location_failed',
-        );
-  const stationActionsInList = stackStationActions && expanded;
+  const centerOnLocation = recenteredOnLocation && !mapSearchCenter && locationPoint !== undefined;
+  const stationActionsInPeek = stackStationActions;
   const stationActions =
     subway && !choosingStop ? (
       <View
@@ -490,6 +645,7 @@ export default function BusHome() {
             testID="bus-destination"
             label={mapSearchCenter?.name ?? destination?.name ?? t('bus.home.destination')}
             accessibilityLabel={`${t('trip.destination')}, ${mapSearchCenter?.name ?? destination?.name ?? t('bus.home.destination')}`}
+            wrapLabel={stackStationActions}
             onPress={pickDestination}
           />
           <RoundAction
@@ -500,12 +656,12 @@ export default function BusHome() {
               subway ? t('station.find_route') : `${t('bus.find')}, ${tSpeech('bus.search_scope')}`
             }
             onPress={() => {
-              if (fix && mapLocation) rememberRouteOrigin(fix);
+              if (fix && locationForLookup) rememberRouteOrigin(fix);
               openTripPlanner(subway ? 'subway' : 'transit');
             }}
           />
         </View>
-        {locateProblem ? (
+        {locationText ? (
           <View
             pointerEvents="box-none"
             style={{ alignItems: 'flex-end', paddingHorizontal: space['4'] }}
@@ -518,53 +674,60 @@ export default function BusHome() {
                 gap: space['1'],
               }}
             >
-              <AppText variant="label" accessibilityLiveRegion="polite">
+              <AppText
+                variant="label"
+                accessibilityLabel={locationSpeech}
+                accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+              >
                 {locationText}
               </AppText>
               {openLocationSettings ? (
                 <Button
                   testID="bus-open-location-settings"
                   variant="secondary"
-                  label={t('map.location.open_settings')}
+                  label={t(locationSettingsLabelKey(status, coarseGrant))}
                   onPress={() => void openLocationSettings().catch(() => announce(locationText))}
                 />
               ) : null}
+              <LocationFailureDetails here={here} />
             </View>
           </View>
         ) : null}
       </SafeAreaView>
 
-      {!mapUncovered ? (
-        <MapLocateButton
-          testID="bus-home-locate"
-          sheetHeight={sheetMotion}
-          busy={here.kind === 'locating'}
-          onPress={locate}
-        />
-      ) : null}
+      <MapLocateButton
+        testID="bus-home-locate"
+        sheetHeight={sheetMotion}
+        sheetHiddenProgress={presentation.progress}
+        busy={locateAttempt > 0 && here.kind === 'locating'}
+        onPress={locate}
+      />
 
       <MapView
         scene={scene}
         center={stationCenter ?? nearbyCenter}
         recenterKey={recenterKey}
-        onMarkerPress={subway ? selectStation : undefined}
+        onMarkerPress={subway ? selectStation : selectVehicle}
         onMapPress={handleMapPress}
-        onDragStart={onDragStart}
+        onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onAvailabilityChange={handleMapAvailability}
         summary={[
           t(subway ? 'station.nearby' : 'bus.nearby_stops.speech'),
           ...(vehicleMarkers.length ? [t('bus.vehicles.live', { n: vehicleMarkers.length })] : []),
+          ...(mapVehicles.some((vehicle) => vehicle.estimated)
+            ? [t('bus.vehicles.estimated_note')]
+            : []),
         ].join(' ')}
         overlayInsetTop={Math.max(MAP_TOP_CLEARANCE, topHeight)}
         overlayInsetBottom={mapUncovered ? 0 : sheetTargetHeight || visibleSheetHeight}
         onlineMapBottomInset={mapUncovered ? 0 : onlineSheetHeight}
-        centerInVisibleArea={Boolean(mapSearchCenter?.name && !stationCenter)}
+        centerInVisibleArea={!stationCenter && (Boolean(mapSearchCenter?.name) || centerOnLocation)}
+        preserveCamera={browsingMap || (lastArea.expired && !mapSearchCenter && !stationCenter)}
         hideZoomControls
         keepScreenPositionOnResize
         style={[StyleSheet.absoluteFill, { zIndex: 0 }]}
       />
-
       <Sheet
         testID="bus-home-sheet"
         title={t('bus.title')}
@@ -573,10 +736,13 @@ export default function BusHome() {
         lowered={lowered}
         onLoweredChange={setLowered}
         onLoweredHeight={setLoweredHeight}
-        initialCollapsedHeight={initialSheetHeight}
+        initialCollapsedHeight={SHEET_DEFAULT_HEIGHT}
         collapsedBodyHeight={subway ? 0 : arrivalPreviewHeight}
+        expandedBodyMinHeight={
+          subway || choosingStop || vehiclePanel ? 0 : arrivals.length * ARRIVAL_CARD_MIN_HEIGHT
+        }
         maxCollapsedHeight={maxSheetHeight - size['touch-min-android-dp']}
-        bodyKey={choosingStop ? 'stop-selection' : mode}
+        bodyKey={choosingStop ? 'stop-selection' : (vehiclePanel?.marker.id ?? mode)}
         onCollapsedHeight={setSheetHeight}
         onTargetHeightChange={setSheetTargetHeight}
         animatedHeight={sheetMotion}
@@ -644,15 +810,26 @@ export default function BusHome() {
               mode={mode}
               station={station}
               locating={lookupCenter === undefined}
+              needsAccurateLocation={needsAccurateLocation}
               distanceBasis={stopDistanceBasis}
               onSelect={toggleStopSelection}
               expanded={choosingStop}
             />
+            {stationActionsInPeek ? stationActions : null}
+            {!subway && !choosingStop && !vehiclePanel ? (
+              <BusArrivalHeader
+                lowFloorOnly={lowFloorOnly}
+                wheelchair={wheelchair}
+                onLowFloorChange={(next) =>
+                  void setBusLowFloorPreference(next).catch(() => announce(t('onb.save_failed')))
+                }
+              />
+            ) : null}
           </View>
         }
         footer={
           choosingStop ? undefined : subway ? (
-            stationActionsInList ? undefined : (
+            stationActionsInPeek ? undefined : (
               stationActions
             )
           ) : (
@@ -675,7 +852,10 @@ export default function BusHome() {
             onRetry={retrySubwayArrivals}
           />
         ) : null}
-        {!subway && !choosingStop ? (
+        {vehiclePanel ? (
+          <VehicleInfoCard vehicle={vehiclePanel} onClose={closeVehicleSelection} />
+        ) : null}
+        {!subway && !choosingStop && !vehiclePanel ? (
           <View
             onLayout={(event) => {
               if (!expanded) {
@@ -689,9 +869,8 @@ export default function BusHome() {
               board={board}
               arrivals={visibleArrivals}
               active={active && !mapUncovered && !lowered}
+              needsAccurateLocation={needsAccurateLocation}
               lowFloorOnly={lowFloorOnly}
-              wheelchair={wheelchair}
-              onLowFloorChange={setLowFloorFilter}
             />
           </View>
         ) : null}
@@ -785,23 +964,21 @@ export default function BusHome() {
             </AppText>
           </View>
         ) : null}
-        {stationActionsInList ? stationActions : null}
       </Sheet>
     </View>
   );
 }
 
 function BusArrivalHeader({
-  showFilter,
   lowFloorOnly,
   wheelchair,
   onLowFloorChange,
 }: {
-  showFilter: boolean;
   lowFloorOnly: boolean;
   wheelchair: boolean;
   onLowFloorChange: (value: boolean) => void;
 }) {
+  const filterLabel = t(wheelchair ? 'bus.home.low_floor_required' : 'bus.home.low_floor_only');
   return (
     <View
       style={{
@@ -818,43 +995,40 @@ function BusArrivalHeader({
           {t('bus.home.arrivals')}
         </AppText>
       </View>
-      {showFilter ? (
-        <Pressable
-          testID="bus-low-floor-filter"
-          accessibilityRole="switch"
-          accessibilityLabel={t(
-            wheelchair ? 'bus.home.low_floor_required' : 'bus.home.low_floor_only',
-          )}
-          accessibilityState={{ checked: lowFloorOnly, disabled: wheelchair }}
-          aria-checked={lowFloorOnly}
-          aria-disabled={wheelchair}
-          disabled={wheelchair}
-          onPress={() => onLowFloorChange(!lowFloorOnly)}
-          style={({ pressed }) => ({
-            maxWidth: '100%',
-            minHeight: size['touch-min-android-dp'],
-            borderRadius: radius.pill,
-            borderWidth: 1,
-            borderColor: colorAt(lowFloorOnly ? 'brand.route' : 'line.control'),
-            backgroundColor: colorAt(
-              lowFloorOnly ? 'surface.selected' : pressed ? 'surface.sunken' : 'surface.card',
-            ),
-            paddingHorizontal: space['3'],
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: space['2'],
-          })}
-        >
-          <Icon
-            name={lowFloorOnly ? 'check' : 'wheelchair-accessibility'}
-            size={20}
-            tone={lowFloorOnly ? 'brand.route' : 'ink.600'}
-          />
-          <AppText variant="label" weight={600} style={{ flexShrink: 1 }}>
-            {t(wheelchair ? 'bus.home.low_floor_required' : 'bus.home.low_floor_short')}
-          </AppText>
-        </Pressable>
-      ) : null}
+      <Pressable
+        testID="bus-low-floor-filter"
+        accessibilityRole="switch"
+        accessibilityLabel={filterLabel}
+        accessibilityState={{ checked: lowFloorOnly, disabled: wheelchair }}
+        aria-checked={lowFloorOnly}
+        aria-disabled={wheelchair}
+        disabled={wheelchair}
+        {...spaceActivationKeys}
+        onPress={() => onLowFloorChange(!lowFloorOnly)}
+        style={({ pressed }) => ({
+          maxWidth: '100%',
+          minHeight: size['touch-min-android-dp'],
+          borderRadius: radius.pill,
+          borderWidth: 1,
+          borderColor: colorAt(lowFloorOnly ? 'brand.route' : 'line.control'),
+          backgroundColor: colorAt(
+            lowFloorOnly ? 'surface.selected' : pressed ? 'surface.sunken' : 'surface.card',
+          ),
+          paddingHorizontal: space['3'],
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: space['2'],
+        })}
+      >
+        <Icon
+          name={lowFloorOnly ? 'check' : 'bus'}
+          size={20}
+          tone={lowFloorOnly ? 'brand.route' : 'ink.600'}
+        />
+        <AppText variant="label" weight={600} style={{ flexShrink: 1 }}>
+          {filterLabel}
+        </AppText>
+      </Pressable>
     </View>
   );
 }
@@ -863,21 +1037,20 @@ function BusArrivalList({
   board,
   arrivals,
   active,
+  needsAccurateLocation,
   lowFloorOnly,
-  wheelchair,
-  onLowFloorChange,
 }: {
   board: Board;
   arrivals: readonly Arrival[];
   active: boolean;
+  needsAccurateLocation: boolean;
   lowFloorOnly: boolean;
-  wheelchair: boolean;
-  onLowFloorChange: (value: boolean) => void;
 }) {
   const { station, arrivalsStatus, stopsStatus, localStops, refresh } = board;
   const visible = arrivalsStatus === 'live' && arrivals.length > 0;
   let status = t('bus.home.arrival_loading');
-  if (stopsStatus === 'error') status = t('bus.home.stop_error');
+  if (needsAccurateLocation) status = t('bus.home.select_lookup_area');
+  else if (stopsStatus === 'error') status = t('bus.home.stop_error');
   else if (!station)
     status = t(stopsStatus === 'ready' ? 'bus.home.stop_empty' : 'bus.home.stop_loading');
   else if (arrivalsStatus === 'unconfigured') status = t('bus.home.arrival_unconfigured');
@@ -894,12 +1067,6 @@ function BusArrivalList({
     arrivalsStatus === 'unavailable';
   return (
     <View testID="bus-home-arrivals" style={{ gap: space['2'] }}>
-      <BusArrivalHeader
-        showFilter={station !== null}
-        lowFloorOnly={lowFloorOnly}
-        wheelchair={wheelchair}
-        onLowFloorChange={onLowFloorChange}
-      />
       {visible ? (
         <ArrivalCards arrivals={arrivals} fetchedAt={board.arrivalFetchedAt} running={active} />
       ) : (
@@ -995,6 +1162,7 @@ function StopPicker({
   mode,
   station,
   locating,
+  needsAccurateLocation,
   distanceBasis,
   expanded,
   onSelect,
@@ -1002,6 +1170,7 @@ function StopPicker({
   mode: TransitMode;
   station: TransitStop | null | undefined;
   locating: boolean;
+  needsAccurateLocation: boolean;
   distanceBasis: string;
   expanded: boolean;
   onSelect: () => void;
@@ -1011,7 +1180,13 @@ function StopPicker({
     return subway ? (
       <TransitNotice
         icon="subway-variant"
-        text={t(locating ? 'map.location.locating' : 'station.nearby_empty')}
+        text={t(
+          needsAccurateLocation
+            ? 'bus.home.select_lookup_area'
+            : locating
+              ? 'map.location.locating'
+              : 'station.nearby_empty',
+        )}
       />
     ) : null;
   }
@@ -1150,6 +1325,7 @@ const ArrivalCard = memo(function ArrivalCard({
         .filter(Boolean)
         .join(', ')}
       style={{
+        minHeight: ARRIVAL_CARD_MIN_HEIGHT,
         gap: space['1'],
         paddingHorizontal: space['3'],
         paddingVertical: space['2'],

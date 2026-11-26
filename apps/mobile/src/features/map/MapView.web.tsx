@@ -168,12 +168,11 @@ export function MapView(props: MapViewProps) {
     () => ({
       center: { lat, lng },
       recenterKey,
-      followGuidance,
       padding: centerInVisibleArea
         ? { top: centerTop, right: 0, bottom: centerBottom, left: 0 }
         : undefined,
     }),
-    [lat, lng, recenterKey, followGuidance, centerInVisibleArea, centerTop, centerBottom],
+    [lat, lng, recenterKey, centerInVisibleArea, centerTop, centerBottom],
   );
   const hasFit = (fit?.points.length ?? 0) > 0;
   const lastCenter = useRef<{
@@ -181,17 +180,30 @@ export function MapView(props: MapViewProps) {
     request: typeof centerRequest;
   } | null>(null);
   useEffect(() => {
-    if (!ready || ready !== controller.current) return;
+    if (!ready || ready !== controller.current || hasFit || preserveCamera || followGuidance) {
+      lastCenter.current = null;
+      return;
+    }
     const previous = lastCenter.current;
+    const changed =
+      previous?.controller !== ready ||
+      previous.request.center.lat !== lat ||
+      previous.request.center.lng !== lng ||
+      previous.request.recenterKey !== recenterKey ||
+      (!keepScreenPositionOnResize && previous.request !== centerRequest);
     lastCenter.current = { controller: ready, request: centerRequest };
-    if (
-      !hasFit &&
-      !preserveCamera &&
-      !centerRequest.followGuidance &&
-      (previous?.controller !== ready || previous.request !== centerRequest)
-    )
-      ready.setCenter(centerRequest.center, centerRequest.padding);
-  }, [ready, centerRequest, hasFit, preserveCamera]);
+    if (changed) ready.setCenter(centerRequest.center, centerRequest.padding);
+  }, [
+    ready,
+    centerRequest,
+    hasFit,
+    preserveCamera,
+    lat,
+    lng,
+    recenterKey,
+    followGuidance,
+    keepScreenPositionOnResize,
+  ]);
 
   useEffect(() => {
     const current = controller.current;

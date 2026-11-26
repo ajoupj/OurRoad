@@ -1,7 +1,7 @@
 import type { SubwayArrivalsResponse } from '@modu/contracts';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
+import { useAppForeground } from '../../platform/useAppForeground.ts';
 import { arrivalPollWindow, type ArrivalPollDeadline } from '../bus/arrival-poll-window.ts';
 import { fetchSubwayArrivals } from './stations.ts';
 import type { SubwayStation } from './subway.ts';
@@ -9,17 +9,8 @@ import type { SubwayStation } from './subway.ts';
 const LIVE_POLL_MS = 45_000;
 const REFRESH_GRACE_MS = 4_000;
 
-function getForeground(): boolean {
-  return AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
-}
-
-function subscribeForeground(listener: () => void): () => void {
-  const subscription = AppState.addEventListener('change', listener);
-  return () => subscription.remove();
-}
-
 export function useSubwayArrivals(station: SubwayStation | undefined, active: boolean) {
-  const foreground = useSyncExternalStore(subscribeForeground, getForeground, getForeground);
+  const foreground = useAppForeground();
   const [snapshot, setSnapshot] = useState<{
     key: string;
     response: SubwayArrivalsResponse;

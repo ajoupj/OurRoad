@@ -1,17 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { decryptModel, encryptModel } from '../shared/model-envelope.mjs';
-import { ROOT as repo } from '../shared/workspace.mjs';
+import { androidQaModels, sha256, whisperStageRoot } from './qa-model-packs.mjs';
 
-const stageRoot = path.join(
-  repo,
-  'apps/mobile/modules/ourroad-place-whisper/android/.bundled-models',
-);
-const modelBytes = 27_598_769;
-const modelSha256 = 'ab31c56174eb98332972ed402ff486dd3b8c30143fc28719356aa7ee7de14470';
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const { id, version, modelBytes, modelSha256 } = androidQaModels.whisper;
 
 const [modelFile] = process.argv.slice(2);
 if (!modelFile)
@@ -31,7 +25,7 @@ try {
   restored = decryptModel(encrypted, key);
   assert.equal(sha256(restored), modelSha256, 'Staged Whisper model did not authenticate');
   const packId = randomBytes(16).toString('hex');
-  const pack = path.join(stageRoot, packId);
+  const pack = path.join(whisperStageRoot, packId);
   const assets = path.join(pack, 'assets/ourroad-place-whisper');
   const mask = randomBytes(key.length);
   const masked = key.map((byte, index) => byte ^ mask[index]);
@@ -42,14 +36,21 @@ try {
     fs.writeFile(path.join(assets, 'whisper.model'), encrypted, { flag: 'wx' }),
     fs.writeFile(
       path.join(assets, 'model.json'),
-      JSON.stringify({ packId, modelBytes, modelSha256 }) + '\n',
+      JSON.stringify({
+        packId,
+        id,
+        version,
+        modelBytes,
+        modelSha256,
+        encryptedSha256: sha256(encrypted),
+      }) + '\n',
       { flag: 'wx' },
     ),
     fs.writeFile(path.join(pack, 'WhisperModelMaterial.hpp'), header, { flag: 'wx' }),
   ]);
-  const temporaryPointer = path.join(stageRoot, `${packId}.tmp`);
+  const temporaryPointer = path.join(whisperStageRoot, `${packId}.tmp`);
   await fs.writeFile(temporaryPointer, `${packId}\n`, { flag: 'wx' });
-  await fs.rename(temporaryPointer, path.join(stageRoot, 'active-pack.txt'));
+  await fs.rename(temporaryPointer, path.join(whisperStageRoot, 'active-pack.txt'));
   console.log(`Staged bundled Whisper Tiny Q4_1 (${encrypted.length} bytes, ORRMOD01).`);
 } finally {
   key.fill(0);

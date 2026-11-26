@@ -88,7 +88,7 @@ export function startBusWatch(
     inFlight = true;
     try {
       const response = await fetchFn(q.stationId, q.routeId);
-      if (stopped) return;
+      if (stopped || paused) return;
       const res = q.lowFloorOnly
         ? {
             ...response,
@@ -111,7 +111,7 @@ export function startBusWatch(
       view = { watch: step.next, last: res, receivedAt: now() };
       publish(step.events);
     } catch {
-      if (stopped) return;
+      if (stopped || paused) return;
       const step = busWatchTimeout(view.watch, now(), pollAfterS);
       const stateChanged = step.next.state !== view.watch.state;
       view = { ...view, watch: step.next };

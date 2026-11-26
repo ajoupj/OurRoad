@@ -1,0 +1,28 @@
+import type { CopyTable } from '../types.ts';
+
+export const profile = {
+  'profile.title': '어떤 길로 안내할까요?',
+  'profile.group': '경로 유형',
+  'profile.DEFAULT.for': '거리와 시간을 먼저 고려해요.',
+  'profile.MOBILITY.for': '휠체어나 유아차로 이동할 때 고려할 길이에요.',
+  'profile.SAFETY.for': '보행 안전에 도움이 되는 구간을 찾아요.',
+  'profile.COMFORT.for': '녹지와 그늘이 있는 길을 찾아요.',
+  'profile.REST.for': '가는 길에 쉴 곳을 찾아요.',
+  'profile.CUSTOM.for': '설정에서 직접 고른 조건으로 찾아요.',
+  'profile.item.shortest': '최단 거리',
+  'profile.item.fastest': '최소 시간',
+  'profile.chosen': '{name_ro} 안내할게요.',
+  'profile.custom_link': '조건 직접 고르기',
+  'profile.custom_link.detail': '피할 곳과 좋아하는 길을 직접 골라요.',
+  'profile.applied': '{name_ro} 찾은 길이에요',
+  'profile.change': '유형 바꾸기',
+  'profile.change.speech': '경로 유형 바꾸기',
+  'custom.title': '커스터마이징 경로 설정',
+  'custom.sub': '피할 곳과 좋아하는 길을 직접 골라요. 저장하면 다음 길찾기에 적용해요.',
+  'custom.now': '지금 적용 중 {name}',
+  'custom.pending': '저장하면 내 맞춤 조건으로 적용돼요.',
+  'custom.saved': '내 맞춤 조건을 저장했어요.',
+  'settings.route_type': '경로 유형',
+  'settings.custom_route': '커스터마이징 경로 설정',
+  'settings.custom_route.detail': '피할 곳과 선호하는 길을 직접 골라요.',
+} as const satisfies CopyTable;

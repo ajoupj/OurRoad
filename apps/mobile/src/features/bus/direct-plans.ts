@@ -5,7 +5,13 @@ import {
   type TransitPlansResponse,
   type WalkRoute,
 } from '@modu/contracts';
-import { directCandidates, isJinjuBusArea, type StopCandidate } from '@modu/nav-core/transit';
+import {
+  directCandidates,
+  dropDetours,
+  isJinjuBusArea,
+  transferCandidates,
+  type StopCandidate,
+} from '@modu/nav-core/transit';
 import { ApiError } from '../../api/client.ts';
 import {
   fetchDirectNearbyStops,
@@ -21,6 +27,7 @@ import { calculateWalkRoutes, type Coord } from '../routes/request.ts';
 const STOP_RADIUS_M = 500;
 const ROUTE_LIMIT = 6;
 const ROUTE_CONCURRENCY = 2;
+const TRANSFER_CANDIDATE_LIMIT = 3;
 const AT_STOP_M = 10;
 
 function assertActive(signal?: AbortSignal) {
@@ -64,13 +71,16 @@ export async function calculateDirectBusPlans(
   assertActive(signal);
   if (boards.length === 0 || alights.length === 0) return emptyPlans('NO_DIRECT_ROUTE');
   const originIds = nearOrigin.map(({ id }) => id);
-  const destinationIds = new Set(nearDestination.map(({ id }) => id));
-  const matchingIds = originIds.filter((id) => destinationIds.has(id));
-  // The closest stops of one endpoint can omit a route present at a slightly farther stop.
-  const routeIds = [...new Set([...matchingIds, ...originIds, ...destinationIds])].slice(
-    0,
-    ROUTE_LIMIT,
-  );
+  const destinationIds = nearDestination.map(({ id }) => id);
+  // Prioritize direct service, then give both ends room in the same provider request budget.
+  const rankedIds = new Set(originIds.filter((id) => destinationIds.includes(id)));
+  for (let i = 0; i < Math.max(originIds.length, destinationIds.length); i++) {
+    const from = originIds[i];
+    const to = destinationIds[i];
+    if (from) rankedIds.add(from);
+    if (to) rankedIds.add(to);
+  }
+  const routeIds = [...rankedIds].slice(0, ROUTE_LIMIT);
 
   const routes: RouteStopsResponse[] = [];
   let providerError: ApiError | undefined;
@@ -102,10 +112,14 @@ export async function calculateDirectBusPlans(
     lng,
     distance_m: Math.round(distance_m),
   });
-  const candidates = directCandidates(boards.map(stop), alights.map(stop), routes).slice(
-    0,
-    max_plans * 2,
-  );
+  const starts = boards.map(stop);
+  const ends = alights.map(stop);
+  const direct = directCandidates(starts, ends, routes).slice(0, max_plans * 2);
+  const transfers = transferCandidates(starts, ends, routes, { limit: TRANSFER_CANDIDATE_LIMIT });
+  const candidates = [
+    ...direct.map((first) => ({ first, second: null, transfer_m: 0 })),
+    ...transfers,
+  ];
   if (candidates.length === 0) {
     if (providerError) throw providerError;
     return emptyPlans('NO_DIRECT_ROUTE');
@@ -113,15 +127,20 @@ export async function calculateDirectBusPlans(
 
   // A null leg means the user is at the stop. Undefined means the walk was unrouteable.
   const walks = new Map<string, WalkRoute | null | undefined>();
-  const walk = async (from: Coord, to: Coord): Promise<WalkRoute | null | undefined> => {
+  const walk = async (
+    from: Coord,
+    to: Coord,
+    betweenPlatforms = false,
+  ): Promise<WalkRoute | null | undefined> => {
     const distance = distanceM(from, to);
     if (
-      distance === 0 ||
-      (distance < AT_STOP_M &&
-        walkOptions.constraints.length === 0 &&
-        walkOptions.min_width_m === undefined &&
-        walkOptions.level !== 'ADVANCED' &&
-        (from.accuracy_m ?? 0) <= 50)
+      !betweenPlatforms &&
+      (distance === 0 ||
+        (distance < AT_STOP_M &&
+          walkOptions.constraints.length === 0 &&
+          walkOptions.min_width_m === undefined &&
+          walkOptions.level !== 'ADVANCED' &&
+          (from.accuracy_m ?? 0) <= 50))
     ) {
       return null;
     }
@@ -154,40 +173,66 @@ export async function calculateDirectBusPlans(
     return walks.get(key);
   };
 
-  const plans: TransitPlan[] = [];
-  for (const candidate of candidates) {
+  type Scored = { plan: TransitPlan; _total: number };
+  const directPlans: Scored[] = [];
+  const transferPlans: Scored[] = [];
+  for (const { first, second, transfer_m } of candidates) {
     assertActive(signal);
-    const access = await walk(origin, candidate.board);
+    const between =
+      second && first.alight.station_id !== second.board.station_id
+        ? await walk(first.alight, second.board, true)
+        : null;
+    if (between === undefined) continue;
+    const access = await walk(origin, first.board);
     if (access === undefined) continue;
-    const egress = await walk(candidate.alight, destination);
+    const egress = await walk(second?.alight ?? first.alight, destination);
     if (egress === undefined) continue;
-    plans.push({
-      plan_id: `tp_${candidate.route_id}_${candidate.board.seq}_${candidate.alight.seq}`,
-      route_id: candidate.route_id,
-      route_no: candidate.route_no,
-      direction_name: candidate.direction_name,
-      board_station: candidate.board,
-      alight_station: candidate.alight,
-      stops_count: candidate.stops_count,
-      est_ride_min: candidate.est_ride_min,
+    const firstId = `tp_${first.route_id}_${first.board.seq}_${first.alight.seq}`;
+    const plan: TransitPlan = {
+      plan_id: second
+        ? `${firstId}__${second.route_id}_${second.board.seq}_${second.alight.seq}`
+        : firstId,
+      route_id: first.route_id,
+      route_no: first.route_no,
+      direction_name: first.direction_name,
+      board_station: first.board,
+      alight_station: first.alight,
+      stops_count: first.stops_count,
+      est_ride_min: first.est_ride_min,
       access_walk: access,
       access_status: null,
       egress_walk: egress,
       egress_status: null,
       low_floor_hint: 'UNKNOWN',
       note_key: 'transit.estimate_only',
-      transfer: null,
-    });
+      transfer: second && {
+        route_id: second.route_id,
+        route_no: second.route_no,
+        direction_name: second.direction_name,
+        board_station: second.board,
+        alight_station: second.alight,
+        stops_count: second.stops_count,
+        est_ride_min: second.est_ride_min,
+        walk: between,
+        walk_m: transfer_m,
+      },
+    };
+    const minutes =
+      first.est_ride_min +
+      (second?.est_ride_min ?? 0) +
+      ((access?.duration_s ?? 0) + (between?.duration_s ?? 0) + (egress?.duration_s ?? 0)) / 60;
+    (second ? transferPlans : directPlans).push({ plan, _total: minutes });
   }
   assertActive(signal);
-  if (plans.length === 0) {
+  if (directPlans.length === 0 && transferPlans.length === 0) {
     if (providerError) throw providerError;
     return emptyPlans('ACCESS_ALL_VIOLATE');
   }
-  const tripSeconds = (plan: TransitPlan) =>
-    plan.est_ride_min * 60 +
-    (plan.access_walk?.duration_s ?? 0) +
-    (plan.egress_walk?.duration_s ?? 0);
-  plans.sort((a, b) => tripSeconds(a) - tripSeconds(b));
-  return { ...emptyPlans(null), plans: plans.slice(0, max_plans) };
+  const rank = (a: Scored, b: Scored) => a._total - b._total;
+  const keptTransfers = dropDetours(directPlans, transferPlans).sort(rank);
+  const plans = [
+    ...directPlans.sort(rank).slice(0, max_plans),
+    ...keptTransfers.slice(0, directPlans.length ? 2 : max_plans),
+  ].map(({ plan }) => plan);
+  return { ...emptyPlans(null), plans };
 }

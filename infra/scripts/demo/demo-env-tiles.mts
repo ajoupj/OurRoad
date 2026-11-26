@@ -1,7 +1,7 @@
 import type { ObjectStore } from '../../../apps/api/src/platform/object-store.ts';
 import { supabaseQuery, type QueryFn } from '../db/supabase-migrate.mts';
 import { isMain } from '../shared/workspace.mjs';
-import { DEFAULT_MAX_BYTES } from './sql-batches.mts';
+import { DEFAULT_MAX_BYTES, sqlText } from './sql-batches.mts';
 
 export const TILE_BUCKET = 'modu-env-tiles';
 export const ZOOM = { min: 12, max: 17 } as const;
@@ -11,7 +11,6 @@ export const COLLECTION: Record<'LST' | 'NDVI', string> = {
 };
 const PAD_DEG = 0.004;
 
-const lit = (v: string): string => `'${v.replace(/'/g, "''")}'`;
 const CODE = /^[a-z0-9-]{2,40}$/;
 const VERSION = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -49,7 +48,7 @@ export async function collectTiles(
             (select st_xmax(e) from (select st_extent(pe.geom)::geometry e from core.ped_edge pe where pe.region_id = r.id) x) as x2,
             (select st_ymax(e) from (select st_extent(pe.geom)::geometry e from core.ped_edge pe where pe.region_id = r.id) x) as y2
        from core.satellite_scene s join core.region r on r.id = s.aoi_region_id
-      where r.code = ${lit(o.region)} and s.collection = ${lit(collection)} and s.tiles_active
+      where r.code = ${sqlText(o.region)} and s.collection = ${sqlText(collection)} and s.tiles_active
       limit 1`,
   )) as { v: string; x1: number; y1: number; x2: number; y2: number }[];
   if (!row) throw new Error(`원본에 ${o.metric} 활성 타일 버전이 없음`);
@@ -77,7 +76,7 @@ export async function collectTiles(
 export function uploadSql(tiles: TileSet['tiles'], bucket = TILE_BUCKET): string {
   const values = tiles.map(
     (t) =>
-      `(${lit(bucket)}, ${lit(t.key)}, decode('${t.body.toString('hex')}', 'hex'), 'image/png')`,
+      `(${sqlText(bucket)}, ${sqlText(t.key)}, decode('${t.body.toString('hex')}', 'hex'), 'image/png')`,
   );
   return `begin;
 insert into ops.blob_object (bucket, key, body, content_type) values ${values.join(',\n')}
@@ -87,18 +86,18 @@ commit;`;
 
 export function activateSql(t: TileSet, region: string, bucket = TILE_BUCKET): string {
   const prefix = `env/${t.metric}/${t.version}/`;
-  const rid = `(select id from core.region where code = ${lit(region)})`;
+  const rid = `(select id from core.region where code = ${sqlText(region)})`;
   return `begin;
 do $g$ begin
-  if not exists (select 1 from core.satellite_scene where aoi_region_id = ${rid} and collection = ${lit(t.collection)}
-                 and processing_version = ${lit(t.version)}) then raise exception 'scene missing'; end if;
-  if (select count(*) from ops.blob_object where bucket = ${lit(bucket)} and key like ${lit(`${prefix}%`)}) < ${t.tiles.length}
+  if not exists (select 1 from core.satellite_scene where aoi_region_id = ${rid} and collection = ${sqlText(t.collection)}
+                 and processing_version = ${sqlText(t.version)}) then raise exception 'scene missing'; end if;
+  if (select count(*) from ops.blob_object where bucket = ${sqlText(bucket)} and key like ${sqlText(`${prefix}%`)}) < ${t.tiles.length}
     then raise exception 'tiles missing'; end if;
 end $g$;
 update core.satellite_scene set tiles_active = false, updated_at = now()
- where aoi_region_id = ${rid} and collection = ${lit(t.collection)} and tiles_active and processing_version <> ${lit(t.version)};
-update core.satellite_scene set tiles_active = true, tile_prefix = ${lit(prefix)}, updated_at = now()
- where aoi_region_id = ${rid} and collection = ${lit(t.collection)} and processing_version = ${lit(t.version)};
+ where aoi_region_id = ${rid} and collection = ${sqlText(t.collection)} and tiles_active and processing_version <> ${sqlText(t.version)};
+update core.satellite_scene set tiles_active = true, tile_prefix = ${sqlText(prefix)}, updated_at = now()
+ where aoi_region_id = ${rid} and collection = ${sqlText(t.collection)} and processing_version = ${sqlText(t.version)};
 commit;`;
 }
 
@@ -120,7 +119,7 @@ export async function pushTiles(
   if (t.tiles.length === 0) throw new Error('올릴 타일이 없음 — 로컬 저장소를 확인하세요');
   const [scene] = (await dst(
     `select count(*)::int as n from core.satellite_scene s join core.region r on r.id = s.aoi_region_id
-      where r.code = ${lit(o.region)} and s.collection = ${lit(t.collection)} and s.processing_version = ${lit(t.version)}`,
+      where r.code = ${sqlText(o.region)} and s.collection = ${sqlText(t.collection)} and s.processing_version = ${sqlText(t.version)}`,
   )) as { n: number }[];
   if (!scene || scene.n === 0) {
     throw new Error('대상에 같은 처리 버전의 장면이 없음 — 먼저 demo:env-sync. 멈춤');
@@ -162,7 +161,7 @@ if (isMain(import.meta.url)) {
   const local = process.env.DATABASE_URL;
   if (!name || !region || (metric !== 'LST' && metric !== 'NDVI') || !token || !local) {
     console.error(
-      '사용: DATABASE_URL=<로컬 DB> OBJECT_STORE_*=<로컬 저장소> SUPABASE_ACCESS_TOKEN=… pnpm run demo:env-tiles -- <프로젝트 이름> --region <코드> --metric LST|NDVI [--apply]',
+      '루트 .env에 로컬 DATABASE_URL, OBJECT_STORE 설정과 SUPABASE_ACCESS_TOKEN을 지정하세요.\npnpm run demo:env-tiles -- <프로젝트 이름> --region <코드> --metric LST|NDVI [--apply]',
     );
     process.exit(2);
   }

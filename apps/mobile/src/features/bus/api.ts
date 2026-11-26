@@ -12,10 +12,12 @@ import {
 } from '@modu/contracts';
 import { api, type ApiClient } from '../../api/client.ts';
 import {
+  directRouteVehicleHint,
   fetchDirectNearbyStops,
   fetchDirectRouteArrivals,
   fetchDirectRouteStops,
   fetchDirectRouteVehiclePositions,
+  fetchDirectRouteVehicleShapes,
   fetchDirectStationArrivals,
   searchDirectBusRoutes,
 } from '../../api/direct-transit.ts';
@@ -119,6 +121,21 @@ export const fetchRouteVehiclePositions = (
     signal,
   );
 };
+
+type VehicleObservation = RouteVehiclePositionsResponse['vehicles'][number];
+
+export const routeVehicleHint = (observation: VehicleObservation) =>
+  usesDirectNativeApi ? directRouteVehicleHint(observation) : undefined;
+
+export const fetchRouteVehicleShapes = (
+  routeId: string,
+  signal?: AbortSignal,
+  routeNumber?: string,
+  observations?: readonly VehicleObservation[],
+) =>
+  usesDirectNativeApi
+    ? fetchDirectRouteVehicleShapes(routeId, signal, routeNumber, observations)
+    : Promise.resolve([]);
 
 export const fetchTransitJourneys = async (
   body: TransitJourneyRequest,

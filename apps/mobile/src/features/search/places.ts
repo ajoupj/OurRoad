@@ -9,7 +9,6 @@ import { t } from '@modu/copy';
 import { isJinjuPoint } from '@modu/nav-core';
 import { api, ApiError, type ApiClient } from '../../api/client.ts';
 import { usesDirectNativeApi } from '../../api/runtime.ts';
-import { locateOnce, type HereFix } from '../map/here.ts';
 import { withOfflineFallback } from '../offline/fallback.ts';
 import { containsOfflinePoint } from '../offline/pack.ts';
 import { nearbyOfflinePlace, searchOfflinePlaces } from '../offline/places.ts';
@@ -72,20 +71,6 @@ export async function reverseGeocode(point: LatLng, client: ApiClient = api) {
     stored,
     client === api,
   );
-}
-
-export type LocationResult =
-  | { status: 'granted'; position: LatLng; fix: HereFix }
-  | { status: 'denied' }
-  | { status: 'unavailable'; reason?: 'services-disabled' };
-
-export async function currentLocation(): Promise<LocationResult> {
-  const fix = await locateOnce();
-  if (fix.kind === 'ok')
-    return { status: 'granted', position: { lat: fix.lat, lng: fix.lng }, fix };
-  if (fix.kind === 'unavailable' && fix.reason)
-    return { status: 'unavailable', reason: fix.reason };
-  return { status: fix.kind };
 }
 
 export function distanceParts(m: number | null): {

@@ -56,4 +56,63 @@ describe('Kakao Local place provider', () => {
       kind: 'unavailable',
     });
   });
+
+  it.each([null, { documents: {} }])('rejects a malformed document envelope (%j)', async (body) => {
+    const provider = createKakaoLocalProvider({
+      restKey: 'fixture-only',
+      fetch: async () => Response.json(body),
+    });
+
+    await expect(provider.search('fixture place', undefined, 1)).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    await expect(provider.reverse({ lat: 37.26, lng: 127 })).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+  });
+
+  it('keeps valid search rows and excludes malformed rows and invalid coordinates', async () => {
+    const provider = createKakaoLocalProvider({
+      restKey: 'fixture-only',
+      fetch: async () =>
+        Response.json({
+          documents: [
+            null,
+            { id: '1', place_name: 'Invalid latitude', x: '127', y: '91' },
+            { id: '2', place_name: 'Invalid longitude', x: '-181', y: '37.26' },
+            { id: '3', place_name: 'Fixture place', x: '127', y: '37.26' },
+          ],
+        }),
+    });
+
+    await expect(provider.search('fixture place', undefined, 10)).resolves.toMatchObject([
+      { id: '3', name: 'Fixture place', lat: 37.26, lng: 127 },
+    ]);
+  });
+
+  it('rejects a document list that contains only an invalid row', async () => {
+    const provider = createKakaoLocalProvider({
+      restKey: 'fixture-only',
+      fetch: async () => Response.json({ documents: [null] }),
+    });
+
+    await expect(provider.search('fixture place', undefined, 1)).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    await expect(provider.reverse({ lat: 37.26, lng: 127 })).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+  });
+
+  it('preserves the result for an empty document list', async () => {
+    const provider = createKakaoLocalProvider({
+      restKey: 'fixture-only',
+      fetch: async () => Response.json({ documents: [] }),
+    });
+
+    await expect(provider.search('fixture place', undefined, 1)).resolves.toEqual([]);
+    await expect(provider.reverse({ lat: 37.26, lng: 127 })).resolves.toMatchObject({
+      address: '',
+    });
+  });
 });

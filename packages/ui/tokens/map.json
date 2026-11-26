@@ -1,12 +1,12 @@
 {
   "map-line": {
     "verified": {
-      "casing": 12,
-      "stroke": 7
+      "casing": 14,
+      "stroke": 9
     },
     "alternative": {
-      "casing": 9,
-      "stroke": 5,
+      "casing": 10,
+      "stroke": 6,
       "color": "#8A94A3"
     },
     "blocked": {
@@ -19,6 +19,12 @@
     "unverified": {
       "band": 7,
       "stroke": 4
+    },
+    "condition": {
+      "greenStroke": 7,
+      "shadeStroke": 5,
+      "crossingStroke": 4,
+      "crossingCasing": 6
     },
     "hot": {
       "casing": 8,

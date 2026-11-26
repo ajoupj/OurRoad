@@ -53,3 +53,29 @@ test('a playback failure raises the existing voice notice and later speech can r
   callbacks[1]!.onEnd();
   expect(output.getBanner().notice).toBeNull();
 });
+
+test('a bus voice override is scoped to its own messages and cancels the full bus queue together', () => {
+  const speak = jest.fn();
+  const stop = jest.fn();
+  let voice = false;
+  const output = createGuidanceOutput(
+    {
+      speech: { speak, stop, koreanAvailable: async () => true },
+      haptics: { play: jest.fn(), stop: jest.fn() },
+      announcer: { announce: jest.fn() },
+    },
+    { screenReaderOn: () => false, prefs: () => ({ voice, haptic: false }), now: () => 0 },
+  );
+  const info = (text: string) => ({ screen: text, speech: text });
+
+  output.say('arrival-muted', info('Arrival muted'));
+  output.say('bus-reading', info('Reading bus number'), undefined, { voice: true });
+  output.say('bus-result', info('Bus number read'), undefined, { voice: true });
+  output.say('arrival', info('Bus arriving'));
+  expect(speak.mock.calls.map(([text]) => text)).toEqual(['Reading bus number']);
+
+  voice = true;
+  output.cancelInfo('bus-reading', 'bus-result');
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(speak.mock.calls.map(([text]) => text)).toEqual(['Reading bus number', 'Bus arriving']);
+});

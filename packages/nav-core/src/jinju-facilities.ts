@@ -1,5 +1,6 @@
 import {
   JINJU_BF_PLACES,
+  JINJU_OVERPASSES,
   JINJU_PUBLIC_COOLING_SHELTERS,
   JINJU_PUBLIC_TOILETS,
   JINJU_WHEELCHAIR_CHARGERS,
@@ -24,7 +25,7 @@ function facility(
     access_status: 'UNVERIFIED',
     access_walk_m: null,
     access_info: {
-      ramp: 'UNKNOWN',
+      ramp: type === 'RAMP' ? 'PRESENT' : 'UNKNOWN',
       elevator: 'UNKNOWN',
       accessible_toilet: accessibleToilet ? 'PRESENT' : 'UNKNOWN',
       entrance_kerb_cm: null,
@@ -36,10 +37,24 @@ function facility(
   };
 }
 
+export const jinjuOverpasses = JINJU_OVERPASSES.map(
+  ([id, name, lat, lng, hasRecordedRamp, notice]) => ({
+    ...facility(
+      [id, name, lat, lng],
+      'overpass',
+      'DISABILITY_FACILITY',
+      hasRecordedRamp ? 'RAMP' : 'OTHER',
+      'fac.source.jinju_overpass',
+    ),
+    ...(notice ? { notice } : {}),
+  }),
+);
+
 export const jinjuPublicFacilities: readonly UnverifiedFacility[] = [
   ...JINJU_BF_PLACES.map((row) =>
     facility(row, 'bf', 'DISABILITY_FACILITY', 'OTHER', 'fac.source.jinju_bf'),
   ),
+  ...jinjuOverpasses.filter((overpass) => overpass.access_info.ramp === 'PRESENT'),
   ...JINJU_PUBLIC_TOILETS.map(([id, name, lat, lng, evidence]) =>
     facility(
       [id, name, lat, lng],

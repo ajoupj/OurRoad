@@ -27,6 +27,7 @@ import {
   type TrackingResult,
 } from '../../platform/location.ts';
 import { isNetworkDisconnected } from '../../platform/network.ts';
+import { preferNavigationFix } from '../../platform/location-quality.ts';
 import { distancePhrase, routeCautionSpans } from '../routes/present.ts';
 import { startPracticeTracking } from './practice.ts';
 import { buildWalkRequest, calculateWalkRoutes, type Coord } from '../routes/request.ts';
@@ -53,6 +54,7 @@ export interface NavView {
   destination: Coord | null;
   snapshot: NavSnapshot | null;
   hasFix: boolean;
+  firstFixDelayed?: boolean;
   position: { lat: number; lng: number; accuracyM: number } | null;
   cameraPosition: { lat: number; lng: number } | null;
   banner: NavBanner;
@@ -148,11 +150,13 @@ function createNavSession() {
   let view: NavView = IDLE;
   let navigator: Navigator | null = null;
   let stopTracking: (() => Promise<void>) | null = null;
+  let refreshBackground: (() => Promise<boolean>) | undefined;
   let trackingRequest: AbortController | null = null;
   let tick: ReturnType<typeof setInterval> | null = null;
   let netSub: { remove(): void } | null = null;
   let lastFix: NavFix | null = null;
   let fixAgeLimitMs = DEFAULT_NAV_POLICY.no_fix_uncertain_s * 1_000;
+  let usableAccuracyM = DEFAULT_NAV_POLICY.location.uncertain_accuracy_m;
   let generation = 0;
   let rerouteRequest: AbortController | null = null;
   let clockT = 0;
@@ -183,7 +187,7 @@ function createNavSession() {
     for (const e of events) {
       switch (e.kind) {
         case 'STARTED':
-          guidanceOutput.say('nav.depart', text('nav.depart'));
+          if (view.practice) guidanceOutput.say('nav.depart', text('nav.depart'));
           break;
         case 'MANEUVER':
           if (e.evt) {
@@ -295,15 +299,28 @@ function createNavSession() {
   }
 
   function isCurrentFix(fix: NavFix): boolean {
-    const age = Date.now() - fix.t;
-    return age >= 0 && age <= fixAgeLimitMs && (lastFix === null || fix.t >= lastFix.t);
+    const now = Date.now();
+    return now - fix.t <= fixAgeLimitMs && preferNavigationFix(lastFix, fix, now);
   }
 
   function onFix(fix: NavFix): void {
     if (!navigator || view.phase !== 'active' || !isCurrentFix(fix)) return;
-    lastFix = fix;
-    const events = navigator.onFix({ ...fix, speed_mps: fix.speed ?? null, t: stamp(fix.t) });
     const { lat, lng, accuracy_m: accuracyM } = fix;
+    const previous = lastFix;
+    lastFix = fix;
+    if (
+      previous &&
+      fix.t <= previous.t &&
+      !(previous.accuracy_m > usableAccuracyM && accuracyM <= usableAccuracyM)
+    ) {
+      // A delayed correction can refine the pin without adding a second step.
+      set({
+        position: { lat, lng, accuracyM },
+        cameraPosition: navigator.isLocationUncertain() ? view.cameraPosition : { lat, lng },
+      });
+      return;
+    }
+    const events = navigator.onFix({ ...fix, speed_mps: fix.speed ?? null, t: stamp(fix.t) });
     const reliable =
       !navigator.isLocationUncertain() &&
       Number.isFinite(lat) &&
@@ -312,8 +329,17 @@ function createNavSession() {
       Math.abs(lng) <= 180 &&
       Number.isFinite(accuracyM) &&
       accuracyM >= 0;
+    if (
+      reliable &&
+      !view.practice &&
+      !view.cameraPosition &&
+      !events.some((e) => e.kind === 'ARRIVED')
+    ) {
+      guidanceOutput.say('nav.depart', text('nav.depart'));
+    }
     handle(events, {
       hasFix: true,
+      firstFixDelayed: false,
       position: { lat, lng, accuracyM },
       cameraPosition: reliable ? { lat, lng } : view.cameraPosition,
     });
@@ -334,9 +360,11 @@ function createNavSession() {
     netSub = null;
     const stop = stopTracking;
     stopTracking = null;
+    refreshBackground = undefined;
     navigator = null;
     lastFix = null;
     fixAgeLimitMs = DEFAULT_NAV_POLICY.no_fix_uncertain_s * 1_000;
+    usableAccuracyM = DEFAULT_NAV_POLICY.location.uncertain_accuracy_m;
     nearDone = new Set();
     lastHundred = null;
     unverifiedDone = new Set();
@@ -412,6 +440,7 @@ function createNavSession() {
         : (await loadNavPolicy()).policy;
       if (gen !== generation) return view.phase;
       fixAgeLimitMs = policy.no_fix_uncertain_s * 1_000;
+      usableAccuracyM = policy.location.uncertain_accuracy_m;
       navigator = createNavigator(
         { geometry: route.geometry, maneuvers: route.maneuvers },
         { voice: voice || isScreenReaderOn(), policy },
@@ -445,19 +474,36 @@ function createNavSession() {
       clockT = 0;
       const initialFix = lastFix;
       lastFix = null;
-      handle(navigator.start(stamp(Date.now())), { phase: 'active', tracking: tracking.mode });
+      refreshBackground = tracking.refreshBackground;
+      const watchStartedAt = Date.now();
+      handle(navigator.start(stamp(watchStartedAt)), {
+        phase: 'active',
+        tracking: tracking.backgroundReady ? null : tracking.mode,
+      });
       if (initialFix) onFix(initialFix);
       if (gen !== generation) return view.phase;
       if (practice) guidanceOutput.say('nav.practice.start', text('nav.practice.start'));
-      else if (tracking.mode === 'foreground') {
+      else if (tracking.backgroundReady) {
+        void tracking.backgroundReady.then((background) => {
+          if (gen !== generation || view.phase !== 'active') return;
+          set({ tracking: background ? 'background' : 'foreground' });
+          if (!background)
+            guidanceOutput.say('nav.background_denied', text('nav.background_denied'));
+        });
+      } else if (tracking.mode === 'foreground') {
         guidanceOutput.say('nav.background_denied', text('nav.background_denied'));
       }
       tick = setInterval(() => {
         const now = Date.now();
         if (!navigator || now - clockWall < TICK_MS) return;
+        if (!view.hasFix && !view.firstFixDelayed && now - watchStartedAt >= fixAgeLimitMs) {
+          set({ firstFixDelayed: true });
+          guidanceOutput.say('nav.waiting_fix_delayed', text('nav.waiting_fix_delayed'));
+        }
         clockT += now - clockWall;
         clockWall = now;
-        handle(navigator.onTick(clockT));
+        const events = navigator.onTick(clockT);
+        if (events.length > 0) handle(events);
       }, TICK_MS);
       try {
         const state = await Network.getNetworkStateAsync();
@@ -481,6 +527,18 @@ function createNavSession() {
 
     end: () => finish('ended'),
     leave: () => finish('idle'),
+
+    async refreshBackgroundMode(): Promise<void> {
+      const gen = generation;
+      if (
+        view.phase === 'active' &&
+        refreshBackground &&
+        (await refreshBackground()) &&
+        gen === generation &&
+        view.phase === 'active'
+      )
+        set({ tracking: 'background' });
+    },
 
     async reroute(): Promise<'rerouted' | 'no_verified' | 'failed' | 'skipped'> {
       const banner = view.banner?.kind;
@@ -506,20 +564,22 @@ function createNavSession() {
       if (settings && fix) {
         rerouteRequest = controller;
         try {
-          response = await calculateWalkRoutes(
-            buildWalkRequest(
-              {
-                lat: fix.lat,
-                lng: fix.lng,
-                accuracy_m: Math.min(500, Math.round(fix.accuracy_m)),
-              },
-              view.destination,
-              withExtraConstraints(settings, tripStore.getState().companion),
-              isScreenReaderOn(),
-              view.level ?? undefined,
-            ),
-            controller.signal,
+          const request = buildWalkRequest(
+            {
+              lat: fix.lat,
+              lng: fix.lng,
+              accuracy_m: Math.min(500, Math.round(fix.accuracy_m)),
+            },
+            view.destination,
+            withExtraConstraints(settings, tripStore.getState().companion),
+            isScreenReaderOn(),
+            {
+              level: view.level ?? undefined,
+              profile: view.route?.profiles?.[0] ?? 'CUSTOM',
+              maxAlternatives: 1,
+            },
           );
+          response = await calculateWalkRoutes(request, controller.signal);
         } catch {
           // The existing reroute failure path handles request errors.
         } finally {

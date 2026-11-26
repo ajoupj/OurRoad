@@ -14,7 +14,8 @@ internal fun findRouteNear(routes: JSONArray?, point: LatLng, radiusMetres: Doub
   val metresPerLongitude = METRES_PER_DEGREE * cos(Math.toRadians(point.latitude))
   var nearestId: String? = null
   var nearestSquared = radiusMetres * radiusMetres
-  var nearestSelected = false
+  var selectedId: String? = null
+  var selectedSquared = Double.POSITIVE_INFINITY
 
   for (route in routes.objects()) {
     val id = (route.opt("id") as? String)?.takeIf { it.isNotBlank() } ?: continue
@@ -30,16 +31,18 @@ internal fun findRouteNear(routes: JSONArray?, point: LatLng, radiusMetres: Doub
 
       val distance = segmentDistanceSquared(point, start, current, metresPerLongitude)
       if (!distance.isFinite()) continue
-      if (distance < nearestSquared ||
-        (distance == nearestSquared && (nearestId == null || (nearestSelected && !selected)))
-      ) {
+      if (selected && distance <= radiusMetres * radiusMetres && distance < selectedSquared) {
+        selectedId = id
+        selectedSquared = distance
+      }
+      if (distance < nearestSquared || (nearestId == null && distance == nearestSquared)) {
         nearestId = id
         nearestSquared = distance
-        nearestSelected = selected
       }
     }
   }
-  return nearestId
+  // The caller's hit radius is 12 screen pixels. Keep the selected route on overlapping segments.
+  return if (selectedId != null && kotlin.math.sqrt(selectedSquared) <= kotlin.math.sqrt(nearestSquared) + radiusMetres / 6) selectedId else nearestId
 }
 
 private fun segmentDistanceSquared(

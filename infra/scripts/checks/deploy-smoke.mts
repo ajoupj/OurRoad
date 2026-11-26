@@ -1,3 +1,12 @@
+import { DEVICE_AUTH_SCHEME, DeviceToken } from '../../../packages/contracts/src/devices.ts';
+import { PlaceSearchResponse } from '../../../packages/contracts/src/places.ts';
+import { SubwayArrivalsResponse } from '../../../packages/contracts/src/stations.ts';
+import {
+  NearbyStopsResponse,
+  TransitStationArrivalsResponse,
+} from '../../../packages/contracts/src/transit.ts';
+import { isGbisStationId } from '../../../packages/nav-core/src/transit/gbis-stops.ts';
+import { isTagoStationId } from '../../../packages/nav-core/src/transit/tago.ts';
 import { isMain } from '../shared/workspace.mjs';
 
 export interface SmokeResult {
@@ -9,15 +18,17 @@ export interface SmokeResult {
 const TIMEOUT_MS = 15_000;
 export const KAKAO_SDK_URL = 'https://dapi.kakao.com/v2/maps/sdk.js';
 
-async function get(url: string, headers: Record<string, string> = {}) {
+async function request(url: string, init: RequestInit = {}) {
   const res = await fetch(url, {
-    headers,
+    ...init,
     redirect: 'manual',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const text = await res.text();
   return { status: res.status, headers: res.headers, text };
 }
+
+const get = (url: string, headers: Record<string, string> = {}) => request(url, { headers });
 
 function json(text: string): unknown {
   try {
@@ -37,6 +48,105 @@ async function check(name: string, run: () => Promise<[boolean, string]>): Promi
 }
 
 const join = (base: string, path: string) => `${base.replace(/\/+$/, '')}${path}`;
+
+const BUS_REGIONS = [
+  {
+    name: '수원역',
+    center: { lat: 37.2663, lng: 127.0001 },
+    stationId: '201000587',
+    validId: isGbisStationId,
+  },
+  {
+    name: '진주시청',
+    center: { lat: 35.18019, lng: 128.10761 },
+    stationId: 'TAGO-38030-JJB381235018',
+    validId: isTagoStationId,
+  },
+];
+
+function post(base: string, path: string, body: object, headers: Record<string, string> = {}) {
+  return request(join(base, path), {
+    method: 'POST',
+    headers: { ...headers, accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function smokeTransit(base: string): Promise<SmokeResult[]> {
+  let deviceToken: string | undefined;
+  const registered = await check('교통 점검용 기기 등록', async () => {
+    const r = await post(base, '/v1/devices', { platform: 'android', app_version: '0.0.0' });
+    const body = json(r.text) as { device_token?: unknown } | null;
+    const parsed = DeviceToken.safeParse(body?.device_token);
+    if (r.status === 201 && parsed.success) deviceToken = parsed.data;
+    return [deviceToken !== undefined, `HTTP ${r.status}`];
+  });
+  if (!deviceToken) return [registered];
+
+  const headers = { authorization: `${DEVICE_AUTH_SCHEME} ${deviceToken}` };
+  const [place, bus, subway] = await Promise.all([
+    check('수원역 장소 검색', async () => {
+      const r = await post(base, '/v1/places/search', { q: '수원역', limit: 3 }, headers);
+      const parsed = PlaceSearchResponse.safeParse(json(r.text));
+      const count = parsed.data?.items.length ?? 0;
+      return [r.status === 200 && count > 0, `HTTP ${r.status}, 결과 ${count}개`];
+    }),
+    Promise.all(
+      BUS_REGIONS.map(async (region) => {
+        let stationId = region.stationId;
+        const nearby = await check(`${region.name} 주변 버스 정류장`, async () => {
+          const r = await post(
+            base,
+            '/v1/transit/stops/nearby',
+            { ...region.center, radius_m: 300 },
+            headers,
+          );
+          const parsed = NearbyStopsResponse.safeParse(json(r.text));
+          const stops = parsed.data?.items.filter(({ station_id }) => region.validId(station_id));
+          stationId = stops?.[0]?.station_id ?? stationId;
+          const count = stops?.length ?? 0;
+          return [r.status === 200 && count > 0, `HTTP ${r.status}, 정류장 ${count}곳`];
+        });
+        const arrivals = await check(`${region.name} 버스 도착`, async () => {
+          const path = `/v1/transit/stops/${encodeURIComponent(stationId)}/arrivals?vehicle_types=1`;
+          const r = await get(join(base, path), headers);
+          const data = TransitStationArrivalsResponse.safeParse(json(r.text)).data;
+          return [
+            r.status === 200 &&
+              data?.station_id === stationId &&
+              (data.status === 'live' || data.status === 'none'),
+            `HTTP ${r.status}, ${data?.status ?? 'invalid'}, 버스 ${data?.items.length ?? 0}대`,
+          ];
+        });
+        return [nearby, arrivals];
+      }),
+    ),
+    Promise.all(
+      ['1호선', '수인분당선'].map((line) =>
+        check(`수원역 ${line} 열차 도착`, async () => {
+          const r = await post(
+            base,
+            '/v1/stations/arrivals',
+            { station: '수원', lines: [line] },
+            headers,
+          );
+          const data = SubwayArrivalsResponse.safeParse(json(r.text)).data;
+          const trains =
+            data?.groups.reduce(
+              (count, group) => count + (group.line === line ? group.trains.length : 0),
+              0,
+            ) ?? 0;
+          return [
+            r.status === 200 &&
+              (data?.status === 'none' || (data?.status === 'live' && trains > 0)),
+            `HTTP ${r.status}, ${data?.status ?? 'invalid'}, 열차 ${trains}대`,
+          ];
+        }),
+      ),
+    ),
+  ]);
+  return [registered, place, ...bus.flat(), ...subway];
+}
 
 export async function smokeApi(base: string): Promise<SmokeResult[]> {
   return Promise.all([
@@ -221,7 +331,8 @@ export async function smokeWeb(
 
 function argValue(name: string): string | undefined {
   const i = process.argv.indexOf(name);
-  return i > 0 ? process.argv[i + 1] : undefined;
+  const value = i > 0 ? process.argv[i + 1] : undefined;
+  return value?.startsWith('--') ? undefined : value;
 }
 
 function allowed(url: string, allowHttp: boolean): boolean {
@@ -234,9 +345,14 @@ if (isMain(import.meta.url)) {
   const dashboard = argValue('--dashboard');
   const web = argValue('--web');
   const allowHttp = process.argv.includes('--allow-http');
+  const transit = process.argv.includes('--transit');
+  if (transit && !api) {
+    console.error('--transit 점검에는 --api 주소가 필요합니다.');
+    process.exit(2);
+  }
   if (!api && !dashboard && !web) {
     console.error(
-      '사용법: pnpm run deploy:smoke -- --api <https://…> --dashboard <https://…> [--web <https://…>] [--allow-http]',
+      '사용법: pnpm run deploy:smoke -- --api <https://…> --dashboard <https://…> [--web <https://…>] [--allow-http] [--transit]',
     );
     process.exit(2);
   }
@@ -248,6 +364,7 @@ if (isMain(import.meta.url)) {
   }
   const results = [
     ...(api ? await smokeApi(api) : []),
+    ...(api && transit ? await smokeTransit(api) : []),
     ...(dashboard ? await smokeDashboard(dashboard) : []),
     ...(web ? await smokeWeb(web, api) : []),
   ];

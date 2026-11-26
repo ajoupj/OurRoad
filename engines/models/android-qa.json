@@ -1,0 +1,57 @@
+{
+  "vision": {
+    "detector": {
+      "sourceDirectory": "nanodet-plus-m15-bus-route-640-app-int8-weights-fp32",
+      "modelBytes": 2873185,
+      "manifest": {
+        "id": "nanodet-plus-m15-bus-route-640-app-int8-weights-fp32",
+        "version": 1,
+        "kind": "nanodet",
+        "precision": "INT8_WEIGHTS_FP32_COMPUTE",
+        "model_sha256": "b680d8cd88fa4e8f9aec0a849db5e4a86ec8bfde36b2fb2c0b371543db40da87",
+        "input_name": "data",
+        "input_size": [640, 640],
+        "output_names": ["output"],
+        "dynamic_spatial": false,
+        "nano_reg_max": 7,
+        "nano_strides": [8, 16, 32, 64]
+      }
+    },
+    "recognizer": {
+      "sourceDirectory": "ppocrv6-tiny-rec-int8-weights-fp32",
+      "modelBytes": 1243542,
+      "manifest": {
+        "id": "ppocrv6-tiny-rec",
+        "version": 1,
+        "kind": "ctc",
+        "precision": "INT8_WEIGHTS_FP32_COMPUTE",
+        "model_sha256": "8e468295641dcc6f038a149f9e9d5286b06640e1fea676247dacf9f11a303ea9",
+        "input_name": "x",
+        "input_size": [320, 48],
+        "output_names": ["fetch_name_0"],
+        "dynamic_width": false
+      }
+    },
+    "landcover": {
+      "sourceDirectory": "unet-convnext-femto-mobile384-depth4-tree3-aihub304-int8-weights-fp32",
+      "modelBytes": 2555354,
+      "manifest": {
+        "id": "unet-convnext-femto-mobile384-depth4-tree3-aihub304",
+        "version": 1,
+        "kind": "segmentation",
+        "precision": "INT8_WEIGHTS_FP32_COMPUTE",
+        "model_sha256": "fb367d420c4497960f01da1f582740a6fec36ec724f4adb407b21eb588bdff8a",
+        "input_name": "image",
+        "input_size": [384, 384],
+        "output_names": ["logits"],
+        "inference_tile_size": 512
+      }
+    }
+  },
+  "whisper": {
+    "id": "whisper-tiny-multilingual-q4_1",
+    "version": "whisper.cpp-v1.9.5",
+    "modelBytes": 27598769,
+    "modelSha256": "ab31c56174eb98332972ed402ff486dd3b8c30143fc28719356aa7ee7de14470"
+  }
+}

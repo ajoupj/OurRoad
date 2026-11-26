@@ -2,7 +2,7 @@ import { EdgeGroupId, type EdgeGroupEvidenceResponse } from '@modu/contracts';
 import { t } from '@modu/copy';
 import { colorAt, radius, space } from '@modu/ui';
 import { AppText, Button } from '@modu/ui/native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,6 +13,7 @@ import { evidenceRows } from '../../../src/features/routes/present.ts';
 import { fetchEdgeGroupEvidence } from '../../../src/features/routes/request.ts';
 import { startReport } from '../../../src/features/report/start.ts';
 import { announce } from '../../../src/platform/a11y.ts';
+import { backOrReplace } from '../../../src/ui/BackButton.tsx';
 
 type State =
   | { kind: 'loading' }
@@ -140,7 +141,7 @@ export default function SegmentSheet() {
           testID="segment-close"
           variant="secondary"
           label={t('segment.close')}
-          onPress={() => router.back()}
+          onPress={() => backOrReplace('/routes')}
         />
       </View>
     </SafeAreaView>

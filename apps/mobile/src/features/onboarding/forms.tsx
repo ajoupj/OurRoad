@@ -22,6 +22,7 @@ import {
   WHEELCHAIR_WIDTH_CM,
   type DeviceSettings,
 } from '../settings/schema.ts';
+import { ConditionSymbol } from '../../ui/ConditionSymbol.tsx';
 import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { SectionCard, ToggleRow } from '../../ui/ListRow.tsx';
 import { Segmented } from '../../ui/Segmented.tsx';
@@ -302,18 +303,6 @@ export const CONSTRAINT_ICON: Record<ConstraintKey, IconName> = {
   AVOID_KERB: 'stairs-up',
   AVOID_NARROW: 'arrow-collapse-horizontal',
 };
-const PREFERENCE_ICON: Record<PreferenceKey, IconName> = {
-  HEAT_REFERENCE: 'thermometer',
-  PREFER_GREEN: 'tree-outline',
-  PREFER_SHADE: 'umbrella-outline',
-  PREFER_REST: 'bench',
-  PREFER_REST_SPACING: 'map-marker-distance',
-  PREFER_TACTILE: 'braille',
-  PREFER_GENTLE: 'slope-downhill',
-  PREFER_FEW_CROSSINGS: 'traffic-light',
-  PREFER_SMOOTH: 'road-variant',
-};
-
 const WIDTH_MARGIN_CM = 30;
 
 function WheelchairWidth({
@@ -487,18 +476,15 @@ export function ConditionsForm({
         <TileGrid>
           {ALL_CONSTRAINTS.map((c) => {
             const sub = CONSTRAINT_SUB[c];
+            const label = t(`cond.${c}` as CopyKey);
             return (
               <ToggleTile
                 key={c}
                 role="switch"
                 testID={`toggle-${c}`}
-                icon={CONSTRAINT_ICON[c]}
-                label={t(`cond.short.${c}` as CopyKey)}
-                speech={
-                  sub
-                    ? `${t(`cond.${c}` as CopyKey)}, ${tSpeech(sub.key, sub.params)}`
-                    : t(`cond.${c}` as CopyKey)
-                }
+                symbol={<ConditionSymbol condition={c} size={30} />}
+                label={t(`cond.short.${c}`)}
+                speech={sub ? `${label}, ${tSpeech(sub.key, sub.params)}` : label}
                 checked={value.constraints.includes(c)}
                 onChange={(on) =>
                   onChange({
@@ -541,7 +527,7 @@ export function ConditionsForm({
                 role="switch"
                 columns={3}
                 testID={`toggle-${p}`}
-                icon={PREFERENCE_ICON[p]}
+                symbol={<ConditionSymbol condition={p} size={30} />}
                 label={t(`pref.short.${p}` as CopyKey)}
                 speech={
                   ref

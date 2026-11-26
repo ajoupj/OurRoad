@@ -21,6 +21,7 @@ export interface ScaffoldProps {
   onBack?: () => void;
   surface?: 'bg' | 'card';
   titleAction?: ReactNode;
+  fill?: boolean;
 }
 
 export function Scaffold({
@@ -36,6 +37,7 @@ export function Scaffold({
   onBack,
   surface = 'bg',
   titleAction,
+  fill = false,
 }: ScaffoldProps) {
   const titleRef = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
@@ -49,7 +51,13 @@ export function Scaffold({
         backgroundColor: colorAt(surface === 'card' ? 'surface.card' : 'surface.bg'),
       }}
     >
-      <ScrollView contentContainerStyle={{ padding: space['5'], gap: space['4'] }}>
+      <ScrollView
+        contentContainerStyle={{
+          padding: space['5'],
+          gap: space['4'],
+          ...(fill ? { flexGrow: 1 } : null),
+        }}
+      >
         {backTo ? <BackButton testID="screen-back" fallback={backTo} onPress={onBack} /> : null}
         {header}
         {step ? <StepBar step={step} /> : null}

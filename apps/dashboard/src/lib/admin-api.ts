@@ -41,6 +41,7 @@ export async function apiCall(
     token?: string | null;
     csrf?: string | null;
     ifMatch?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<ApiResult> {
   const headers: Record<string, string> = { accept: 'application/json' };
@@ -54,6 +55,7 @@ export async function apiCall(
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     cache: 'no-store',
     redirect: 'manual',
+    signal: init.signal,
   });
   const text = await res.text();
   let body: unknown;

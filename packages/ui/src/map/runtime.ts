@@ -118,6 +118,7 @@ export interface MapDocument {
     requestAnimationFrame(callback: (time: number) => void): number;
     cancelAnimationFrame(frame: number): void;
     matchMedia?(query: string): { matches: boolean };
+    performance?: { now(): number };
   } | null;
 }
 export interface MapScript extends MapElement {
@@ -264,29 +265,39 @@ function drawLine(
   path: LatLng[],
   style: LineStyle,
   zIndex: number,
+  profileColor?: string,
 ): KakaoPolyline[] {
   const points = path.map(function (p) {
     return toLatLng(kakao, p);
   });
-  const casing = new kakao.maps.Polyline({
-    map: map,
-    path: points,
-    strokeWeight: style.casingWeight,
-    strokeColor: style.casingColor,
-    strokeOpacity: 1,
-    strokeStyle: 'solid',
-    zIndex: zIndex,
-  });
+  const lines: KakaoPolyline[] = [];
+  if (style.casingWeight > 0) {
+    lines.push(
+      new kakao.maps.Polyline({
+        map: map,
+        path: points,
+        strokeWeight: style.casingWeight,
+        strokeColor:
+          style.casingColor === style.color
+            ? (profileColor ?? style.casingColor)
+            : style.casingColor,
+        strokeOpacity: 1,
+        strokeStyle: 'solid',
+        zIndex: zIndex,
+      }),
+    );
+  }
   const line = new kakao.maps.Polyline({
     map: map,
     path: points,
     strokeWeight: style.weight,
-    strokeColor: style.color,
+    strokeColor: profileColor ?? style.color,
     strokeOpacity: 1,
     strokeStyle: style.dash,
     zIndex: zIndex + 1,
   });
-  return [casing, line];
+  lines.push(line);
+  return lines;
 }
 
 function labelChip(
@@ -295,7 +306,6 @@ function labelChip(
   text: string,
   tone: 'plain' | 'accent' | 'danger' | 'bus' | 'muted',
   interactive = false,
-  leading?: MapElement,
 ): MapElement {
   const box = doc.createElement(interactive ? 'button' : 'div');
   const s = style.label;
@@ -349,7 +359,6 @@ function labelChip(
     sign.appendChild(bar);
     box.appendChild(sign);
   }
-  if (leading) box.appendChild(leading);
   const textEl = doc.createElement('span');
   textEl.textContent = text;
   box.appendChild(textEl);
@@ -361,45 +370,117 @@ function busColor(marker: MapMarker): string | undefined {
   return color && /^#[0-9a-f]{6}$/i.test(color) ? color : undefined;
 }
 
-function busSilhouette(doc: MapDocument, style: MapStyle, color: string | undefined): MapElement {
+function busNumber(marker: MapMarker): string {
+  return marker.liveBus?.routeNumber?.trim() || marker.label;
+}
+
+function busVisualTransform(level: number): string {
+  // Keep these zoom bands aligned with the Android map's label styles.
+  return 'scale(' + (level <= 2 ? 1.125 : level <= 4 ? 1 : level <= 6 ? 0.81 : 0.66) + ')';
+}
+
+interface LiveBusVisual {
+  control: MapElement;
+  silhouette: MapElement;
+  body: MapElement;
+}
+
+function updateBusStatus(visual: LiveBusVisual, marker: MapMarker): void {
+  const estimated = marker.liveBus?.estimated === true;
+  visual.control.setAttribute('aria-label', marker.label);
+  visual.control.setAttribute('data-modu-live-bus-estimated', String(estimated));
+  visual.silhouette.style.opacity = estimated ? '0.78' : '1';
+  visual.body.style.borderStyle = estimated ? 'dashed' : 'solid';
+}
+
+function liveBusMarker(
+  doc: MapDocument,
+  style: MapStyle,
+  marker: MapMarker,
+  interactive: boolean,
+): LiveBusVisual {
   const { ink, surface } = style.label;
+  const control = doc.createElement(interactive ? 'button' : 'div');
+  control.setAttribute('data-modu-live-bus', 'true');
+  control.style.display = 'inline-grid';
+  control.style.placeItems = 'center';
+  if (interactive) {
+    control.setAttribute('type', 'button');
+    control.style.minWidth = '44px';
+    control.style.minHeight = '44px';
+    control.style.padding = '0';
+    control.style.border = '0';
+    control.style.background = 'transparent';
+    control.style.cursor = 'pointer';
+  } else {
+    control.setAttribute('role', 'img');
+  }
+
+  const number = busNumber(marker);
   const bus = doc.createElement('span');
+  bus.setAttribute('data-modu-bus-shape', 'side');
   bus.setAttribute('aria-hidden', 'true');
   bus.style.position = 'relative';
-  bus.style.inlineSize = '16px';
-  bus.style.blockSize = '18px';
-  bus.style.flexShrink = '0';
+  bus.style.inlineSize = Math.max(34, number.length * 7 + 6) + 'px';
+  bus.style.blockSize = '22px';
 
   const body = doc.createElement('span');
+  body.setAttribute('data-modu-bus-body', '');
   body.style.position = 'absolute';
-  body.style.inset = '0 0 2px';
+  body.style.inset = '0 0 3px';
   body.style.boxSizing = 'border-box';
-  body.style.border = '1.5px solid ' + ink;
-  body.style.borderRadius = '4px';
-  body.style.background = color ?? ink;
+  body.style.border = '1px solid ' + ink;
+  body.style.borderRadius = '4px 7px 3px 3px';
+  body.style.background = busColor(marker) ?? ink;
+  body.style.boxShadow = '0 0 0 1px ' + surface;
   bus.appendChild(body);
 
   const glass = doc.createElement('span');
+  glass.setAttribute('data-modu-bus-windows', '');
   glass.style.position = 'absolute';
-  glass.style.inset = '2px 2px auto';
-  glass.style.height = '5px';
+  glass.style.inset = '2px 3px auto';
+  glass.style.height = '4px';
   glass.style.border = '1px solid ' + ink;
-  glass.style.borderRadius = '1px';
-  glass.style.background = surface;
+  glass.style.borderRadius = '1px 4px 1px 1px';
+  glass.style.background =
+    'repeating-linear-gradient(90deg, ' + surface + ' 0 6px, ' + ink + ' 6px 8px)';
   bus.appendChild(glass);
 
-  for (const x of ['2px', '10px']) {
+  const route = doc.createElement('span');
+  route.setAttribute('data-modu-bus-number', '');
+  route.textContent = number;
+  route.style.position = 'absolute';
+  route.style.left = '50%';
+  route.style.top = '8px';
+  route.style.transform = 'translateX(-50%)';
+  route.style.borderRadius = '2px';
+  route.style.padding = '0 2px';
+  route.style.background = surface;
+  route.style.color = ink;
+  route.style.fontFamily = style.label.fontFamily;
+  route.style.fontSize = '10px';
+  route.style.fontWeight = '700';
+  route.style.lineHeight = '10px';
+  route.style.whiteSpace = 'nowrap';
+  bus.appendChild(route);
+
+  for (const side of ['left', 'right'] as const) {
     const wheel = doc.createElement('span');
+    wheel.setAttribute('data-modu-bus-wheel', '');
     wheel.style.position = 'absolute';
-    wheel.style.left = x;
+    wheel.style[side] = '5px';
     wheel.style.bottom = '0';
-    wheel.style.width = '4px';
-    wheel.style.height = '4px';
-    wheel.style.borderRadius = '1px';
+    wheel.style.width = '5px';
+    wheel.style.height = '5px';
+    wheel.style.border = '1px solid ' + surface;
+    wheel.style.borderRadius = '50%';
     wheel.style.background = ink;
     bus.appendChild(wheel);
   }
-  return bus;
+  control.appendChild(bus);
+  const visual = { control, silhouette: bus, body };
+  updateBusStatus(visual, marker);
+  return visual;
 }
 
 function searchDot(doc: MapDocument, style: MapStyle, label: string): MapElement {
@@ -456,6 +537,62 @@ function hazardRects(kind: string): number[][] {
   return [[1, 6, 14, 4]];
 }
 
+function routeGlyph(
+  doc: MapDocument,
+  style: MapStyle,
+  kind: 'GREEN' | 'SHADE' | 'STAIRS',
+  ink: string,
+  size: number,
+): MapElement | undefined {
+  const paths = style.routeFeatureGlyphs;
+  if (!paths) return undefined;
+  const isShade = kind === 'SHADE';
+  const ground = isShade ? '<path d="' + paths.shadeGround + '" fill="' + ink + '"/>' : '';
+  const symbol = kind === 'STAIRS' ? paths.stairs : paths.tree;
+  const transform = isShade ? ' transform="translate(0,-2)"' : '';
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+    ground +
+    '<path d="' +
+    symbol +
+    '"' +
+    transform +
+    ' fill="none" stroke="' +
+    ink +
+    '" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const image = doc.createElement('img');
+  image.setAttribute('src', 'data:image/svg+xml,' + encodeURIComponent(svg));
+  image.setAttribute('alt', '');
+  image.style.width = size + 'px';
+  image.style.height = size + 'px';
+  image.style.pointerEvents = 'none';
+  return image;
+}
+
+function featurePin(
+  doc: MapDocument,
+  style: MapStyle,
+  kind: 'GREEN' | 'SHADE',
+  label: string,
+): MapElement {
+  const badge = doc.createElement('span');
+  badge.setAttribute('data-modu-route-feature', kind);
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', label);
+  badge.setAttribute('title', label);
+  badge.style.display = 'grid';
+  badge.style.placeItems = 'center';
+  badge.style.width = '26px';
+  badge.style.height = '26px';
+  badge.style.boxSizing = 'border-box';
+  badge.style.background = style.routeConditions[kind].color;
+  badge.style.border = '2px solid ' + style.label.surface;
+  badge.style.borderRadius = '50%';
+  const glyph = routeGlyph(doc, style, kind, style.label.surface, 20);
+  if (glyph) badge.appendChild(glyph);
+  return badge;
+}
+
 function hazardPin(
   doc: MapDocument,
   style: MapStyle,
@@ -478,6 +615,15 @@ function hazardPin(
   el.style.background = onRoute ? style.label.danger : style.label.surface;
   el.style.border = '2px solid ' + (onRoute ? style.label.surface : style.label.danger);
   el.style.boxShadow = '0 1px 3px rgba(25,31,40,0.35)';
+  if (kind === 'STAIRS') {
+    const stairs = routeGlyph(doc, style, 'STAIRS', fg, Math.round(size * 0.77));
+    if (stairs) {
+      el.style.display = 'grid';
+      el.style.placeItems = 'center';
+      el.appendChild(stairs);
+      return el;
+    }
+  }
   const g = Math.round(size * 0.55);
   const k = g / 16;
   const box = doc.createElement('span');
@@ -736,8 +882,20 @@ interface RoutePath {
   id: string;
   path: LatLng[];
   style: LineStyle;
+  profileColor?: string;
   zIndex: number;
   label?: { route: MapRouteLine; at: LatLng; tone: 'accent' | 'plain'; zIndex: number };
+}
+
+function routeColor(
+  style: MapStyle,
+  route: Pick<MapRouteLine, 'candidateRank' | 'profile'>,
+): string | undefined {
+  const candidate =
+    route.candidateRank === undefined
+      ? undefined
+      : style.routeCandidateColors?.[route.candidateRank - 1];
+  return candidate ?? (route.profile && style.routeProfileColors?.[route.profile]);
 }
 
 interface RenderedPath {
@@ -751,12 +909,23 @@ interface RenderedMarker {
   shape: KakaoOverlay;
   beam?: MapElement;
   button?: MapElement;
+  liveBus?: LiveBusVisual;
   shownPosition?: LatLng;
-  moveFrame?: number;
+}
+
+interface MarkerMove {
+  from: LatLng;
+  destination: LatLng;
+  estimated: boolean;
+  started?: number;
 }
 
 const STATIC_LAYERS = ['areas', 'envLines', 'segments', 'hot', 'blocked', 'dots'] as const;
-const BUS_MOVE_MS = 250;
+const ROUTE_CONDITION_Z_INDEX = { GREEN: 5, SHADE: 6, CROSSING: 8 } as const;
+const ROUTE_CAUTION_Z_INDEX = 10;
+const BUS_MOVE_MS = 700;
+// Match the vehicle prediction interval so the marker keeps moving between estimates.
+const ESTIMATED_BUS_MOVE_MS = 1_000;
 
 export function createModuMap(
   kakao: KakaoNamespace,
@@ -773,6 +942,10 @@ export function createModuMap(
   let suspendedFollow: { recenterKey: number | undefined } | null = null;
   let paddedCenter: { center: LatLng; padding: MapPadding } | null = null;
   let destroyed = false;
+  const view = doc.defaultView;
+  const reducedMotion = view?.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const markerMoves = new Map<RenderedMarker, MarkerMove>();
+  let markerMoveFrame: number | undefined;
 
   function centerOn(target: KakaoLatLng): void {
     const current = map.getCenter();
@@ -831,6 +1004,7 @@ export function createModuMap(
   let geometry: KakaoShape[] = [];
   let paths: RenderedPath[] = [];
   let markers: RenderedMarker[] = [];
+  let busTransform = busVisualTransform(map.getLevel());
   let hazards: HazardSpot[] = [];
   let hazardShapes: KakaoShape[] = [];
   let heading: number | null = null;
@@ -889,7 +1063,16 @@ export function createModuMap(
       );
     });
   }
-  kakao.maps.event.addListener(map, 'zoom_changed', drawHazards);
+  function handleZoomChange(): void {
+    drawHazards();
+    const next = busVisualTransform(map.getLevel());
+    if (next === busTransform) return;
+    busTransform = next;
+    for (const marker of markers) {
+      if (marker.liveBus) marker.liveBus.silhouette.style.transform = next;
+    }
+  }
+  kakao.maps.event.addListener(map, 'zoom_changed', handleZoomChange);
 
   const { onMapPress, onDragStart, onDragEnd } = options;
   const reportDragProgress = onDragStart !== undefined && onDragEnd !== undefined;
@@ -956,49 +1139,59 @@ export function createModuMap(
     markers = [];
   }
 
-  function cancelMarkerMove(marker: RenderedMarker): void {
-    if (marker.moveFrame === undefined) return;
-    doc.defaultView?.cancelAnimationFrame(marker.moveFrame);
-    marker.moveFrame = undefined;
-  }
-
   function removeMarker(marker: RenderedMarker): void {
-    cancelMarkerMove(marker);
+    markerMoves.delete(marker);
+    if (!markerMoves.size && markerMoveFrame !== undefined) {
+      view?.cancelAnimationFrame(markerMoveFrame);
+      markerMoveFrame = undefined;
+    }
     marker.shape.setMap(null);
   }
 
-  function moveMarker(marker: RenderedMarker, destination: LatLng): void {
+  function stepMarkerMoves(time: number): void {
+    markerMoveFrame = undefined;
+    for (const [marker, move] of markerMoves) {
+      move.started ??= time;
+      const duration = move.estimated ? ESTIMATED_BUS_MOVE_MS : BUS_MOVE_MS;
+      const fraction = reducedMotion?.matches
+        ? 1
+        : Math.max(0, Math.min(1, (time - move.started) / duration));
+      const progress = move.estimated ? fraction : 1 - (1 - fraction) ** 3;
+      const { from, destination } = move;
+      const position =
+        fraction === 1
+          ? destination
+          : {
+              lat: from.lat + (destination.lat - from.lat) * progress,
+              lng: from.lng + (destination.lng - from.lng) * progress,
+            };
+      marker.shownPosition = position;
+      marker.shape.setPosition?.(toLatLng(kakao, position));
+      if (fraction === 1) markerMoves.delete(marker);
+    }
+    if (markerMoves.size) markerMoveFrame = view?.requestAnimationFrame(stepMarkerMoves);
+  }
+
+  function moveMarker(marker: RenderedMarker, destination: LatLng, estimated: boolean): void {
     if (!marker.input.liveBus || marker.input.kind !== 'BUS') {
       marker.shape.setPosition?.(toLatLng(kakao, destination));
       return;
     }
-    const from = marker.shownPosition ?? marker.input.position;
-    cancelMarkerMove(marker);
-    const view = doc.defaultView;
-    const motion = view?.matchMedia?.('(prefers-reduced-motion: reduce)');
-    if (!view || motion?.matches) {
+    if (!view || reducedMotion?.matches) {
+      markerMoves.delete(marker);
       marker.shape.setPosition?.(toLatLng(kakao, destination));
       marker.shownPosition = destination;
       return;
     }
 
-    let started: number | undefined;
-    const step = (time: number) => {
-      started ??= time;
-      const fraction = motion?.matches ? 1 : Math.min(1, (time - started) / BUS_MOVE_MS);
-      const eased = 1 - (1 - fraction) ** 3;
-      const position =
-        fraction === 1
-          ? destination
-          : {
-              lat: from.lat + (destination.lat - from.lat) * eased,
-              lng: from.lng + (destination.lng - from.lng) * eased,
-            };
-      marker.shownPosition = position;
-      marker.shape.setPosition?.(toLatLng(kakao, position));
-      marker.moveFrame = fraction === 1 ? undefined : view.requestAnimationFrame(step);
-    };
-    marker.moveFrame = view.requestAnimationFrame(step);
+    markerMoves.set(marker, {
+      from: marker.shownPosition ?? marker.input.position,
+      destination,
+      estimated,
+      started: view.performance?.now(),
+    });
+    if (markerMoveFrame === undefined)
+      markerMoveFrame = view.requestAnimationFrame(stepMarkerMoves);
   }
 
   function meOverlay(position: LatLng): { shape: KakaoOverlay; beam: MapElement } {
@@ -1028,7 +1221,7 @@ export function createModuMap(
     if (destroyed) return;
     destroyed = true;
     resizeObserver?.disconnect();
-    kakao.maps.event.removeListener(map, 'zoom_changed', drawHazards);
+    kakao.maps.event.removeListener(map, 'zoom_changed', handleZoomChange);
     kakao.maps.event.removeListener(map, 'dragstart', handleDragStart);
     if (reportDragProgress) kakao.maps.event.removeListener(map, 'drag', handleDrag);
     if (onDragEnd) kakao.maps.event.removeListener(map, 'dragend', reportDragEnd);
@@ -1036,9 +1229,14 @@ export function createModuMap(
     clear();
   }
 
-  function routeLabel(label: NonNullable<RoutePath['label']>): KakaoOverlay {
+  function routeLabel(label: NonNullable<RoutePath['label']>, profileColor?: string): KakaoOverlay {
     const { route, at, tone, zIndex } = label;
     const el = labelChip(doc, style, route.label as string, tone);
+    if (profileColor) {
+      el.style.borderColor = profileColor;
+      if (tone === 'accent') el.style.background = profileColor;
+      else el.style.color = profileColor;
+    }
     const press = options.onRoutePress;
     if (press && el.addEventListener) {
       el.style.cursor = 'pointer';
@@ -1060,11 +1258,14 @@ export function createModuMap(
         id: route.id,
         path: route.path,
         style: style.alternative,
+        profileColor: routeColor(style, route),
         zIndex: 1,
         label: route.label
           ? {
               route: route,
-              at: pointAlong(route.path, OTHER_LABEL_AT[alternativeIndex % OTHER_LABEL_AT.length]!),
+              at:
+                route.labelAt ??
+                pointAlong(route.path, OTHER_LABEL_AT[alternativeIndex % OTHER_LABEL_AT.length]!),
               tone: 'plain',
               zIndex: 6,
             }
@@ -1078,15 +1279,31 @@ export function createModuMap(
         id: route.id,
         path: route.path,
         style: style.route,
+        profileColor: routeColor(style, route),
         zIndex: 3,
         label: route.label
-          ? { route: route, at: middle(route.path), tone: 'accent', zIndex: 7 }
+          ? { route: route, at: route.labelAt ?? middle(route.path), tone: 'accent', zIndex: 7 }
           : undefined,
       });
     });
     (scene.unverified || []).forEach(function (span) {
       if (span.path.length > 1)
-        next.push({ id: span.id, path: span.path, style: style.unverified, zIndex: 4 });
+        next.push({
+          id: span.id,
+          path: span.path,
+          style: style.unverified,
+          profileColor: routeColor(style, span),
+          zIndex: 4,
+        });
+    });
+    (scene.routeConditions || []).forEach(function (condition) {
+      if (condition.path.length > 1)
+        next.push({
+          id: condition.id,
+          path: condition.path,
+          style: style.routeConditions[condition.kind],
+          zIndex: ROUTE_CONDITION_Z_INDEX[condition.kind],
+        });
     });
     return next;
   }
@@ -1099,6 +1316,7 @@ export function createModuMap(
         return (
           input.id === rendered.input.id &&
           input.style === rendered.input.style &&
+          input.profileColor === rendered.input.profileColor &&
           input.zIndex === rendered.input.zIndex &&
           input.label?.route.label === rendered.input.label?.route.label &&
           rendered.lines.every((line) => line.setPath) &&
@@ -1173,9 +1391,9 @@ export function createModuMap(
       });
     });
     paths = nextPaths.map(function (input) {
-      const lines = drawLine(kakao, map, input.path, input.style, input.zIndex);
+      const lines = drawLine(kakao, map, input.path, input.style, input.zIndex, input.profileColor);
       geometry.push(...lines);
-      const label = input.label ? routeLabel(input.label) : undefined;
+      const label = input.label ? routeLabel(input.label, input.profileColor) : undefined;
       if (label) geometry.push(label);
       return { input: input, lines: lines, label: label };
     });
@@ -1184,10 +1402,11 @@ export function createModuMap(
         return h.path.length > 1;
       })
       .forEach(function (h) {
-        geometry.push(...drawLine(kakao, map, h.path, style.hot, 5));
+        geometry.push(...drawLine(kakao, map, h.path, style.hot, ROUTE_CAUTION_Z_INDEX));
       });
     scene.blocked.forEach(function (b) {
-      if (b.path.length > 1) geometry.push(...drawLine(kakao, map, b.path, style.blocked, 5));
+      if (b.path.length > 1)
+        geometry.push(...drawLine(kakao, map, b.path, style.blocked, ROUTE_CAUTION_Z_INDEX));
     });
     hazards = hazardSpots(scene.blocked);
     drawHazards();
@@ -1206,23 +1425,21 @@ export function createModuMap(
         shape: overlay(kakao, map, m.position, starPin(doc, style, m.label), 8, 0.5),
       };
     }
-    const liveBus = m.kind === 'BUS' && Boolean(m.liveBus);
-    const busTone = liveBus ? 'plain' : 'bus';
     const tone =
-      m.kind === 'POINT' ? (m.muted ? 'muted' : 'plain') : m.kind === 'BUS' ? busTone : 'accent';
+      m.kind === 'POINT' ? (m.muted ? 'muted' : 'plain') : m.kind === 'BUS' ? 'bus' : 'accent';
     const press = m.interactive ? options.onMarkerPress : undefined;
-    const secondary = press !== undefined && m.kind === 'POINT';
-    const content = secondary
-      ? searchDot(doc, style, m.label)
-      : labelChip(
-          doc,
-          style,
-          m.label,
-          tone,
-          press !== undefined,
-          liveBus ? busSilhouette(doc, style, busColor(m)) : undefined,
-        );
-    if (liveBus) content.setAttribute('data-modu-live-bus', 'true');
+    const feature = m.kind === 'POINT' ? m.routeFeature : undefined;
+    const secondary = !feature && press !== undefined && m.kind === 'POINT';
+    const liveBus =
+      m.kind === 'BUS' && m.liveBus ? liveBusMarker(doc, style, m, press !== undefined) : undefined;
+    if (liveBus) liveBus.silhouette.style.transform = busTransform;
+    const content =
+      liveBus?.control ??
+      (feature && style.routeFeatureGlyphs
+        ? featurePin(doc, style, feature, m.label)
+        : secondary
+          ? searchDot(doc, style, m.label)
+          : labelChip(doc, style, m.label, tone, press !== undefined));
     if (press && content.addEventListener) {
       content.setAttribute('data-modu-marker', m.id);
       content.addEventListener('click', function (event) {
@@ -1233,13 +1450,14 @@ export function createModuMap(
     return {
       input: m,
       button: press ? content : undefined,
+      liveBus,
       shape: overlay(
         kakao,
         map,
         m.position,
         content,
-        m.kind === 'BUS' || (press && m.kind === 'END') ? 10 : 9,
-        secondary || liveBus ? 0.5 : undefined,
+        feature ? 5 : m.kind === 'BUS' || (press && m.kind === 'END') ? 10 : 9,
+        feature || secondary || liveBus ? 0.5 : undefined,
         press !== undefined,
       ),
     };
@@ -1255,14 +1473,23 @@ export function createModuMap(
       const stationary = samePosition(input.position, current.position);
       if (
         input.kind === current.kind &&
-        input.label === current.label &&
+        input.routeFeature === current.routeFeature &&
+        (rendered.liveBus
+          ? busNumber(input) === busNumber(current)
+          : input.label === current.label) &&
         input.muted === current.muted &&
         input.interactive === current.interactive &&
         Boolean(input.liveBus) === Boolean(current.liveBus) &&
         busColor(input) === busColor(current) &&
         (stationary || rendered.shape.setPosition)
       ) {
-        if (!stationary) moveMarker(rendered, input.position);
+        if (!stationary) moveMarker(rendered, input.position, input.liveBus?.estimated === true);
+        if (
+          rendered.liveBus &&
+          (input.label !== current.label || input.liveBus?.estimated !== current.liveBus?.estimated)
+        ) {
+          updateBusStatus(rendered.liveBus, input);
+        }
         rendered.input = input;
         return rendered;
       }
@@ -1288,7 +1515,8 @@ export function createModuMap(
     if (
       !sameStaticGeometry ||
       previous?.routes !== scene.routes ||
-      previous.unverified !== scene.unverified
+      previous.unverified !== scene.unverified ||
+      previous.routeConditions !== scene.routeConditions
     ) {
       const nextPaths = routePaths(scene);
       if (!sameStaticGeometry || !updatePaths(nextPaths)) drawGeometry(scene, nextPaths);
