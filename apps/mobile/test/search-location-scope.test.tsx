@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import NearbyList from '../app/(tabs)/map/list.tsx';
@@ -51,6 +51,36 @@ const wrap = (child: React.ReactNode) => (
 );
 
 afterEach(() => jest.clearAllMocks());
+
+test('fits Jinju overpass pins after search entry and once there is room above the footer', async () => {
+  jest.mocked(useLocalSearchParams).mockReturnValue({
+    tab: 'discover',
+    centerLat: String(point.lat),
+    centerLng: String(point.lng),
+  });
+  jest.mocked(useHere).mockReturnValue(measured);
+  const screen = await render(wrap(<MapSearchScreen />));
+  const layout = (id: string, height: number) =>
+    fireEvent(screen.getByTestId(id), 'layout', { nativeEvent: { layout: { height } } });
+  const map = () => jest.mocked(MapView).mock.lastCall![0];
+
+  await layout('search-map-header', 210);
+  await layout('search-map-footer', 114);
+  await layout('search-map-canvas', 380);
+  await fireEvent.press(screen.getByTestId('search-map-facility-OVERPASS'));
+  await waitFor(() =>
+    expect(map().scene?.markers.filter(({ id }) => id.includes('overpass'))).toHaveLength(10),
+  );
+  expect(map().fit).toBeUndefined();
+
+  const input = screen.getByTestId('search-map-input');
+  await fireEvent(input, 'focus');
+  await layout('search-map-canvas', 740);
+  expect(map().fit).toBeUndefined();
+  await fireEvent(input, 'blur');
+  expect(map().fit?.points).toHaveLength(10);
+  expect(map().fit?.padding?.top).toBeGreaterThan(210);
+});
 
 test('search follows a precise update after an approximate fix while preserving the entered map center', async () => {
   const entered = { lat: 37.1, lng: 127.1 };

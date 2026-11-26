@@ -369,11 +369,14 @@ export function MapSearchScreen() {
     return { lead, points, key };
   }, [facilityFilter, listedResults, tab]);
   // A refresh with the same map extents should also preserve the user's pan and zoom.
-  if (framing && !camera.pinned && camera.framed !== framing.key) {
+  if (framing && !focused && !showingList && !camera.pinned && camera.framed !== framing.key) {
     const top = Math.max(46, headerHeight + space['5']);
     const { key, lead, points } = framing;
     const fitResults = tab !== 'places' && points.length > 1;
-    if (!fitResults || mapHeight >= top + 120) {
+    if (
+      !fitResults ||
+      (headerHeight > 0 && bottomInset > 0 && mapHeight - bottomInset >= top + 120)
+    ) {
       setCamera({
         ...camera,
         key: camera.key + 1,
@@ -794,6 +797,7 @@ export function MapSearchScreen() {
         </View>
 
         <View
+          testID="search-map-canvas"
           style={[
             StyleSheet.absoluteFill,
             { zIndex: 0, backgroundColor: colorAt('surface.map-base') },
@@ -954,7 +958,14 @@ export function MapSearchScreen() {
         {tab !== 'bus' ? (
           <View
             testID="search-map-footer"
-            onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
+            onLayout={(event) => {
+              const height = Math.round(event.nativeEvent.layout.height);
+              if (height === footerHeight) return;
+              setFooterHeight(height);
+              if (preview && tab === 'discover') {
+                setCamera((previous) => ({ ...previous, key: previous.key + 1 }));
+              }
+            }}
             style={{
               position: 'absolute',
               bottom: 0,
@@ -971,39 +982,39 @@ export function MapSearchScreen() {
           >
             {preview ? (
               <>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space['2'] }}>
+                  <AppText
+                    variant="headline"
+                    accessibilityRole="header"
+                    testID="search-map-selected"
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    {preview.name}
+                  </AppText>
+                  {preview.directionsUnavailable ? null : (
+                    <SearchIconButton
+                      icon={previewSaved ? 'star' : 'star-outline'}
+                      label={t(previewSaved ? 'search.favorite_added' : 'search.add_favorite')}
+                      disabled={previewSaved}
+                      onPress={() => void savePlace(preview)}
+                    />
+                  )}
+                  <SearchIconButton
+                    icon="close"
+                    label={t('search.map.close_place')}
+                    onPress={() => setSelection(undefined)}
+                  />
+                </View>
                 <ScrollView
                   keyboardShouldPersistTaps="handled"
-                  style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
+                  style={{ flexGrow: 0, flexShrink: 1, flexBasis: 'auto', minHeight: 0 }}
+                  contentContainerStyle={{ gap: space['1'] }}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: space['2'] }}>
-                    <View style={{ flex: 1, minWidth: 0, gap: space['1'] }}>
-                      <AppText
-                        variant="headline"
-                        accessibilityRole="header"
-                        testID="search-map-selected"
-                      >
-                        {preview.name}
-                      </AppText>
-                      {preview.lines?.length ? <SubwayLineLabels lines={preview.lines} /> : null}
-                      {preview.detail ? <AppText tone="ink.600">{preview.detail}</AppText> : null}
-                      {tab === 'discover' && facilityFilter === 'OVERPASS' ? (
-                        <AppText tone="ink.600">{t('fac.overpass.entrance_unknown')}</AppText>
-                      ) : null}
-                    </View>
-                    {preview.directionsUnavailable ? null : (
-                      <SearchIconButton
-                        icon={previewSaved ? 'star' : 'star-outline'}
-                        label={t(previewSaved ? 'search.favorite_added' : 'search.add_favorite')}
-                        disabled={previewSaved}
-                        onPress={() => void savePlace(preview)}
-                      />
-                    )}
-                    <SearchIconButton
-                      icon="close"
-                      label={t('search.map.close_place')}
-                      onPress={() => setSelection(undefined)}
-                    />
-                  </View>
+                  {preview.lines?.length ? <SubwayLineLabels lines={preview.lines} /> : null}
+                  {preview.detail ? <AppText tone="ink.600">{preview.detail}</AppText> : null}
+                  {tab === 'discover' && facilityFilter === 'OVERPASS' ? (
+                    <AppText tone="ink.600">{t('fac.overpass.entrance_unknown')}</AppText>
+                  ) : null}
                 </ScrollView>
                 {preview.directionsUnavailable ? null : (
                   <Button

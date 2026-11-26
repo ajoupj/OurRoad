@@ -14,6 +14,7 @@ apps/mobile/assets/offline/suwon-offline-manifest.json
 apps/mobile/assets/offline/suwon-places.json
 apps/mobile/assets/offline/jinju-offline-manifest.json
 apps/mobile/assets/offline/jinju-places.json
+apps/mobile/assets/offline/jinju-route-structures.json
 next-env.d.ts
 expo-env.d.ts
 packages/db/migrations/meta/

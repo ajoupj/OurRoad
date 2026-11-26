@@ -472,6 +472,33 @@ test('labels only the structures on each selected path and preserves routing and
   ]);
 });
 
+test('places a bridge label away from the route choice and next instruction on its own path', () => {
+  const graph = fixture([{ y: 0 }], origin, {
+    graphSha256: graphHash,
+    bridgeEdges: [0, 1],
+    overpassEdges: [],
+    tunnelEdges: [],
+  });
+  const result = findSelected(graph, 'DEFAULT');
+  const route = result.routes[0]!;
+  const mid = localFrame(origin).toLatLng({ x: 80, y: 0 });
+  const scene = routeScene(result, route.rank, origin, graph.destination);
+  const bridge = scene.markers.find(({ label }) => label === '보행교')!;
+  expect(bridge.position.lng).not.toBeCloseTo(scene.routes[0]!.labelAt!.lng, 5);
+  const guiding = navScene({
+    route: { ...route, maneuvers: [{ ...route.maneuvers[0]!, seq: 1, at: mid, type: 'STRAIGHT' }] },
+    alongM: 0,
+    nextSeq: 1,
+    showStart: true,
+  });
+  expect(guiding.markers.find(({ id }) => id === 'next')?.position).toEqual(mid);
+  const position = guiding.markers.find(({ label }) => label === '보행교')!.position;
+  expect(position.lat).toBeCloseTo(origin.lat, 6);
+  expect(position.lng).not.toBeCloseTo(mid.lng, 5);
+  expect(position.lng).toBeGreaterThan(origin.lng);
+  expect(position.lng).toBeLessThan(graph.destination.lng);
+});
+
 test.each([
   { graphSha256: 'FF'.repeat(32), bridgeEdges: [0], overpassEdges: [] },
   { graphSha256: graphHash, bridgeEdges: [0], overpassEdges: [0] },

@@ -473,6 +473,7 @@ function routePointAt(path: readonly Point[], fraction: number): Point | undefin
 export function routeFeatureMarkers(
   route: WalkRoute | undefined,
   alongM = -1,
+  reserved: readonly Point[] = [],
 ): MapScene['markers'] {
   const upcoming = route?.environment_spans?.filter((span) => span.end_m > alongM) ?? [];
   const environmentMarkers: MapScene['markers'] = (['GREEN', 'SHADE'] as const).flatMap((kind) => {
@@ -498,18 +499,33 @@ export function routeFeatureMarkers(
       : [];
   });
   const structureMarkers: MapScene['markers'] = [];
+  const occupied = [...reserved, ...environmentMarkers.map(({ position }) => position)];
   route?.structure_spans?.forEach((span, index) => {
     if (span.end_m <= alongM) return;
     const path = span.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
-    const position = routePointAt(path, 0.5);
-    if (position) {
-      structureMarkers.push({
-        id: `structure-${span.kind}-${index}`,
-        kind: 'POINT',
-        position,
-        label: t(`route.structure.${span.kind}`),
-      });
+    let position = routePointAt(path, 0.5);
+    if (!position) return;
+    const clearance = (point: Point) =>
+      Math.min(...occupied.map((other) => distanceM(point, other)));
+    let spacing = clearance(position);
+    if (spacing < 30) {
+      for (const fraction of [0.25, 0.75]) {
+        const alternative = routePointAt(path, fraction);
+        if (!alternative) continue;
+        const candidateSpacing = clearance(alternative);
+        if (candidateSpacing > spacing) {
+          position = alternative;
+          spacing = candidateSpacing;
+        }
+      }
     }
+    structureMarkers.push({
+      id: `structure-${span.kind}-${index}`,
+      kind: 'POINT',
+      position,
+      label: t(`route.structure.${span.kind}`),
+    });
+    occupied.push(position);
   });
   return [...environmentMarkers, ...structureMarkers];
 }
@@ -602,7 +618,7 @@ export function routeScene(
     profile,
     candidateRank: picked?.rank,
   }));
-  const routes = res.routes.map((route) => {
+  const routes: MapScene['routes'] = res.routes.map((route) => {
     const name =
       route.rank === 1
         ? t('route.candidate.recommended_short')
@@ -619,7 +635,11 @@ export function routeScene(
     };
   });
   positionRouteLabels(routes);
-  markers.push(...routeFeatureMarkers(picked));
+  const reserved = markers.map(({ position }) => position);
+  for (const route of routes) {
+    if (route.labelAt) reserved.push(route.labelAt);
+  }
+  markers.push(...routeFeatureMarkers(picked, -1, reserved));
   return {
     ...(unverified.length ? { unverified } : {}),
     ...(hot.length ? { hot } : {}),

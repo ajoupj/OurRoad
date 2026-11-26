@@ -80,7 +80,13 @@ export function navScene(q: {
   const end = path.at(-1);
   if (end)
     markers.push({ id: 'dest', kind: 'END', position: end, label: t('nav.map.destination') });
-  markers.push(...routeFeatureMarkers(q.route, q.alongM));
+  markers.push(
+    ...routeFeatureMarkers(
+      q.route,
+      q.alongM,
+      markers.map(({ position }) => position),
+    ),
+  );
   const unverified = remainingSpans(q.route.unverified_spans, q.alongM, profile);
   const routeConditions = routeConditionSpans(q.route).flatMap((span, index) => {
     const path = remainingSpanPath(span, q.alongM);

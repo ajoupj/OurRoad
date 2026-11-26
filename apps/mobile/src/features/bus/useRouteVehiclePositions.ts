@@ -229,7 +229,12 @@ export function useRouteVehiclePositions(
             const paths = shapes.filter((shape) => shape.variantId === variantId);
             const prepared = paths.flatMap(({ dir, coordinates, stops }) => {
               const knownStops = stops?.length
-                ? stops.map(({ stationId, lat, lng }) => ({ station_id: stationId, lat, lng }))
+                ? stops.map(({ id, stationId, lat, lng }) => ({
+                    station_id: stationId,
+                    providerStopId: id,
+                    lat,
+                    lng,
+                  }))
                 : fallbackStops;
               const shape = prepareVehicleRouteGeometry(
                 { shape: { coordinates }, stops: knownStops },

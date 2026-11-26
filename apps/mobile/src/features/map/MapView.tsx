@@ -461,10 +461,16 @@ export function MapView(props: MapViewProps) {
     send,
   ]);
 
+  const retainedFitInset = fixedNativeViewport ? onlineMapBottomInset : 0;
   useEffect(() => {
-    if (readyBoot !== null && !followGuidance && fit && fit.points.length > 0)
-      send({ type: 'fitTo', points: fit.points, padding: fit.padding });
-  }, [readyBoot, followGuidance, fit, send]);
+    if (readyBoot === null || followGuidance || !fit?.points.length) return;
+    // Other renderers already subtract this area from the map view's height.
+    const padding =
+      retainedFitInset && fit.padding
+        ? { ...fit.padding, bottom: fit.padding.bottom + retainedFitInset }
+        : fit.padding;
+    send({ type: 'fitTo', points: fit.points, padding });
+  }, [readyBoot, followGuidance, fit, retainedFitInset, send]);
 
   const satelliteSent = useRef(false);
   useEffect(() => {

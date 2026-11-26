@@ -6,13 +6,14 @@ type VehicleObservation = RouteVehiclePositionsResponse['vehicles'][number];
 type Motion = {
   pointAt: (elapsedMs: number) => LatLng;
   durationMs: number;
+  routeOffsetAt?: (elapsedMs: number) => number;
 };
 
 export type VehicleArrivalHint = { stationId: string; fetchedAt: number; etaSeconds: number };
 
 export type VehicleRouteGeometry = {
   lengthM: number;
-  offsetOf: (point: LatLng) => number | undefined;
+  offsetOf: (point: LatLng, passedStopId?: string) => number | undefined;
   stopOffset: (stationId: string) => number | undefined;
   pointAt: (offsetM: number) => LatLng;
   forwardOnly?: boolean;
@@ -22,6 +23,10 @@ export type VehicleRouteGeometry = {
 };
 
 type VehicleSample = { latest: VehicleObservation; observedAt: number };
+type VehicleRouteStop = Pick<RouteStopsResponse['stops'][number], 'station_id' | 'lat' | 'lng'> & {
+  providerStopId?: string;
+};
+type RouteSection = { start: number; end: number };
 
 export type VehicleMotionContext = {
   geometry?: VehicleRouteGeometry | null;
@@ -83,7 +88,7 @@ export function prepareVehicleRouteGeometry(
   route:
     | {
         shape: Pick<NonNullable<RouteStopsResponse['shape']>, 'coordinates'> | null;
-        stops: readonly Pick<RouteStopsResponse['stops'][number], 'station_id' | 'lat' | 'lng'>[];
+        stops: readonly VehicleRouteStop[];
       }
     | null
     | undefined,
@@ -110,18 +115,21 @@ export function prepareVehicleRouteGeometry(
   if (points.length < 2) return null;
   const lengthM = points.at(-1)!.offset;
   const stopOffsets = new Map<string, number | undefined>();
+  const sectionsByStop = new Map<string, RouteSection | undefined>();
 
-  function offsetOf(point: LatLng): number | undefined {
+  function projectOffset(point: LatLng, section?: RouteSection): number | undefined {
     const p = frame.toXY(point);
     let bestDistance = Infinity;
     let bestOffset = 0;
     for (let index = 1; index < points.length; index++) {
       const a = points[index - 1]!;
       const b = points[index]!;
+      if (section && (b.offset < section.start || a.offset > section.end)) continue;
       const { t, d } = projectOnSegment(p, a, b);
-      if (d < bestDistance) {
+      const offset = a.offset + (b.offset - a.offset) * t;
+      if (d < bestDistance && (!section || (offset >= section.start && offset <= section.end))) {
         bestDistance = d;
-        bestOffset = a.offset + (b.offset - a.offset) * t;
+        bestOffset = offset;
       }
     }
     if (bestDistance > MAX_SHAPE_DISTANCE_M) return undefined;
@@ -129,6 +137,7 @@ export function prepareVehicleRouteGeometry(
     for (let index = 1; index < points.length; index++) {
       const a = points[index - 1]!;
       const b = points[index]!;
+      if (section && (b.offset < section.start || a.offset > section.end)) continue;
       if (
         a.offset >= bestOffset - AMBIGUOUS_ROUTE_DISTANCE_M &&
         b.offset <= bestOffset + AMBIGUOUS_ROUTE_DISTANCE_M
@@ -136,6 +145,7 @@ export function prepareVehicleRouteGeometry(
         continue;
       const { t, d } = projectOnSegment(p, a, b);
       const otherOffset = a.offset + (b.offset - a.offset) * t;
+      if (section && (otherOffset < section.start || otherOffset > section.end)) continue;
       if (
         d <= bestDistance + AMBIGUOUS_GPS_MARGIN_M &&
         Math.abs(otherOffset - bestOffset) > AMBIGUOUS_ROUTE_DISTANCE_M
@@ -143,6 +153,27 @@ export function prepareVehicleRouteGeometry(
         return undefined;
     }
     return bestOffset;
+  }
+
+  function offsetOf(point: LatLng, passedStopId?: string): number | undefined {
+    const direct = projectOffset(point);
+    if (direct !== undefined || !passedStopId || !route) return direct;
+    if (!sectionsByStop.has(passedStopId)) {
+      const index = route.stops.findIndex((stop) => stop.providerStopId === passedStopId);
+      const unique =
+        index !== -1 &&
+        !route.stops.some((stop, i) => i > index && stop.providerStopId === passedStopId);
+      // A unique passed stop and its next stop can locate a fix on a repeated part of the path.
+      const next = unique ? route.stops[index + 1] : undefined;
+      const start = next ? projectOffset(route.stops[index]!) : undefined;
+      const end = next ? projectOffset(next) : undefined;
+      sectionsByStop.set(
+        passedStopId,
+        start !== undefined && end !== undefined && end > start ? { start, end } : undefined,
+      );
+    }
+    const section = sectionsByStop.get(passedStopId);
+    return section ? projectOffset(point, section) : undefined;
   }
 
   function stopOffset(stationId: string): number | undefined {
@@ -189,6 +220,14 @@ function routeProjectionWindow(pollAfterS = ROUTE_POLL_DEFAULT_S): number {
   return Math.min(MAX_ROUTE_PROJECTION_MS, Math.max(30_000, pollAfterS * 2_000 + RETRY_GRACE_MS));
 }
 
+function observedOffset(
+  geometry: VehicleRouteGeometry,
+  observation: VehicleObservation,
+  context: VehicleMotionContext,
+) {
+  return geometry.offsetOf(observation, context.observationHint?.(observation)?.passedStopId);
+}
+
 function arrivalAlongRoute(
   geometry: VehicleRouteGeometry,
   from: number,
@@ -218,9 +257,9 @@ function predictMotion(
   latest: VehicleObservation,
   observedAt: number,
   receivedAt: number,
-  geometry?: VehicleRouteGeometry | null,
-  arrival?: VehicleArrivalHint,
-  pollAfterS?: number,
+  geometry: VehicleRouteGeometry | undefined,
+  arrival: VehicleArrivalHint | undefined,
+  context: VehicleMotionContext,
 ): Motion | null {
   const interval = previous ? observedAt - previous.observedAt : 0;
   const age = Math.max(0, receivedAt - observedAt);
@@ -236,15 +275,15 @@ function predictMotion(
   }
 
   if (geometry) {
-    const window = routeProjectionWindow(pollAfterS) - age;
+    const window = routeProjectionWindow(context.pollAfterS) - age;
     if (window <= 0) return null;
-    const to = geometry.offsetOf(latest);
+    const to = observedOffset(geometry, latest, context);
     if (to === undefined) return null;
     const eta = arrivalAlongRoute(geometry, to, receivedAt, arrival);
     let direction = eta?.direction ?? 0;
     let rate = eta?.rate ?? 0;
     if (previous) {
-      const from = geometry.offsetOf(previous.latest);
+      const from = observedOffset(geometry, previous.latest, context);
       if (from === undefined) return null;
       const delta = to - from;
       rate = Math.abs(delta) / interval;
@@ -262,9 +301,11 @@ function predictMotion(
     );
     const durationMs = Math.min(window, Math.ceil(limit / rate));
     if (durationMs <= 0) return null;
+    const routeOffsetAt = (ms: number) => to + direction * Math.min(limit, rate * ms);
     return {
-      pointAt: (ms) => geometry.pointAt(to + direction * Math.min(limit, rate * ms)),
+      pointAt: (ms) => geometry.pointAt(routeOffsetAt(ms)),
       durationMs,
+      routeOffsetAt,
     };
   }
 
@@ -306,8 +347,8 @@ function motionGeometryFor(
   }
   const at = localFrame(latest);
   const matches = paths.flatMap((path) => {
-    const end = path.offsetOf(latest);
-    const start = previous ? path.offsetOf(previous.latest) : undefined;
+    const end = observedOffset(path, latest, context);
+    const start = previous ? observedOffset(path, previous.latest, context) : undefined;
     if (end === undefined || (previous && start === undefined)) return [];
     const delta = start === undefined ? 0 : end - start;
     if (path.forwardOnly && delta < -MIN_MOVEMENT_M) return [];
@@ -358,46 +399,87 @@ function routeCorrection(
   motion: Motion | null,
   receivedAt: number,
   geometry: VehicleRouteGeometry,
+  context: VehicleMotionContext,
 ): Motion | null {
   const interval = observedAt - previous.observedAt;
   const age = receivedAt - observedAt;
+  // The sample window limits forecasting. A later measured fix can still correct the marker.
   if (
     previous.latest.direction !== latest.direction ||
-    interval < MIN_SAMPLE_INTERVAL_MS ||
-    interval > MAX_SAMPLE_INTERVAL_MS ||
+    interval <= 0 ||
     age < 0 ||
     age >= MAX_ROUTE_PROJECTION_MS
   )
     return null;
 
   const before = displayPosition(previous, receivedAt);
-  const previousFix = geometry.offsetOf(previous.latest);
-  const newFix = geometry.offsetOf(latest);
+  const previousFix = observedOffset(geometry, previous.latest, context);
+  const newFix = observedOffset(geometry, latest, context);
   if (previousFix === undefined || newFix === undefined) return null;
   if (Math.abs(newFix - previousFix) * 1_000 > MAX_SPEED_M_PER_S * interval) return null;
-  return smoothAlongRoute(before, latest, motion, geometry);
+  return smoothAlongRoute(
+    before,
+    motion,
+    geometry,
+    newFix,
+    before.point === previous.latest ? previousFix : undefined,
+  );
 }
 
 function smoothAlongRoute(
   before: ReturnType<typeof displayPosition>,
-  latest: VehicleObservation,
   motion: Motion | null,
   geometry: VehicleRouteGeometry,
+  latestOffset: number | undefined,
+  from = geometry.offsetOf(before.point),
 ): Motion | null {
-  const from = geometry.offsetOf(before.point);
-  const latestOffset = geometry.offsetOf(latest);
   if (from === undefined || latestOffset === undefined) return null;
   const distance = Math.abs(latestOffset - from);
-  if ((!before.estimated && distance < MIN_MOVEMENT_M) || distance > MAX_ROUTE_PROJECTION_M)
+  if (
+    (distance < MIN_MOVEMENT_M && (!before.estimated || !motion)) ||
+    distance > MAX_ROUTE_PROJECTION_M
+  )
     return null;
   const durationMs = Math.max(CORRECTION_MS, Math.ceil(distance / CORRECTION_M_PER_S) * 1_000);
-  const target = motion ? motion.pointAt(Math.min(durationMs, motion.durationMs)) : latest;
-  const to = geometry.offsetOf(target);
-  if (to === undefined) return null;
+  const to = motion?.routeOffsetAt?.(Math.min(durationMs, motion.durationMs)) ?? latestOffset;
   return {
     durationMs,
     pointAt: (ms) =>
       ms === 0 ? before.point : geometry.pointAt(from + ((to - from) * ms) / durationMs),
+  };
+}
+
+function gpsCorrection(
+  previous: VehicleTrack,
+  latest: VehicleObservation,
+  observedAt: number,
+  receivedAt: number,
+): Motion | null {
+  const interval = observedAt - previous.observedAt;
+  if (
+    interval <= 0 ||
+    receivedAt - observedAt >= STALE_AFTER_MS ||
+    previous.latest.direction !== latest.direction ||
+    displayPosition(previous, receivedAt).point !== previous.latest
+  )
+    return null;
+  const start = previous.latest;
+  const { x, y } = localFrame(start).toXY(latest);
+  const distance = Math.hypot(x, y);
+  if (
+    distance < MIN_MOVEMENT_M ||
+    distance > MAX_PROJECTION_M ||
+    distance * 1_000 > MAX_SPEED_M_PER_S * interval
+  )
+    return null;
+
+  // Replay only the short distance between measured fixes when the route cannot be matched.
+  return {
+    durationMs: CORRECTION_MS,
+    pointAt: (ms) => ({
+      lat: start.lat + (latest.lat - start.lat) * (ms / CORRECTION_MS),
+      lng: start.lng + (latest.lng - start.lng) * (ms / CORRECTION_MS),
+    }),
   };
 }
 
@@ -425,14 +507,19 @@ export function refreshVehicleMotion(
       now,
       geometry,
       arrival,
-      context.pollAfterS,
+      context,
     );
     if (!motion) return { ...track, motionGeometry: geometry, motionArrivalKey: key };
     return {
       ...track,
       receivedAt: now,
       motion,
-      correction: smoothAlongRoute(displayPosition(track, now), track.latest, motion, geometry),
+      correction: smoothAlongRoute(
+        displayPosition(track, now),
+        motion,
+        geometry,
+        observedOffset(geometry, track.latest, context),
+      ),
       motionGeometry: geometry,
       motionArrivalKey: key,
     };
@@ -539,15 +626,7 @@ export function mergeVehicleTracks(
     const needsRoute = Boolean(variant || context.geometry || context.routeGeometries?.length);
     const motion =
       geometry || !needsRoute
-        ? predictMotion(
-            previousSample,
-            latest,
-            observedAt,
-            receivedAt,
-            geometry,
-            arrival,
-            context.pollAfterS,
-          )
+        ? predictMotion(previousSample, latest, observedAt, receivedAt, geometry, arrival, context)
         : null;
     observed.set(latest.id, {
       latest,
@@ -560,8 +639,10 @@ export function mergeVehicleTracks(
       motionArrivalKey: arrivalKey(arrival),
       correction:
         continuing && previousSample && geometry
-          ? routeCorrection(continuing, latest, observedAt, motion, receivedAt, geometry)
-          : null,
+          ? routeCorrection(continuing, latest, observedAt, motion, receivedAt, geometry, context)
+          : continuing && previousSample && needsRoute && !motion
+            ? gpsCorrection(continuing, latest, observedAt, receivedAt)
+            : null,
     });
   }
 

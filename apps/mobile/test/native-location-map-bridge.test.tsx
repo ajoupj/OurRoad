@@ -6,6 +6,9 @@ import { Platform, type ViewProps } from 'react-native';
 import type * as MapScreen from '../src/features/map/MapView.tsx';
 
 const mockCommands: MapCommand[] = [];
+beforeEach(() => {
+  mockCommands.length = 0;
+});
 jest.mock('expo-router', () => ({ useIsFocused: () => true }));
 jest.mock('react-native-webview', () => ({ WebView: () => null }));
 jest.mock('expo', () => ({
@@ -63,6 +66,31 @@ test('moves the native location label while browsing and applies the latest poin
     expect(mockCommands).toContainEqual({ type: 'setCenter', center: step.position });
     await screen.rerender(map(undefined, true));
     expect(mockCommands).toContainEqual({ type: 'setTrackedMarker', marker: null });
+  } finally {
+    platform.restore();
+  }
+});
+
+test('fits native discovery results above the retained bottom overlay', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const { MapView } = jest.requireActual<typeof MapScreen>('../src/features/map/MapView.tsx');
+    const points = [
+      { lat: 35.17, lng: 128.1 },
+      { lat: 35.18, lng: 128.12 },
+    ];
+    const padding = { top: 180, right: 62, bottom: 54, left: 48 };
+    const screen = await render(
+      <MapView fit={{ points, padding }} onlineMapBottomInset={114} keepScreenPositionOnResize />,
+    );
+    await fireEvent(screen.getByTestId('map-native', { includeHiddenElements: true }), 'mapEvent', {
+      nativeEvent: { data: JSON.stringify({ type: 'ready', level: 3 }) },
+    });
+    expect(mockCommands).toContainEqual({
+      type: 'fitTo',
+      points,
+      padding: { ...padding, bottom: 168 },
+    });
   } finally {
     platform.restore();
   }

@@ -446,6 +446,90 @@ test('does not choose a shape offset where nearby branches make it ambiguous', (
   expect(shape.offsetOf(frame.toLatLng({ x: 20, y: 2 }))).toBeUndefined();
 });
 
+test('moves along a loop when the last passed stop identifies the correct section', () => {
+  const variantId = 'JJB-local-120-0';
+  const coordinates: [number, number][] = [
+    [-40, -20],
+    [0, 0],
+    [200, 0],
+    [240, -20],
+    [260, 20],
+    [200, 4],
+    [0, 4],
+    [-40, 24],
+  ];
+  const shape = prepareVehicleRouteGeometry(
+    {
+      shape: {
+        coordinates: coordinates.map(([x, y]) => {
+          const { lat, lng } = frame.toLatLng({ x, y });
+          return [lng, lat];
+        }),
+      },
+      stops: [
+        { station_id: 'first', providerStopId: '1001', ...frame.toLatLng({ x: -40, y: -20 }) },
+        { station_id: 'next', providerStopId: '1002', ...frame.toLatLng({ x: 240, y: -20 }) },
+      ],
+    },
+    { variantId, forwardOnly: true },
+  )!;
+  const prior = observation(NOW - 20_000, 40, 'bus-1', '진주역', 2);
+  const latest = observation(NOW, 90, 'bus-1', '진주역', 2);
+  expect(shape.offsetOf(latest)).toBeUndefined();
+  expect(shape.offsetOf(latest, 'no-matching-stop')).toBeUndefined();
+  const context = {
+    routeGeometries: [shape],
+    observationHint: () => ({ variantId, passedStopId: '1001' }),
+  };
+  const result = mergeVehicleTracks(
+    mergeVehicleTracks([], [prior], NOW - 20_000, context),
+    [latest],
+    NOW,
+    context,
+  );
+  const point = frame.toXY(vehicleTrackPositions(result, NOW + 5_000)[0]!);
+  expect(point.x).toBeCloseTo(102.5);
+  expect(point.y).toBeCloseTo(0);
+  expect(result[0]?.latest).toEqual(latest);
+});
+
+test('replays a short measured GPS change without a shape, stopping at the latest fix', () => {
+  const context = { observationHint: () => ({ variantId: 'JJB-local-120-0' }) };
+  const first = observation(NOW - 10_000, 30);
+  const latest = observation(NOW, 60);
+  const prior = mergeVehicleTracks([], [first], NOW - 10_000, context);
+  const tracked = mergeVehicleTracks(prior, [latest], NOW, context);
+  const midway = vehicleTrackPositions(tracked, NOW + 1_000)[0]!;
+  expect(frame.toXY(midway).x).toBeCloseTo(40);
+  expect(midway.estimated).toBe(true);
+  expect(vehicleTrackPositions(tracked, NOW + 5_000)).toEqual([{ ...latest, estimated: false }]);
+  const repeated = mergeVehicleTracks(tracked, [latest], NOW + 10_000, context);
+  expect(vehicleTrackPositions(repeated, NOW + 11_000)).toEqual([{ ...latest, estimated: false }]);
+  const stopped = mergeVehicleTracks(
+    tracked,
+    [observation(NOW + 10_000, 60)],
+    NOW + 10_000,
+    context,
+  );
+  expect(stopped[0]?.correction).toBeNull();
+});
+
+test('smooths a fresh fix after a long GPS gap without predicting beyond it', () => {
+  const shape = geometry([
+    [0, 0],
+    [500, 0],
+  ]);
+  const first = observation(NOW - 120_000, 10);
+  const latest = observation(NOW, 160);
+  const prior = mergeVehicleTracks([], [first], NOW - 120_000);
+  const tracked = mergeVehicleTracks(prior, [latest], NOW, { geometry: shape });
+  expect(tracked[0]?.motion).toBeNull();
+  const midway = frame.toXY(vehicleTrackPositions(tracked, NOW + 2_000)[0]!).x;
+  expect(midway).toBeGreaterThan(10);
+  expect(midway).toBeLessThan(160);
+  expect(vehicleTrackPositions(tracked, NOW + 10_000)).toEqual([{ ...latest, estimated: false }]);
+});
+
 test('holds estimated markers through a delayed unavailable-feed retry', () => {
   const row = observation(NOW);
   const prior = mergeVehicleTracks([], [row], NOW);
