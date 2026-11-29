@@ -59,7 +59,7 @@ pnpm run web:dev --api http://127.0.0.1:8000
 
 ## 발표자료
 
-[대회 발표자료 폴더](docs/presentation/)
+[결선 발표자료 다운로드 (PPTX, 79 MiB)](docs/presentation/ourroad-2026-space-hackathon.pptx?raw=true)
 
 ## 대회 포스터
 
